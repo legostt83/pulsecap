@@ -556,9 +556,9 @@ TICKERS = {
     "name": "Yangzijiang Shipbuilding",
     "currency": "SGD"
   },
-  "NASDAQ:SPCX": {
-    "yahoo": "SPCX",
-    "name": "SpaceX",
+  "PRIVÉ:SPACEX": {
+    "yahoo": None,
+    "name": "SpaceX (Non coté)",
     "currency": "USD"
   },
   "XNYS:MTZ": {
@@ -821,9 +821,11 @@ def find_row(df, candidates):
 
 
 def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
-    """Extrait l'historique PER / P-FCF et l'évolution des actions diluées / buybacks."""
+    """Extrait l'historique PER / P-FCF, les actions diluées / buybacks et les données Prix Juste (EPS, FCF/action)."""
     val_years, pe_vals, pfcf_vals = [], [], []
     bb_years, shares_m, buyback_m = [], [], []
+    fv_years, fv_eps, fv_fcf_ps, fv_prices = [], [], [], []
+    scale = 0.01 if is_pence else 1.0
 
     try:
         fin = tk.financials
@@ -843,7 +845,6 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "Repurchase Of Common Stock",
     ])
 
-    # Collecte des années fiscales disponibles (triées chronologiquement)
     cols = []
     if fin is not None and not fin.empty:
         cols = sorted(list(fin.columns))
@@ -853,7 +854,6 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
     for col in cols:
         yr_label = str(col.year) if hasattr(col, "year") else str(col)[:4]
 
-        # Cours de clôture autour de la date de clôture fiscale
         yr_price = None
         if hist_close is not None and not hist_close.empty and hasattr(col, "year"):
             try:
@@ -865,16 +865,13 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
             except Exception:
                 pass
 
-        # Actions diluées
         sh = safe_float(shares_row.get(col)) if shares_row is not None and col in shares_row.index else None
         if sh and sh > 0:
             bb_years.append(yr_label)
             shares_m.append(round(sh / 1e6, 2))
             rep = safe_float(repurchase_row.get(col)) if repurchase_row is not None and col in repurchase_row.index else 0.0
-            # Dans yfinance, les rachats sont souvent en flux négatif -> on affiche un montant positif en M
             buyback_m.append(round(abs(rep) / 1e6, 2) if rep else 0.0)
 
-        # EPS & FCF par action pour PER / P-FCF historiques
         eps = safe_float(eps_row.get(col)) if eps_row is not None and col in eps_row.index else None
         if eps is None and net_inc_row is not None and col in net_inc_row.index and sh and sh > 0:
             ni = safe_float(net_inc_row.get(col))
@@ -888,6 +885,14 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
                 if o_v is not None and c_v is not None:
                     fcf = o_v + c_v if c_v < 0 else o_v - c_v
 
+        fcf_ps = (fcf / sh) if (fcf is not None and sh and sh > 0) else None
+
+        if eps is not None or fcf_ps is not None:
+            fv_years.append(yr_label)
+            fv_eps.append(round(eps, 2) if eps is not None else None)
+            fv_fcf_ps.append(round(fcf_ps, 2) if fcf_ps is not None else None)
+            fv_prices.append(round(yr_price, 2) if yr_price is not None else None)
+
         pe_yr = None
         if yr_price and eps and eps > 0:
             ratio = yr_price / eps
@@ -895,19 +900,16 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
                 pe_yr = round(ratio, 1)
 
         pfcf_yr = None
-        if yr_price and fcf and fcf > 0 and sh and sh > 0:
-            fcf_ps = fcf / sh
-            if fcf_ps > 0:
-                ratio = yr_price / fcf_ps
-                if 0 < ratio < 200:
-                    pfcf_yr = round(ratio, 1)
+        if yr_price and fcf_ps and fcf_ps > 0:
+            ratio = yr_price / fcf_ps
+            if 0 < ratio < 200:
+                pfcf_yr = round(ratio, 1)
 
         if pe_yr is not None or pfcf_yr is not None:
             val_years.append(yr_label)
             pe_vals.append(pe_yr)
             pfcf_vals.append(pfcf_yr)
 
-    # Multiples actuels (TTM / info)
     pe_cur = safe_float(info.get("trailingPE")) or safe_float(info.get("forwardPE"))
     if pe_cur and (pe_cur <= 0 or pe_cur > 250):
         pe_cur = None
@@ -942,7 +944,6 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "ev_ebitda": round(safe_float(info.get("enterpriseToEbitda")), 1) if safe_float(info.get("enterpriseToEbitda")) else None,
     }
 
-    # Calcul relution / dilution
     total_change_pct = None
     annual_rate_pct = None
     if len(shares_m) >= 2 and shares_m[0] > 0:
@@ -959,7 +960,53 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "last_buyback_m": buyback_m[-1] if buyback_m else None,
     }
 
-    return valuation, buybacks
+    # Données dédiées au Calculateur de Prix Juste (façon Baggr)
+    def calc_cagr(arr):
+        pos = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
+        if len(pos) < 2:
+            return None
+        i0, v0 = pos[0]
+        i1, v1 = pos[-1]
+        n = max(i1 - i0, 1)
+        return round((((v1 / v0) ** (1.0 / n)) - 1.0) * 100.0, 2)
+
+    eps_ttm = safe_float(info.get("trailingEps"))
+    if eps_ttm is not None:
+        eps_ttm = round(eps_ttm * scale, 2)
+    else:
+        pos_eps = [v for v in fv_eps if v is not None and v > 0]
+        eps_ttm = pos_eps[-1] if pos_eps else None
+
+    shares_out = safe_float(info.get("sharesOutstanding"))
+    fcf_ps_ttm = None
+    if fcf_ttm is not None and shares_out and shares_out > 0:
+        fcf_ps_ttm = round((fcf_ttm / shares_out), 2)
+    else:
+        pos_fcf = [v for v in fv_fcf_ps if v is not None and v > 0]
+        fcf_ps_ttm = pos_fcf[-1] if pos_fcf else None
+
+    eg = safe_float(info.get("earningsGrowth"))
+    rg = safe_float(info.get("revenueGrowth"))
+    analyst_growth = round((eg if eg is not None else rg) * 100.0, 2) if (eg is not None or rg is not None) else None
+
+    raw_dy = safe_float(info.get("dividendYield"), 0.0) or 0.0
+    # yfinance renvoie parfois 0.025 (2.5%) ou 2.5 selon la version
+    div_yield_pct = round(raw_dy * 100.0 if raw_dy < 0.25 else raw_dy, 2)
+
+    fair_value_data = {
+        "years": fv_years,
+        "eps": fv_eps,
+        "fcf_ps": fv_fcf_ps,
+        "prices": fv_prices,
+        "eps_ttm": eps_ttm,
+        "fcf_ps_ttm": fcf_ps_ttm,
+        "eps_cagr": calc_cagr(fv_eps),
+        "fcf_cagr": calc_cagr(fv_fcf_ps),
+        "analyst_growth": analyst_growth,
+        "div_yield": div_yield_pct,
+    }
+
+    return valuation, buybacks, fair_value_data
 
 
 def fetch_stock_data(mic_ticker, meta):
@@ -1014,7 +1061,7 @@ def fetch_stock_data(mic_ticker, meta):
 
     reg_5y = compute_log_regression(close_series, years=5)
     reg_3y = compute_log_regression(close_series, years=3)
-    valuation, buybacks = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
+    valuation, buybacks, fair_value_data = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
 
     website = str(info.get("website") or "").strip()
     domain = ""
@@ -1034,6 +1081,7 @@ def fetch_stock_data(mic_ticker, meta):
         "reg_3y": reg_3y,
         "valuation": valuation,
         "buybacks": buybacks,
+        "fair_value_data": fair_value_data,
         "live_analytics": True,
     }
 
