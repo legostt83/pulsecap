@@ -821,29 +821,68 @@ def find_row(df, candidates):
 
 
 def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
-    """Extrait l'historique PER / P-FCF, les actions diluées / buybacks et les données Prix Juste (EPS, FCF/action)."""
+    """Extrait l'historique PER / P-FCF, buybacks, données Prix Juste et historique Quantitatif annuel (6 indicateurs)."""
     val_years, pe_vals, pfcf_vals = [], [], []
     bb_years, shares_m, buyback_m = [], [], []
     fv_years, fv_eps, fv_fcf_ps, fv_prices = [], [], [], []
+    q_years, q_rev_m, q_ni_m, q_fcf_m, q_fcf_margin, q_roic, q_nd_ebitda = [], [], [], [], [], [], []
     scale = 0.01 if is_pence else 1.0
 
     try:
         fin = tk.financials
         cf = tk.cashflow
+        bs = tk.balance_sheet
     except Exception:
-        fin, cf = None, None
+        fin, cf, bs = None, None, None
 
+    # Income statement rows
+    rev_row = find_row(fin, ["Total Revenue", "Operating Revenue", "Revenue"])
     eps_row = find_row(fin, ["Diluted EPS", "Basic EPS"])
     shares_row = find_row(fin, ["Diluted Average Shares", "Basic Average Shares"])
-    net_inc_row = find_row(fin, ["Net Income", "Net Income Common Stockholders"])
+    net_inc_row = find_row(fin, ["Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"])
+    ebit_row = find_row(fin, ["EBIT", "Operating Income", "Total Operating Income As Reported"])
+    ebitda_row = find_row(fin, ["EBITDA", "Normalized EBITDA"])
+    pretax_row = find_row(fin, ["Pretax Income"])
+    tax_row = find_row(fin, ["Tax Provision"])
+    da_row = find_row(fin, ["Reconciled Depreciation", "Depreciation And Amortization In Income Statement"])
+
+    # Cash flow rows
     fcf_row = find_row(cf, ["Free Cash Flow"])
     ocf_row = find_row(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
     capex_row = find_row(cf, ["Capital Expenditure"])
+    da_cf_row = find_row(cf, ["Depreciation And Amortization", "Depreciation Amortization Depletion"])
     repurchase_row = find_row(cf, [
         "Repurchase Of Capital Stock",
         "Common Stock Payments",
         "Repurchase Of Common Stock",
     ])
+
+    # Balance sheet rows
+    inv_cap_row = find_row(bs, ["Invested Capital"])
+    net_debt_row = find_row(bs, ["Net Debt"])
+    tot_debt_row = find_row(bs, ["Total Debt", "Long Term Debt And Capital Lease Obligation", "Long Term Debt"])
+    cash_row = find_row(bs, [
+        "Cash Cash Equivalents And Short Term Investments",
+        "Cash And Cash Equivalents",
+        "Cash Financial",
+    ])
+    equity_row = find_row(bs, [
+        "Stockholders Equity",
+        "Total Equity Gross Minority Interest",
+        "Common Stock Equity",
+    ])
+
+    def get_col_val(row, col):
+        if row is None:
+            return None
+        if col in row.index:
+            return safe_float(row.get(col))
+        # Match by year if balance sheet / cashflow column timestamps differ slightly
+        if hasattr(col, "year"):
+            for idx_c in row.index:
+                if hasattr(idx_c, "year") and idx_c.year == col.year:
+                    return safe_float(row.get(idx_c))
+        return None
 
     cols = []
     if fin is not None and not fin.empty:
@@ -853,6 +892,7 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
 
     for col in cols:
         yr_label = str(col.year) if hasattr(col, "year") else str(col)[:4]
+        fy_label = f"FY{yr_label[-2:]}" if len(yr_label) == 4 and yr_label.isdigit() else yr_label
 
         yr_price = None
         if hist_close is not None and not hist_close.empty and hasattr(col, "year"):
@@ -865,25 +905,82 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
             except Exception:
                 pass
 
-        sh = safe_float(shares_row.get(col)) if shares_row is not None and col in shares_row.index else None
+        rev = get_col_val(rev_row, col)
+        ni = get_col_val(net_inc_row, col)
+        sh = get_col_val(shares_row, col)
         if sh and sh > 0:
             bb_years.append(yr_label)
             shares_m.append(round(sh / 1e6, 2))
-            rep = safe_float(repurchase_row.get(col)) if repurchase_row is not None and col in repurchase_row.index else 0.0
+            rep = get_col_val(repurchase_row, col) or 0.0
             buyback_m.append(round(abs(rep) / 1e6, 2) if rep else 0.0)
 
-        eps = safe_float(eps_row.get(col)) if eps_row is not None and col in eps_row.index else None
-        if eps is None and net_inc_row is not None and col in net_inc_row.index and sh and sh > 0:
-            ni = safe_float(net_inc_row.get(col))
-            if ni is not None:
-                eps = ni / sh
+        eps = get_col_val(eps_row, col)
+        if eps is None and ni is not None and sh and sh > 0:
+            eps = ni / sh
 
-        fcf = safe_float(fcf_row.get(col)) if fcf_row is not None and col in fcf_row.index else None
-        if fcf is None and ocf_row is not None and capex_row is not None:
-            if col in ocf_row.index and col in capex_row.index:
-                o_v, c_v = safe_float(ocf_row.get(col)), safe_float(capex_row.get(col))
-                if o_v is not None and c_v is not None:
-                    fcf = o_v + c_v if c_v < 0 else o_v - c_v
+        fcf = get_col_val(fcf_row, col)
+        if fcf is None:
+            o_v, c_v = get_col_val(ocf_row, col), get_col_val(capex_row, col)
+            if o_v is not None and c_v is not None:
+                fcf = o_v + c_v if c_v < 0 else o_v - c_v
+
+        # Quantitative annual history (Revenus, Bénéfices, FCF, Marge FCF, ROIC, Dette Nette/EBITDA)
+        ebit = get_col_val(ebit_row, col)
+        ebitda = get_col_val(ebitda_row, col)
+        if ebitda is None and ebit is not None:
+            da = get_col_val(da_row, col) or get_col_val(da_cf_row, col)
+            if da is not None:
+                ebitda = ebit + abs(da)
+
+        # Effective tax rate for NOPAT
+        tax_rate = 0.21
+        pretax = get_col_val(pretax_row, col)
+        tax_prov = get_col_val(tax_row, col)
+        if pretax and pretax > 0 and tax_prov is not None:
+            tr = tax_prov / pretax
+            if 0.0 <= tr <= 0.45:
+                tax_rate = tr
+
+        # Invested Capital for ROIC
+        tot_debt = get_col_val(tot_debt_row, col)
+        cash = get_col_val(cash_row, col)
+        equity = get_col_val(equity_row, col)
+        inv_cap = get_col_val(inv_cap_row, col)
+        if inv_cap is None and equity is not None:
+            inv_cap = equity + (tot_debt or 0.0) - (cash or 0.0)
+
+        roic_val = None
+        if ebit is not None and inv_cap is not None and inv_cap > 0:
+            nopat = ebit * (1.0 - tax_rate)
+            r_pct = (nopat / inv_cap) * 100.0
+            if -100.0 <= r_pct <= 200.0:
+                roic_val = round(r_pct, 1)
+
+        # Net Debt / EBITDA
+        net_debt = get_col_val(net_debt_row, col)
+        if net_debt is None and (tot_debt is not None or cash is not None):
+            net_debt = (tot_debt or 0.0) - (cash or 0.0)
+
+        nd_ebitda_val = None
+        if net_debt is not None and ebitda is not None and ebitda > 0:
+            ratio = net_debt / ebitda
+            if -15.0 <= ratio <= 25.0:
+                nd_ebitda_val = round(ratio, 2)
+
+        fcf_margin_val = None
+        if fcf is not None and rev is not None and rev > 0:
+            fm = (fcf / rev) * 100.0
+            if -150.0 <= fm <= 120.0:
+                fcf_margin_val = round(fm, 1)
+
+        if any(v is not None for v in (rev, ni, fcf, roic_val, nd_ebitda_val)):
+            q_years.append(fy_label)
+            q_rev_m.append(round(rev / 1e6, 1) if rev is not None else None)
+            q_ni_m.append(round(ni / 1e6, 1) if ni is not None else None)
+            q_fcf_m.append(round(fcf / 1e6, 1) if fcf is not None else None)
+            q_fcf_margin.append(fcf_margin_val)
+            q_roic.append(roic_val)
+            q_nd_ebitda.append(nd_ebitda_val)
 
         fcf_ps = (fcf / sh) if (fcf is not None and sh and sh > 0) else None
 
@@ -960,15 +1057,16 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "last_buyback_m": buyback_m[-1] if buyback_m else None,
     }
 
-    # Données dédiées au Calculateur de Prix Juste (façon Baggr)
-    def calc_cagr(arr):
+    def calc_perf_cagr(arr):
         pos = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
         if len(pos) < 2:
-            return None
+            return None, None
         i0, v0 = pos[0]
         i1, v1 = pos[-1]
         n = max(i1 - i0, 1)
-        return round((((v1 / v0) ** (1.0 / n)) - 1.0) * 100.0, 2)
+        perf = round(((v1 - v0) / v0) * 100.0, 2)
+        cagr = round((((v1 / v0) ** (1.0 / n)) - 1.0) * 100.0, 2)
+        return perf, cagr
 
     eps_ttm = safe_float(info.get("trailingEps"))
     if eps_ttm is not None:
@@ -990,8 +1088,10 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
     analyst_growth = round((eg if eg is not None else rg) * 100.0, 2) if (eg is not None or rg is not None) else None
 
     raw_dy = safe_float(info.get("dividendYield"), 0.0) or 0.0
-    # yfinance renvoie parfois 0.025 (2.5%) ou 2.5 selon la version
     div_yield_pct = round(raw_dy * 100.0 if raw_dy < 0.25 else raw_dy, 2)
+
+    _, eps_cagr = calc_perf_cagr(fv_eps)
+    _, fcf_cagr = calc_perf_cagr(fv_fcf_ps)
 
     fair_value_data = {
         "years": fv_years,
@@ -1000,13 +1100,38 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "prices": fv_prices,
         "eps_ttm": eps_ttm,
         "fcf_ps_ttm": fcf_ps_ttm,
-        "eps_cagr": calc_cagr(fv_eps),
-        "fcf_cagr": calc_cagr(fv_fcf_ps),
+        "eps_cagr": eps_cagr,
+        "fcf_cagr": fcf_cagr,
         "analyst_growth": analyst_growth,
         "div_yield": div_yield_pct,
     }
 
-    return valuation, buybacks, fair_value_data
+    rev_perf, rev_cagr = calc_perf_cagr(q_rev_m)
+    ni_perf, ni_cagr = calc_perf_cagr(q_ni_m)
+    fcf_perf, fcf_cagr_q = calc_perf_cagr(q_fcf_m)
+
+    fin_curr = str(info.get("financialCurrency") or info.get("currency") or "").strip()
+    if fin_curr in ("GBp", "GBX"):
+        fin_curr = "GBP"
+
+    quant = {
+        "years": q_years,
+        "fin_currency": fin_curr or None,
+        "revenue_m": q_rev_m,
+        "net_income_m": q_ni_m,
+        "fcf_m": q_fcf_m,
+        "fcf_margin": q_fcf_margin,
+        "roic": q_roic,
+        "net_debt_ebitda": q_nd_ebitda,
+        "rev_perf": rev_perf,
+        "rev_cagr": rev_cagr,
+        "ni_perf": ni_perf,
+        "ni_cagr": ni_cagr,
+        "fcf_perf": fcf_perf,
+        "fcf_cagr": fcf_cagr_q,
+    }
+
+    return valuation, buybacks, fair_value_data, quant
 
 
 def fetch_stock_data(mic_ticker, meta):
@@ -1061,7 +1186,7 @@ def fetch_stock_data(mic_ticker, meta):
 
     reg_5y = compute_log_regression(close_series, years=5)
     reg_3y = compute_log_regression(close_series, years=3)
-    valuation, buybacks, fair_value_data = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
+    valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
 
     website = str(info.get("website") or "").strip()
     domain = ""
@@ -1082,6 +1207,7 @@ def fetch_stock_data(mic_ticker, meta):
         "valuation": valuation,
         "buybacks": buybacks,
         "fair_value_data": fair_value_data,
+        "quant": quant,
         "live_analytics": True,
     }
 
