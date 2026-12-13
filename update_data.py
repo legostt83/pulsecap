@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v2 — Moteur de mise à jour automatique (GitHub Actions + yfinance)
+PulseCap v3.3 — Moteur de mise à jour automatique (Droite Hiboo Adj Close + Quantitatif) (GitHub Actions + yfinance)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -746,40 +746,70 @@ def fetch_fx_rates(existing_fx):
     return fx
 
 
-def compute_log_regression(close_series, years=5):
-    """Calcule la régression log-linéaire et les canaux ±1σ / ±2σ sur N années."""
-    if close_series is None or close_series.empty:
-        return None
+def clean_price_series(series, max_years=20):
+    """Nettoie une série de cours ajustés (NaN, <=0, pics aberrants isolés) et limite à max_years."""
+    if series is None or series.empty:
+        return pd.Series(dtype=float)
 
-    s = close_series.dropna()
-    s = s[s > 0]
-    if len(s) < 12:
-        return None
+    s = pd.to_numeric(series, errors="coerce").dropna()
+    s = s[np.isfinite(s.values) & (s > 0)]
+    if s.empty:
+        return pd.Series(dtype=float)
 
-    # Découpage sur les N dernières années
-    end_dt = s.index[-1]
-    start_dt = end_dt - pd.DateOffset(years=years)
-    s = s[s.index >= start_dt]
+    # Normalisation de l'index temporel (trié, sans doublons)
+    if s.index.tz is not None:
+        s.index = s.index.tz_localize(None)
+    s = s[~s.index.duplicated(keep="last")].sort_index()
+
+    # Limite de profondeur (ex. 20 ans max)
+    if max_years and len(s) > 10:
+        cutoff = s.index[-1] - pd.DateOffset(years=max_years)
+        s = s[s.index >= cutoff]
+
+    # Suppression des artefacts/pics aberrants isolés (ex. bascule ponctuelle GBp/GBP ou mauvais tick)
+    if len(s) >= 5:
+        vals = s.values.astype(float)
+        keep = np.ones(len(vals), dtype=bool)
+        for i in range(1, len(vals) - 1):
+            prev_v, cur_v, next_v = vals[i - 1], vals[i], vals[i + 1]
+            if prev_v > 0 and next_v > 0 and cur_v > 0:
+                neighbors_ratio = max(prev_v / next_v, next_v / prev_v)
+                jump_prev = max(cur_v / prev_v, prev_v / cur_v)
+                jump_next = max(cur_v / next_v, next_v / cur_v)
+                if neighbors_ratio < 1.6 and jump_prev > 2.8 and jump_next > 2.8:
+                    keep[i] = False
+        s = s.iloc[keep]
+
+    return s
+
+
+def compute_log_regression(close_series, years=5, proj_years=2):
+    """
+    Calcule la régression log-linéaire façon Hiboo sur ln(Prix) en temps réel (années) :
+      - CAGR théorique déduit de la pente
+      - R² (fiabilité de la tendance)
+      - Écart-type σ des résidus logarithmiques
+      - Écart actuel en % et en multiple de σ (Z-score)
+      - Prix théorique actuel (Centrale) et projection à +2 ans
+    """
+    s = clean_price_series(close_series, max_years=None)
     if len(s) < 10:
         return None
 
-    # Rééchantillonnage mensuel (fin de mois) pour garder un JSON léger et rapide sur mobile
-    try:
-        monthly = s.resample("ME").last().dropna()
-    except Exception:
-        monthly = s.resample("M").last().dropna()
+    if years is not None:
+        start_dt = s.index[-1] - pd.DateOffset(years=years)
+        s = s[s.index >= start_dt]
+        if len(s) < 10:
+            return None
 
-    # S'assurer que le dernier point exact est bien inclus
-    if len(monthly) < 8:
-        monthly = s
+    prices = s.values.astype(float)
+    t_years = np.array([(d - s.index[0]).days / 365.25 for d in s.index], dtype=float)
+    if t_years[-1] < 0.25:
+        return None
 
-    prices = monthly.values.astype(float)
-    dates = [d.strftime("%Y-%m") for d in monthly.index]
-    x = np.arange(len(prices), dtype=float)
     y = np.log(prices)
-
-    slope, intercept = np.polyfit(x, y, 1)
-    y_hat = slope * x + intercept
+    slope, intercept = np.polyfit(t_years, y, 1)
+    y_hat = slope * t_years + intercept
     residuals = y - y_hat
     sigma = float(np.std(residuals, ddof=1)) if len(residuals) > 2 else float(np.std(residuals))
 
@@ -787,25 +817,26 @@ def compute_log_regression(close_series, years=5):
     ss_tot = float(np.sum((y - np.mean(y)) ** 2))
     r2 = max(0.0, min(1.0, 1.0 - (ss_res / ss_tot))) if ss_tot > 0 else 0.0
 
-    # CAGR annualisé basé sur la durée réelle en années
-    span_years = max((monthly.index[-1] - monthly.index[0]).days / 365.25, 0.25)
-    total_log_growth = slope * (len(prices) - 1)
-    cagr = math.exp(total_log_growth / span_years) - 1.0
-
+    cagr = math.exp(slope) - 1.0
+    center_now = math.exp(float(y_hat[-1]))
+    dev_pct = (float(prices[-1]) - center_now) / center_now if center_now > 0 else 0.0
     z_score = float(residuals[-1] / sigma) if sigma > 1e-9 else 0.0
+    proj_target = math.exp(float(intercept + slope * (t_years[-1] + proj_years)))
 
     return {
-        "dates": dates,
-        "prices": [round(float(v), 2) for v in prices],
-        "center": [round(float(math.exp(v)), 2) for v in y_hat],
-        "up1": [round(float(math.exp(v + sigma)), 2) for v in y_hat],
-        "dn1": [round(float(math.exp(v - sigma)), 2) for v in y_hat],
-        "up2": [round(float(math.exp(v + 2 * sigma)), 2) for v in y_hat],
-        "dn2": [round(float(math.exp(v - 2 * sigma)), 2) for v in y_hat],
+        "start_date": s.index[0].strftime("%Y-%m-%d"),
+        "end_date": s.index[-1].strftime("%Y-%m-%d"),
         "z_score": round(z_score, 2),
+        "dev_pct": round(dev_pct, 4),
         "cagr": round(cagr, 4),
         "r2": round(r2, 3),
         "sigma": round(sigma, 4),
+        "center_now": round(center_now, 2),
+        "proj_2y": round(proj_target, 2),
+        "up1_now": round(math.exp(float(y_hat[-1]) + sigma), 2),
+        "up2_now": round(math.exp(float(y_hat[-1]) + 2 * sigma), 2),
+        "dn1_now": round(math.exp(float(y_hat[-1]) - sigma), 2),
+        "dn2_now": round(math.exp(float(y_hat[-1]) - 2 * sigma), 2),
     }
 
 
@@ -1140,9 +1171,14 @@ def fetch_stock_data(mic_ticker, meta):
         return None
 
     tk = yf.Ticker(ysym)
-    hist = tk.history(period="5y", interval="1wk", auto_adjust=False)
-    if hist is None or hist.empty:
-        hist = tk.history(period="2y", interval="1d", auto_adjust=False)
+    # Historique long terme hebdomadaire avec conservation de Adj Close (ajusté splits + dividendes) et Close brut
+    hist = tk.history(period="max", interval="1wk", auto_adjust=False)
+    is_weekly = True
+    if hist is None or hist.empty or len(hist) < 20:
+        hist_d = tk.history(period="max", interval="1d", auto_adjust=False)
+        if hist_d is not None and not hist_d.empty:
+            hist = hist_d
+            is_weekly = False
 
     info = {}
     try:
@@ -1155,38 +1191,85 @@ def fetch_stock_data(mic_ticker, meta):
     is_pence = raw_curr in ("GBp", "GBX")
     scale = 0.01 if is_pence else 1.0
 
-    close_series = hist["Close"].dropna() * scale if (hist is not None and not hist.empty and "Close" in hist) else pd.Series(dtype=float)
+    raw_close = pd.Series(dtype=float)
+    adj_close = pd.Series(dtype=float)
+
+    if hist is not None and not hist.empty:
+        if "Close" in hist.columns:
+            raw_close = hist["Close"].dropna() * scale
+        if "Adj Close" in hist.columns and not hist["Adj Close"].dropna().empty:
+            adj_close = hist["Adj Close"].dropna() * scale
+        else:
+            # Repli explicite sur auto_adjust=True si la colonne Adj Close n'est pas exposée
+            try:
+                hist_adj = tk.history(period="max", interval="1wk" if is_weekly else "1d", auto_adjust=True)
+                if hist_adj is not None and not hist_adj.empty and "Close" in hist_adj.columns:
+                    adj_close = hist_adj["Close"].dropna() * scale
+            except Exception:
+                pass
+            if adj_close.empty:
+                adj_close = raw_close.copy()
+
+    # Nettoyage des valeurs nulles/aberrantes + échantillonnage hebdomadaire si historique > 5 ans
+    adj_clean = clean_price_series(adj_close, max_years=20)
+    raw_clean = clean_price_series(raw_close, max_years=20)
+
+    if not is_weekly and len(adj_clean) > 260:
+        try:
+            adj_clean = adj_clean.resample("W-FRI").last().dropna()
+            is_weekly = True
+        except Exception:
+            pass
 
     price = safe_float(info.get("currentPrice")) or safe_float(info.get("regularMarketPrice"))
     if price is not None:
         price = price * scale
-    elif not close_series.empty:
-        price = float(close_series.iloc[-1])
+    elif not raw_clean.empty:
+        price = float(raw_clean.iloc[-1])
+    elif not adj_clean.empty:
+        price = float(adj_clean.iloc[-1])
 
     if not price or price <= 0:
         return None
 
     low52 = safe_float(info.get("fiftyTwoWeekLow"))
     high52 = safe_float(info.get("fiftyTwoWeekHigh"))
+    ref_1y = raw_clean if not raw_clean.empty else adj_clean
     if low52 is not None:
         low52 *= scale
-    elif not close_series.empty:
-        last_1y = close_series.tail(52)
-        low52 = float(last_1y.min())
+    elif not ref_1y.empty:
+        cutoff_1y = ref_1y.index[-1] - pd.DateOffset(years=1)
+        last_1y = ref_1y[ref_1y.index >= cutoff_1y]
+        if not last_1y.empty:
+            low52 = float(last_1y.min())
 
     if high52 is not None:
         high52 *= scale
-    elif not close_series.empty:
-        last_1y = close_series.tail(52)
-        high52 = float(last_1y.max())
+    elif not ref_1y.empty:
+        cutoff_1y = ref_1y.index[-1] - pd.DateOffset(years=1)
+        last_1y = ref_1y[ref_1y.index >= cutoff_1y]
+        if not last_1y.empty:
+            high52 = float(last_1y.max())
 
     target = safe_float(info.get("targetMeanPrice"))
     if target is not None:
         target *= scale
 
-    reg_5y = compute_log_regression(close_series, years=5)
-    reg_3y = compute_log_regression(close_series, years=3)
-    valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
+    # Régression log-linéaire façon Hiboo sur cours ajustés (Adj Close) + série complète pour date de début libre
+    reg_5y = compute_log_regression(adj_clean, years=5, proj_years=2)
+    reg_3y = compute_log_regression(adj_clean, years=3, proj_years=2)
+    reg_series = None
+    if len(adj_clean) >= 10:
+        reg_series = {
+            "dates": [d.strftime("%Y-%m-%d") for d in adj_clean.index],
+            "prices": [round(float(v), 2) for v in adj_clean.values],
+            "adjusted": True,
+            "freq": "weekly" if is_weekly else "daily",
+        }
+
+    valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(
+        tk, raw_clean if not raw_clean.empty else adj_clean, info, is_pence
+    )
 
     website = str(info.get("website") or "").strip()
     domain = ""
@@ -1204,6 +1287,7 @@ def fetch_stock_data(mic_ticker, meta):
         "market_cap": safe_float(info.get("marketCap")),
         "reg_5y": reg_5y,
         "reg_3y": reg_3y,
+        "reg_series": reg_series,
         "valuation": valuation,
         "buybacks": buybacks,
         "fair_value_data": fair_value_data,

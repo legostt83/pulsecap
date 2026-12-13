@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v3.2 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v3.3 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -110,7 +110,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.2</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.3</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -312,6 +312,7 @@ let state = {
   wl2: structuredClone(INITIAL_SEED.wl2),
   customTickers: {},
   fvSims: {},
+  regStarts: {},
   targetCapital: 100000,
   monthlyDca: 500,
   procheMargin: 0.05,
@@ -339,6 +340,7 @@ let discoverDraft = null;
 let activeModalStock = null;
 let activeModalTab = "quant";
 let activeRegHorizon = "5y";
+let activeRegStartDate = null;
 let activeValMetric = "pe";
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
@@ -363,7 +365,7 @@ function loadLocalState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed.portfolio && parsed.wl1 && parsed.wl2) {
-        state = { ...state, ...parsed, apiConfig: { ...state.apiConfig, ...(parsed.apiConfig || {}) }, customTickers: parsed.customTickers || {}, fvSims: parsed.fvSims || {} };
+        state = { ...state, ...parsed, apiConfig: { ...state.apiConfig, ...(parsed.apiConfig || {}) }, customTickers: parsed.customTickers || {}, fvSims: parsed.fvSims || {}, regStarts: parsed.regStarts || {} };
       }
     }
   } catch (e) { console.warn("LocalStorage read error:", e); }
@@ -1564,27 +1566,33 @@ function buildPreviewAnalytics(item) {
   const cagr = item.profile.includes("Offensif") ? 0.17 : item.profile.includes("Polyvalent") ? 0.12 : 0.08;
   const sigma = item.profile.includes("Spéculatif") ? 0.28 : item.profile.includes("Offensif") ? 0.19 : 0.12;
 
-  const mkReg = (yrs) => {
-    const n = yrs * 12, dates = [], prices = [], center = [], up1 = [], dn1 = [], up2 = [], dn2 = [];
-    const now = new Date(2026, 11, 1);
-    const targetZ = (pos52(item) - 0.5) * 3.0;
+  const mkWeeklySeries = (yrs) => {
+    const n = yrs * 52, dates = [], prices = [];
+    const now = new Date(2026, 11, 11);
+    const targetZ = (pos52(item) - 0.5) * 2.8;
     const endCenter = pNow / Math.exp(targetZ * sigma);
     const startCenter = endCenter / Math.pow(1 + cagr, yrs);
+    let walk = 0;
     for (let i = 0; i < n; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - (n - 1 - i), 1);
-      dates.push(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"));
-      const cVal = startCenter * Math.pow(endCenter / startCenter, i / (n - 1));
-      center.push(+cVal.toFixed(2));
-      up1.push(+(cVal * Math.exp(sigma)).toFixed(2)); dn1.push(+(cVal * Math.exp(-sigma)).toFixed(2));
-      up2.push(+(cVal * Math.exp(2 * sigma)).toFixed(2)); dn2.push(+(cVal * Math.exp(-2 * sigma)).toFixed(2));
-      if (i === n - 1) prices.push(+pNow.toFixed(2));
-      else {
-        const wave = Math.sin(i * 0.35 + seed) * 0.9 + (rng() - 0.5) * 0.9;
-        prices.push(+(cVal * Math.exp(((i / (n - 1)) * targetZ * 0.4 + wave * 0.7) * sigma)).toFixed(2));
+      const d = new Date(now.getTime() - (n - 1 - i) * 7 * 86400000);
+      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      dates.push(iso);
+      const frac = i / Math.max(n - 1, 1);
+      const cVal = startCenter * Math.pow(endCenter / startCenter, frac);
+      if (i === n - 1) {
+        prices.push(+pNow.toFixed(2));
+      } else {
+        walk = walk * 0.92 + (rng() - 0.5) * 0.42;
+        const cycle = Math.sin(i * 0.08 + seed) * 0.75 + walk;
+        const zBlend = cycle * (1 - Math.pow(frac, 3)) + targetZ * Math.pow(frac, 3);
+        prices.push(Math.max(0.05, +(cVal * Math.exp(zBlend * sigma)).toFixed(2)));
       }
     }
-    return { dates, prices, center, up1, dn1, up2, dn2, z_score: +targetZ.toFixed(2), cagr: +cagr.toFixed(4), r2: +(0.72 + rng() * 0.22).toFixed(3) };
+    return { dates, prices, adjusted: true, freq: "weekly" };
   };
+  const previewSeries = mkWeeklySeries(10);
+  const targetZ = +((pos52(item) - 0.5) * 2.8).toFixed(2);
+  const mkReg = () => ({ z_score: targetZ, cagr: +cagr.toFixed(4), r2: +(0.76 + rng() * 0.18).toFixed(3), sigma: +sigma.toFixed(4) });
 
   const basePe = item.profile.includes("Offensif") ? 32 : item.profile.includes("Polyvalent") ? 24 : 16;
   const peYears = ["2022","2023","2024","2025","Actuel"];
@@ -1621,7 +1629,7 @@ function buildPreviewAnalytics(item) {
   const [fcfPerf, fcfCagr] = calcPC(qFcf);
 
   return {
-    isPreview: true, reg_5y: mkReg(5), reg_3y: mkReg(3),
+    isPreview: true, reg_5y: mkReg(), reg_3y: mkReg(), reg_series: previewSeries,
     valuation: { years: peYears, pe: peArr, pfcf: pfcfArr, pe_median: med(peArr), pfcf_median: med(pfcfArr), pe_current: peArr[4], pfcf_current: pfcfArr[4], forward_pe: +(peArr[4]*0.88).toFixed(1), ev_ebitda: +(basePe*0.68).toFixed(1) },
     buybacks: { years: bbYears, shares_m, buyback_m, total_change_pct: +(((shares_m[3]-shares_m[0])/shares_m[0])*100).toFixed(2), annual_rate_pct: annualRate, last_buyback_m: buyback_m[3] },
     quant: {
@@ -1782,6 +1790,289 @@ function deltaValid(arr) {
   return v.length >= 2 ? +(v[v.length - 1] - v[0]).toFixed(1) : null;
 }
 
+
+// ============================================================================
+// DROITE HIBOO — RÉGRESSION LOG-LINÉAIRE (ln(Prix)), CANAUX ±1σ/±2σ & PROJECTION +2 ANS
+// ============================================================================
+function getStockAnalytics(item) {
+  const md = (marketCache.stocks || {})[item.ticker];
+  const previewBase = buildPreviewAnalytics(item);
+  if (md && md.live_analytics) {
+    let regSeries = null;
+    let regSeriesIsLive = false;
+    let regAdjusted = false;
+    if (md.reg_series && Array.isArray(md.reg_series.dates) && md.reg_series.dates.length >= 10) {
+      regSeries = md.reg_series;
+      regSeriesIsLive = true;
+      regAdjusted = !!md.reg_series.adjusted;
+    } else if (md.reg_5y && Array.isArray(md.reg_5y.dates) && md.reg_5y.dates.length >= 10) {
+      // Compatibilité ascendante avec market_data.json v3.0–v3.2 (dates YYYY-MM)
+      regSeries = {
+        dates: md.reg_5y.dates.map(d => d.length === 7 ? d + "-01" : d),
+        prices: md.reg_5y.prices,
+        adjusted: false,
+        freq: "monthly"
+      };
+      regSeriesIsLive = true;
+      regAdjusted = false;
+    } else {
+      regSeries = previewBase.reg_series;
+    }
+    const hasQuant = !!(md.quant && md.quant.years && md.quant.years.length);
+    return {
+      ...md,
+      quant: hasQuant ? md.quant : previewBase.quant,
+      quantIsPreview: !hasQuant,
+      reg_series: regSeries,
+      regSeriesIsLive,
+      regAdjusted,
+      isPreview: false
+    };
+  }
+  return { ...previewBase, quantIsPreview: true, regSeriesIsLive: false, regAdjusted: true };
+}
+
+function getDefaultRegStartDate(dates, horizonKey) {
+  if (!dates || !dates.length) return "";
+  if (horizonKey === "max") return dates[0];
+  const yrs = horizonKey === "3y" ? 3 : horizonKey === "10y" ? 10 : 5;
+  const lastMs = Date.parse(dates[dates.length - 1]);
+  const targetMs = lastMs - yrs * 365.25 * 86400000;
+  for (let i = 0; i < dates.length; i++) {
+    if (Date.parse(dates[i]) >= targetMs) {
+      // Garantir au moins 12 points pour une régression fiable
+      const safeIdx = Math.min(i, Math.max(0, dates.length - 12));
+      return dates[safeIdx];
+    }
+  }
+  return dates[0];
+}
+
+function computeHibooRegression(series, startDateStr, projYears = 2) {
+  if (!series || !Array.isArray(series.dates) || !Array.isArray(series.prices)) return null;
+  const minMs = startDateStr ? Date.parse(startDateStr) : -Infinity;
+  const cleanDates = [], cleanPrices = [], cleanMs = [];
+
+  for (let i = 0; i < series.dates.length; i++) {
+    const p = Number(series.prices[i]);
+    const ms = Date.parse(series.dates[i]);
+    if (!isFinite(p) || p <= 0 || isNaN(ms)) continue;
+    if (ms >= minMs) {
+      cleanDates.push(series.dates[i]);
+      cleanPrices.push(p);
+      cleanMs.push(ms);
+    }
+  }
+  if (cleanPrices.length < 10) return null;
+
+  const n = cleanPrices.length;
+  const t0 = cleanMs[0];
+  const MS_PER_YEAR = 365.25 * 86400000;
+  const tYrs = cleanMs.map(ms => (ms - t0) / MS_PER_YEAR);
+  const tSpan = tYrs[n - 1];
+  if (tSpan < 0.2) return null;
+
+  const yLog = cleanPrices.map(p => Math.log(p));
+
+  // Moindres carrés ordinaires sur ln(Prix) = intercept + slope * t_years
+  let sumX = 0, sumY = 0;
+  for (let i = 0; i < n; i++) { sumX += tYrs[i]; sumY += yLog[i]; }
+  const meanX = sumX / n, meanY = sumY / n;
+  let num = 0, den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = tYrs[i] - meanX;
+    num += dx * (yLog[i] - meanY);
+    den += dx * dx;
+  }
+  const slope = den > 1e-12 ? num / den : 0;
+  const intercept = meanY - slope * meanX;
+
+  let ssRes = 0, ssTot = 0;
+  const yHat = new Array(n);
+  const residuals = new Array(n);
+  for (let i = 0; i < n; i++) {
+    yHat[i] = intercept + slope * tYrs[i];
+    residuals[i] = yLog[i] - yHat[i];
+    ssRes += residuals[i] * residuals[i];
+    const dy = yLog[i] - meanY;
+    ssTot += dy * dy;
+  }
+
+  const sigma = n > 2 ? Math.sqrt(ssRes / (n - 1)) : Math.sqrt(ssRes / n);
+  const r2 = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
+  const cagr = Math.exp(slope) - 1;
+
+  const lastLogHat = yHat[n - 1];
+  const lastPrice = cleanPrices[n - 1];
+  const centerNow = Math.exp(lastLogHat);
+  const devPct = centerNow > 0 ? (lastPrice - centerNow) / centerNow : 0;
+  const zScore = sigma > 1e-9 ? residuals[n - 1] / sigma : 0;
+
+  // Construction de la projection +2 ans (pas mensuels pour une courbe fluide)
+  const projSteps = Math.max(1, Math.round(projYears * 12));
+  const lastMs = cleanMs[n - 1];
+  const allDates = [...cleanDates];
+  const priceSeries = [...cleanPrices];
+  const centerHist = yHat.map(v => +Math.exp(v).toFixed(2));
+  const centerProj = new Array(n).fill(null);
+  centerProj[n - 1] = +centerNow.toFixed(2);
+
+  const up1 = yHat.map(v => +Math.exp(v + sigma).toFixed(2));
+  const up2 = yHat.map(v => +Math.exp(v + 2 * sigma).toFixed(2));
+  const dn1 = yHat.map(v => +Math.exp(v - sigma).toFixed(2));
+  const dn2 = yHat.map(v => +Math.exp(v - 2 * sigma).toFixed(2));
+
+  for (let s = 1; s <= projSteps; s++) {
+    const dtYrs = (s / 12);
+    const dFut = new Date(lastMs + dtYrs * MS_PER_YEAR);
+    const isoFut = dFut.getFullYear() + "-" + String(dFut.getMonth() + 1).padStart(2, "0") + "-" + String(dFut.getDate()).padStart(2, "0");
+    const logVal = intercept + slope * (tSpan + dtYrs);
+    allDates.push(isoFut);
+    priceSeries.push(null);
+    centerHist.push(null);
+    centerProj.push(+Math.exp(logVal).toFixed(2));
+    up1.push(+Math.exp(logVal + sigma).toFixed(2));
+    up2.push(+Math.exp(logVal + 2 * sigma).toFixed(2));
+    dn1.push(+Math.exp(logVal - sigma).toFixed(2));
+    dn2.push(+Math.exp(logVal - 2 * sigma).toFixed(2));
+  }
+
+  const proj2y = Math.exp(intercept + slope * (tSpan + projYears));
+  const proj2yPct = lastPrice > 0 ? (proj2y - lastPrice) / lastPrice : 0;
+
+  return {
+    allDates,
+    priceSeries,
+    centerHist,
+    centerProj,
+    up1, up2, dn1, dn2,
+    histLen: n,
+    startDate: cleanDates[0],
+    endDate: cleanDates[n - 1],
+    projEndDate: allDates[allDates.length - 1],
+    lastPrice: +lastPrice.toFixed(2),
+    centerNow: +centerNow.toFixed(2),
+    up1Now: +Math.exp(lastLogHat + sigma).toFixed(2),
+    up2Now: +Math.exp(lastLogHat + 2 * sigma).toFixed(2),
+    dn1Now: +Math.exp(lastLogHat - sigma).toFixed(2),
+    dn2Now: +Math.exp(lastLogHat - 2 * sigma).toFixed(2),
+    proj2y: +proj2y.toFixed(2),
+    proj2yPct,
+    zScore: +zScore.toFixed(2),
+    devPct,
+    cagr,
+    r2,
+    sigma,
+    adjusted: !!series.adjusted,
+    freq: series.freq || "weekly"
+  };
+}
+
+function makeHibooPlugin(reg) {
+  return {
+    id: "hibooOverlay",
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.x || !scales.y) return;
+      const todayIdx = reg.histLen - 1;
+      const lastIdx = reg.allDates.length - 1;
+      const xToday = scales.x.getPixelForValue(todayIdx);
+      const xEnd = scales.x.getPixelForValue(lastIdx);
+
+      ctx.save();
+      // 1. Ligne verticale discrète "Aujourd'hui" séparant l'historique de la projection +2 ans
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.moveTo(xToday, chartArea.top);
+      ctx.lineTo(xToday, chartArea.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "600 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.fillStyle = "#94A3B8";
+      ctx.textAlign = "center";
+      ctx.fillText("Auj.", xToday, chartArea.top - 5);
+
+      // 2. Étiquette du cours actuel juste à côté du point d'aujourd'hui
+      const yNow = scales.y.getPixelForValue(reg.lastPrice);
+      ctx.beginPath();
+      ctx.arc(xToday, yNow, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#38BDF8";
+      ctx.fill();
+
+      // 3. Étiquettes façon Hiboo à droite (+2σ, +1σ, Cible +2a, -1σ, -2σ) avec anti-chevauchement
+      const rawItems = [
+        { val: reg.up2[lastIdx], color: "#FB7185", tag: "+2σ" },
+        { val: reg.up1[lastIdx], color: "#FBBF24", tag: "+1σ" },
+        { val: reg.proj2y, color: "#F97316", tag: "Cible" },
+        { val: reg.dn1[lastIdx], color: "#34D399", tag: "-1σ" },
+        { val: reg.dn2[lastIdx], color: "#10B981", tag: "-2σ" }
+      ].map(it => ({ ...it, y: scales.y.getPixelForValue(it.val) }))
+       .sort((a, b) => a.y - b.y);
+
+      const minGap = 11.5;
+      for (let i = 1; i < rawItems.length; i++) {
+        if (rawItems[i].y - rawItems[i - 1].y < minGap) {
+          rawItems[i].y = rawItems[i - 1].y + minGap;
+        }
+      }
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      rawItems.forEach(it => {
+        const yClamped = Math.max(chartArea.top + 5, Math.min(chartArea.bottom - 5, it.y));
+        ctx.beginPath();
+        ctx.arc(xEnd, scales.y.getPixelForValue(it.val), 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = it.color;
+        ctx.fill();
+        ctx.font = it.tag === "Cible" ? "800 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif" : "600 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+        ctx.fillStyle = it.color;
+        const lbl = it.val >= 1000 ? Math.round(it.val).toString() : it.val.toFixed(it.val >= 100 ? 1 : 2);
+        ctx.fillText(lbl, xEnd + 5, yClamped);
+      });
+      ctx.restore();
+    }
+  };
+}
+
+function setRegHorizonPreset(preset) {
+  if (!activeModalStock) return;
+  const { source, ticker } = activeModalStock;
+  const item = state[source].find(x => x.ticker === ticker);
+  const analytics = getStockAnalytics(item);
+  const dates = (analytics.reg_series && analytics.reg_series.dates) || [];
+  activeRegHorizon = preset;
+  activeRegStartDate = getDefaultRegStartDate(dates, preset);
+  if (state.regStarts && state.regStarts[ticker]) {
+    delete state.regStarts[ticker];
+    saveLocalState();
+  }
+  renderStockModal();
+}
+
+function onRegStartDateChange(newDate) {
+  if (!activeModalStock || !newDate) return;
+  const { source, ticker } = activeModalStock;
+  const item = state[source].find(x => x.ticker === ticker);
+  const analytics = getStockAnalytics(item);
+  const dates = (analytics.reg_series && analytics.reg_series.dates) || [];
+  if (dates.length >= 12) {
+    const maxAllowed = dates[dates.length - 12];
+    if (Date.parse(newDate) > Date.parse(maxAllowed)) {
+      showToast("Choisissez une date antérieure (min. 12 points)", true);
+      newDate = maxAllowed;
+    }
+  }
+  activeRegHorizon = "custom";
+  activeRegStartDate = newDate;
+  state.regStarts = state.regStarts || {};
+  state.regStarts[ticker] = newDate;
+  saveLocalState();
+  renderStockModal();
+}
+
 function getFvBaseline(item, analytics) {
   const fvd = analytics.fair_value_data || {};
   const val = analytics.valuation || {};
@@ -1811,15 +2102,16 @@ function getFvBaseline(item, analytics) {
 
   if (years.length < 2) {
     // Reconstruct 5-year annual series from reg_5y or synthetic CAGR for immediate chart display
-    const reg = analytics.reg_5y || analytics.reg_3y;
+    const regSer = analytics.reg_series;
+    const regPrices = (regSer && regSer.prices && regSer.prices.length >= 5) ? regSer.prices.slice(-260) : ((analytics.reg_5y && analytics.reg_5y.prices) || []);
     const curYr = new Date().getFullYear();
     const gEst = Math.max(-0.15, Math.min(0.35, (histEpsCagr || 12) / 100));
     years = [curYr - 4, curYr - 3, curYr - 2, curYr - 1, curYr].map(String);
     epsHist = years.map((_, i) => +(eps0 / Math.pow(1 + gEst, 4 - i)).toFixed(2));
     fcfHist = years.map((_, i) => +(fcf0 / Math.pow(1 + gEst, 4 - i)).toFixed(2));
-    if (reg && reg.prices && reg.prices.length >= 5) {
-      const step = (reg.prices.length - 1) / 4;
-      priceHist = [0, 1, 2, 3, 4].map(i => reg.prices[Math.round(i * step)]);
+    if (regPrices.length >= 5) {
+      const step = (regPrices.length - 1) / 4;
+      priceHist = [0, 1, 2, 3, 4].map(i => regPrices[Math.round(i * step)]);
     } else {
       priceHist = epsHist.map(v => +(v * peMed).toFixed(2));
       priceHist[priceHist.length - 1] = pNow;
@@ -1893,11 +2185,7 @@ function onFvMetricChange(newMetric) {
   if (!activeModalStock || !activeFvDraft) return;
   const { source, ticker } = activeModalStock;
   const item = state[source].find(x => x.ticker === ticker);
-  const md = (marketCache.stocks || {})[ticker];
-  const previewBase = buildPreviewAnalytics(item);
-  const analytics = (md && md.live_analytics && md.reg_5y)
-    ? { ...md, quant: (md.quant && md.quant.years && md.quant.years.length) ? md.quant : previewBase.quant, quantIsPreview: !(md.quant && md.quant.years && md.quant.years.length), isPreview: false }
-    : { ...previewBase, quantIsPreview: true };
+  const analytics = getStockAnalytics(item);
   const base = getFvBaseline(item, analytics);
   activeFvDraft.metric = newMetric;
   activeFvDraft.multiple = +(newMetric === "eps" ? base.peMed : base.pfcfMed).toFixed(2);
@@ -1916,8 +2204,7 @@ function saveFvSimulation() {
   const { source, ticker } = activeModalStock;
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return;
-  const md = (marketCache.stocks || {})[ticker];
-  const analytics = (md && md.live_analytics && md.reg_5y) ? { ...md, isPreview: false } : buildPreviewAnalytics(item);
+  const analytics = getStockAnalytics(item);
   const base = getFvBaseline(item, analytics);
   const metric0 = activeFvDraft.metric === "eps" ? base.eps0 : base.fcf0;
   const res = calcFairValueCore(item.price, metric0, activeFvDraft.growth, activeFvDraft.multiple, activeFvDraft.targetReturn, activeFvDraft.horizon, activeFvDraft.includeDiv, base.divYield);
@@ -1962,6 +2249,14 @@ function openStockModal(source, ticker) {
   activeModalTab = "quant";
   activeFvDraft = null;
   activeFvViewMode = "chart";
+  const savedStart = (state.regStarts || {})[ticker];
+  if (savedStart) {
+    activeRegHorizon = "custom";
+    activeRegStartDate = savedStart;
+  } else {
+    activeRegHorizon = "5y";
+    activeRegStartDate = null;
+  }
   document.getElementById("stockModal").classList.remove("hidden");
   renderStockModal();
 }
@@ -1979,8 +2274,7 @@ function renderStockModal() {
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return closeStockModal();
 
-  const md = (marketCache.stocks || {})[ticker];
-  const analytics = (md && md.live_analytics && md.reg_5y) ? { ...md, isPreview: false } : buildPreviewAnalytics(item);
+  const analytics = getStockAnalytics(item);
   const zbUrl = "https://www.zonebourse.com/recherche/?q=" + encodeURIComponent(item.name);
   const tvUrl = "https://www.tradingview.com/symbols/" + encodeURIComponent(item.ticker.replace(":", "-"));
   const p52 = pos52(item);
@@ -2085,24 +2379,88 @@ function renderStockModal() {
       </div>
     `;
   } else if (activeModalTab === "regression") {
-    const reg = activeRegHorizon === "3y" ? (analytics.reg_3y || analytics.reg_5y) : (analytics.reg_5y || analytics.reg_3y);
-    const z = reg ? reg.z_score : 0;
-    const zLbl = z <= -1.2 ? "🟢 Décote statistique" : z <= 0.5 ? "🔵 Équilibre" : z <= 1.5 ? "🟠 Tendu" : "🔴 Surchauffe";
-    const zCol = z <= -1.2 ? "text-emerald-300" : z <= 0.5 ? "text-sky-300" : z <= 1.5 ? "text-amber-300" : "text-rose-300";
+    const ser = analytics.reg_series;
+    const allDates = (ser && ser.dates) || [];
+    if (!activeRegStartDate && allDates.length) {
+      activeRegStartDate = getDefaultRegStartDate(allDates, activeRegHorizon === "custom" ? "5y" : activeRegHorizon);
+    }
+    const reg = computeHibooRegression(ser, activeRegStartDate, 2);
+    const minDate = allDates.length ? allDates[0] : "";
+    const maxStartDate = allDates.length >= 12 ? allDates[allDates.length - 12] : (allDates[0] || "");
+    const z = reg ? reg.zScore : 0;
+    const zLbl = z <= -1.0 ? "🟢 Sous-évalué" : z <= 0.5 ? "🔵 Équilibre" : z <= 1.2 ? "🟠 Tendu" : "🔴 Surévalué";
+    const zCol = z <= -1.0 ? "text-emerald-300" : z <= 0.5 ? "text-sky-300" : z <= 1.2 ? "text-amber-300" : "text-rose-300";
+    const r2Pct = reg ? reg.r2 * 100 : 0;
+    const r2Lbl = r2Pct >= 80 ? "Très fiable" : r2Pct >= 60 ? "Fiabilité moy." : "Cyclique / Bruit";
+    const r2Col = r2Pct >= 80 ? "text-emerald-300" : r2Pct >= 60 ? "text-sky-300" : "text-amber-300";
+
     bodyHtml = `
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-slate-300">Canal log-linéaire ±1σ / ±2σ</span>
-        <div class="flex gap-1 bg-slate-900 p-0.5 rounded-lg text-[11px]">
-          <button onclick="activeRegHorizon='3y';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${activeRegHorizon==='3y'?'bg-emerald-500 text-slate-950':'text-slate-400'}">3 ans</button>
-          <button onclick="activeRegHorizon='5y';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${activeRegHorizon==='5y'?'bg-emerald-500 text-slate-950':'text-slate-400'}">5 ans</button>
+      ${analytics.regSeriesIsLive && !analytics.regAdjusted ? `
+        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
+          ⏳ Relancez GitHub Actions avec <code>update_data.py v3.3</code> pour activer l'historique hebdomadaire long terme <b>Adj Close</b> (ajusté dividendes + splits).
+        </div>
+      ` : ""}
+
+      <!-- BARRE DE CONTRÔLE : HORIZONS + DATE DE DÉBUT (EFFET DE BORD) -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-bold text-white">Droite Hiboo (Log)</span>
+            <span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">${reg && reg.adjusted ? "Adj Close" : "Close"} • ${reg && reg.freq === "weekly" ? "Hebdo" : "Mens."}</span>
+          </div>
+          <div class="flex gap-1 bg-slate-950 p-0.5 rounded-lg text-[10px]">
+            ${[["3y","3A"],["5y","5A"],["10y","10A"],["max","Max"]].map(([k, lbl]) => `
+              <button onclick="setRegHorizonPreset('${k}')" class="px-2 py-1 rounded-md font-bold ${activeRegHorizon===k?'bg-orange-500 text-slate-950':'text-slate-400'}">${lbl}</button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-800/80">
+          <label class="text-slate-400 font-medium shrink-0">📅 Début régression :</label>
+          <div class="flex items-center gap-1.5">
+            <input type="date" value="${reg ? reg.startDate : (activeRegStartDate || '')}" min="${minDate}" max="${maxStartDate}" onchange="onRegStartDateChange(this.value)" class="px-2 py-1 text-[11px] font-semibold" />
+            ${activeRegHorizon === "custom" ? `<button onclick="setRegHorizonPreset('5y')" title="Réinitialiser à 5 ans" class="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] font-bold">↺</button>` : ""}
+          </div>
         </div>
       </div>
-      <div class="grid grid-cols-3 gap-2 text-center">
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Z-Score</div><div class="text-base font-extrabold ${zCol}">${z>0?"+":""}${z.toFixed(2)} σ</div><div class="text-[10px] text-slate-400">${zLbl}</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Tendance CAGR</div><div class="text-base font-extrabold text-white">${fmtPct(reg.cagr)}</div><div class="text-[10px] text-slate-400">pente / an</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Régularité R²</div><div class="text-base font-extrabold text-sky-300">${(reg.r2*100).toFixed(0)} %</div><div class="text-[10px] text-slate-400">${reg.r2>=0.75?"Régulier":"Cyclique"}</div></div>
-      </div>
-      <div class="bg-slate-900/70 rounded-2xl p-3 h-64"><canvas id="modalRegChart"></canvas></div>
+
+      ${reg ? `
+        <!-- 4 KPIs DE DÉCISION -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
+          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400">Écart / Centrale</div>
+            <div class="text-sm font-extrabold ${zCol} mt-0.5">${fmtPct(reg.devPct)}</div>
+            <div class="text-[10px] font-bold ${zCol}">${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}</div>
+          </div>
+          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400">CAGR théorique</div>
+            <div class="text-sm font-extrabold text-white mt-0.5">${fmtPct(reg.cagr)}/an</div>
+            <div class="text-[10px] text-slate-400">pente ln(Prix)</div>
+          </div>
+          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400">Fiabilité R²</div>
+            <div class="text-sm font-extrabold ${r2Col} mt-0.5">${r2Pct.toFixed(1).replace(".",",")} %</div>
+            <div class="text-[10px] text-slate-400">${r2Lbl}</div>
+          </div>
+          <div class="bg-slate-900/85 border border-orange-500/30 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400">Cible +2 ans</div>
+            <div class="text-sm font-extrabold text-orange-400 mt-0.5">${fmtNum(reg.proj2y)} ${item.currency}</div>
+            <div class="text-[10px] font-semibold ${reg.proj2yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj2yPct)} vs cours</div>
+          </div>
+        </div>
+
+        <!-- GRAPHIQUE ÉCHELLE LOGARITHMIQUE FAÇON HIBOO -->
+        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
+          <div class="h-72"><canvas id="modalRegChart"></canvas></div>
+          <div class="grid grid-cols-5 gap-1 pt-2 border-t border-slate-800/80 text-center text-[10px]">
+            <div class="bg-emerald-500/10 rounded-lg py-1"><div class="text-emerald-400 font-bold">-2σ</div><div class="text-slate-200 font-semibold">${fmtNum(reg.dn2Now, reg.dn2Now>=100?0:1)}</div></div>
+            <div class="bg-emerald-500/10 rounded-lg py-1"><div class="text-emerald-300 font-bold">-1σ</div><div class="text-slate-200 font-semibold">${fmtNum(reg.dn1Now, reg.dn1Now>=100?0:1)}</div></div>
+            <div class="bg-orange-500/15 rounded-lg py-1 border border-orange-500/30"><div class="text-orange-400 font-bold">Centrale</div><div class="text-white font-extrabold">${fmtNum(reg.centerNow, reg.centerNow>=100?0:1)}</div></div>
+            <div class="bg-amber-500/10 rounded-lg py-1"><div class="text-amber-300 font-bold">+1σ</div><div class="text-slate-200 font-semibold">${fmtNum(reg.up1Now, reg.up1Now>=100?0:1)}</div></div>
+            <div class="bg-rose-500/10 rounded-lg py-1"><div class="text-rose-400 font-bold">+2σ</div><div class="text-slate-200 font-semibold">${fmtNum(reg.up2Now, reg.up2Now>=100?0:1)}</div></div>
+          </div>
+          <div class="text-[10px] text-slate-500 text-center">Période analysée : ${reg.startDate} → ${reg.endDate} • Projection centrale jusqu'au ${reg.projEndDate}</div>
+        </div>
+      ` : `<div class="text-xs text-slate-400 p-4 text-center">Historique insuffisant pour tracer la droite de régression logarithmique.</div>`}
     `;
   } else if (activeModalTab === "valuation") {
     const val = analytics.valuation || {};
@@ -2381,22 +2739,74 @@ function renderStockModal() {
       renderQuantBarChart("qChartDebt", yrs, q.net_debt_ebitda || [], "debt", "#38BDF8", "#0284C7");
     }
   } else if (activeModalTab === "regression") {
-    const reg = activeRegHorizon === "3y" ? (analytics.reg_3y || analytics.reg_5y) : (analytics.reg_5y || analytics.reg_3y);
-    if (reg) activeCharts.push(new Chart(document.getElementById("modalRegChart"), {
-      type: "line",
-      data: {
-        labels: reg.dates,
-        datasets: [
-          { label: "+2σ", data: reg.up2, borderColor: "rgba(251,113,133,0.7)", borderDash: [4,4], borderWidth: 1.2, pointRadius: 0 },
-          { label: "+1σ", data: reg.up1, borderColor: "rgba(251,191,36,0.65)", borderDash: [4,4], borderWidth: 1.2, pointRadius: 0 },
-          { label: "Régression", data: reg.center, borderColor: "#F59E0B", borderWidth: 2, pointRadius: 0 },
-          { label: "-1σ", data: reg.dn1, borderColor: "rgba(52,211,153,0.65)", borderDash: [4,4], borderWidth: 1.2, pointRadius: 0 },
-          { label: "-2σ", data: reg.dn2, borderColor: "rgba(16,185,129,0.85)", borderDash: [4,4], borderWidth: 1.2, pointRadius: 0 },
-          { label: "Cours", data: reg.prices, borderColor: "#38BDF8", borderWidth: 2.5, pointRadius: 0, tension: 0.2 },
-        ]
-      },
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { x: { ticks: { color: "#64748B", maxTicksLimit: 6, font: { size: 10 } }, grid: { display: false } }, y: { ticks: { color: "#94A3B8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } } } }
-    }));
+    const ser = analytics.reg_series;
+    const reg = computeHibooRegression(ser, activeRegStartDate, 2);
+    const canvas = document.getElementById("modalRegChart");
+    if (reg && canvas) {
+      const allPosVals = [...reg.priceSeries, ...reg.up2, ...reg.dn2].filter(v => v !== null && v > 0);
+      const yMin = Math.min(...allPosVals) * 0.88;
+      const yMax = Math.max(...allPosVals) * 1.12;
+      activeCharts.push(new Chart(canvas, {
+        type: "line",
+        data: {
+          labels: reg.allDates,
+          datasets: [
+            { label: "+2σ", data: reg.up2, borderColor: "rgba(251,113,133,0.72)", borderDash: [4,4], borderWidth: 1.1, pointRadius: 0 },
+            { label: "+1σ", data: reg.up1, borderColor: "rgba(251,191,36,0.68)", borderDash: [4,4], borderWidth: 1.1, pointRadius: 0 },
+            { label: "Droite centrale", data: reg.centerHist, borderColor: "#F97316", borderWidth: 2.2, pointRadius: 0 },
+            { label: "Projection +2 ans", data: reg.centerProj, borderColor: "#F97316", borderDash: [6,4], borderWidth: 2.2, pointRadius: 0 },
+            { label: "-1σ", data: reg.dn1, borderColor: "rgba(52,211,153,0.68)", borderDash: [4,4], borderWidth: 1.1, pointRadius: 0 },
+            { label: "-2σ", data: reg.dn2, borderColor: "rgba(16,185,129,0.82)", borderDash: [4,4], borderWidth: 1.1, pointRadius: 0 },
+            { label: "Cours ajusté", data: reg.priceSeries, borderColor: "#38BDF8", borderWidth: 1.8, pointRadius: 0, tension: 0.1 },
+          ]
+        },
+        plugins: [makeHibooPlugin(reg)],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 14, right: 54, left: 2, bottom: 0 } },
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 9, font: { size: 9.5 }, filter: (li) => li.text !== "Projection +2 ans" } },
+            tooltip: { callbacks: { label: c => c.raw !== null ? `${c.dataset.label} : ${fmtNum(c.raw)} ${item.currency}` : null } }
+          },
+          scales: {
+            x: {
+              ticks: {
+                color: "#64748B", maxTicksLimit: 7, font: { size: 9.5 },
+                callback: function(val) {
+                  const lbl = this.getLabelForValue(val);
+                  return lbl ? lbl.slice(0, 4) : "";
+                }
+              },
+              grid: { color: "rgba(148,163,184,0.06)" }
+            },
+            y: {
+              type: "logarithmic",
+              min: yMin,
+              max: yMax,
+              ticks: {
+                color: "#94A3B8",
+                font: { size: 9.5 },
+                autoSkip: true,
+                maxTicksLimit: 7,
+                callback: (v) => {
+                  const n = Number(v);
+                  if (!isFinite(n) || n <= 0) return "";
+                  const mag = Math.pow(10, Math.floor(Math.log10(n)));
+                  const lead = n / mag;
+                  if ([1, 1.5, 2, 3, 5, 7, 8].some(k => Math.abs(lead - k) < 0.08)) {
+                    return n >= 100 ? Math.round(n) : +n.toFixed(1);
+                  }
+                  return "";
+                }
+              },
+              grid: { color: "rgba(148,163,184,0.10)" }
+            }
+          }
+        }
+      }));
+    }
   } else if (activeModalTab === "valuation") {
     const val = analytics.valuation || {};
     const isPe = activeValMetric === "pe";
