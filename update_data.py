@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v3.3 — Moteur de mise à jour automatique (Droite Hiboo Adj Close + Quantitatif) (GitHub Actions + yfinance)
+PulseCap v3.4 — Moteur de mise à jour automatique (Droite Hiboo 25 ans Adj/Brut + Pays/Cap + Quantitatif) (GitHub Actions + yfinance)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -746,7 +746,7 @@ def fetch_fx_rates(existing_fx):
     return fx
 
 
-def clean_price_series(series, max_years=20):
+def clean_price_series(series, max_years=25):
     """Nettoie une série de cours ajustés (NaN, <=0, pics aberrants isolés) et limite à max_years."""
     if series is None or series.empty:
         return pd.Series(dtype=float)
@@ -783,7 +783,7 @@ def clean_price_series(series, max_years=20):
     return s
 
 
-def compute_log_regression(close_series, years=5, proj_years=2):
+def compute_log_regression(close_series, years=5, proj_years=1):
     """
     Calcule la régression log-linéaire façon Hiboo sur ln(Prix) en temps réel (années) :
       - CAGR théorique déduit de la pente
@@ -821,7 +821,8 @@ def compute_log_regression(close_series, years=5, proj_years=2):
     center_now = math.exp(float(y_hat[-1]))
     dev_pct = (float(prices[-1]) - center_now) / center_now if center_now > 0 else 0.0
     z_score = float(residuals[-1] / sigma) if sigma > 1e-9 else 0.0
-    proj_target = math.exp(float(intercept + slope * (t_years[-1] + proj_years)))
+    proj_1y = math.exp(float(intercept + slope * (t_years[-1] + 1.0)))
+    proj_2y = math.exp(float(intercept + slope * (t_years[-1] + 2.0)))
 
     return {
         "start_date": s.index[0].strftime("%Y-%m-%d"),
@@ -832,7 +833,8 @@ def compute_log_regression(close_series, years=5, proj_years=2):
         "r2": round(r2, 3),
         "sigma": round(sigma, 4),
         "center_now": round(center_now, 2),
-        "proj_2y": round(proj_target, 2),
+        "proj_1y": round(proj_1y, 2),
+        "proj_2y": round(proj_2y, 2),
         "up1_now": round(math.exp(float(y_hat[-1]) + sigma), 2),
         "up2_now": round(math.exp(float(y_hat[-1]) + 2 * sigma), 2),
         "dn1_now": round(math.exp(float(y_hat[-1]) - sigma), 2),
@@ -1171,7 +1173,7 @@ def fetch_stock_data(mic_ticker, meta):
         return None
 
     tk = yf.Ticker(ysym)
-    # Historique long terme hebdomadaire avec conservation de Adj Close (ajusté splits + dividendes) et Close brut
+    # Historique long terme (jusqu'à 25 ans) en hebdomadaire avec conservation de Close (brut) et Adj Close (dividendes + splits)
     hist = tk.history(period="max", interval="1wk", auto_adjust=False)
     is_weekly = True
     if hist is None or hist.empty or len(hist) < 20:
@@ -1210,13 +1212,15 @@ def fetch_stock_data(mic_ticker, meta):
             if adj_close.empty:
                 adj_close = raw_close.copy()
 
-    # Nettoyage des valeurs nulles/aberrantes + échantillonnage hebdomadaire si historique > 5 ans
-    adj_clean = clean_price_series(adj_close, max_years=20)
-    raw_clean = clean_price_series(raw_close, max_years=20)
+    # Nettoyage des valeurs nulles/aberrantes sur 25 ans + échantillonnage hebdomadaire si > 5 ans en daily
+    adj_clean = clean_price_series(adj_close, max_years=25)
+    raw_clean = clean_price_series(raw_close, max_years=25)
 
     if not is_weekly and len(adj_clean) > 260:
         try:
             adj_clean = adj_clean.resample("W-FRI").last().dropna()
+            if not raw_clean.empty:
+                raw_clean = raw_clean.resample("W-FRI").last().dropna()
             is_weekly = True
         except Exception:
             pass
@@ -1255,14 +1259,20 @@ def fetch_stock_data(mic_ticker, meta):
     if target is not None:
         target *= scale
 
-    # Régression log-linéaire façon Hiboo sur cours ajustés (Adj Close) + série complète pour date de début libre
-    reg_5y = compute_log_regression(adj_clean, years=5, proj_years=2)
-    reg_3y = compute_log_regression(adj_clean, years=3, proj_years=2)
+    # Régression log-linéaire façon Hiboo : on stocke les deux séries alignées (Adj Close + Close brut)
+    reg_5y = compute_log_regression(adj_clean, years=5, proj_years=1)
+    reg_3y = compute_log_regression(adj_clean, years=3, proj_years=1)
     reg_series = None
     if len(adj_clean) >= 10:
+        if not raw_clean.empty:
+            raw_aligned = raw_clean.reindex(adj_clean.index, method="nearest", tolerance=pd.Timedelta(days=6))
+            raw_aligned = raw_aligned.fillna(adj_clean)
+        else:
+            raw_aligned = adj_clean
         reg_series = {
             "dates": [d.strftime("%Y-%m-%d") for d in adj_clean.index],
             "prices": [round(float(v), 2) for v in adj_clean.values],
+            "raw_prices": [round(float(v), 2) for v in raw_aligned.values],
             "adjusted": True,
             "freq": "weekly" if is_weekly else "daily",
         }
@@ -1276,9 +1286,12 @@ def fetch_stock_data(mic_ticker, meta):
     if website:
         domain = website.replace("https://", "").replace("http://", "").split("/")[0].replace("www.", "")
 
+    country = str(info.get("country") or "").strip() or None
+
     return {
         "yahoo": ysym,
         "domain": domain or None,
+        "country": country,
         "price": round(price, 2),
         "low52": round(low52, 2) if low52 else None,
         "high52": round(high52, 2) if high52 else None,
