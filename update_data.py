@@ -557,7 +557,7 @@ TICKERS = {
     "currency": "SGD"
   },
   "NASDAQ:SPCX": {
-    "yahoo": "TICKER_EXACT",
+    "yahoo": "SPCX",
     "name": "SpaceX",
     "currency": "USD"
   },
