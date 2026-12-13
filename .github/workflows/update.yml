@@ -1,0 +1,39 @@
+name: PulseCap — Mise à jour automatique des cours & fondamentaux
+
+on:
+  schedule:
+    # Du lundi au vendredi à 17h45 UTC (après clôture Europe)
+    - cron: '45 17 * * 1-5'
+    # Du lundi au vendredi à 21h30 UTC (après clôture US)
+    - cron: '30 21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-market-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupération du dépôt
+        uses: actions/checkout@v4
+
+      - name: Configuration de Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Installation des dépendances
+        run: pip install -r requirements.txt
+
+      - name: Exécution du moteur PulseCap
+        run: python update_data.py
+
+      - name: Sauvegarde de market_data.json sur GitHub
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "PulseCap Bot"
+          git add market_data.json
+          git diff --staged --quiet || git commit -m "🔄 Mise à jour auto cours & fondamentaux ($(date -u +'%d/%m/%Y %H:%M UTC'))"
+          git push
