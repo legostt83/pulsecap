@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v3.5 — Moteur multi-sources (Dividendes officiels par pays + Droite Hiboo 25 ans + Quantitatif) (GitHub Actions + yfinance)
+PulseCap v3.7 — Moteur multi-sources (Historique Dividendes annuel + Consensus 3 ans + WSTP + Buybacks + Quantitatif) (GitHub Actions + yfinance)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -1338,6 +1338,257 @@ def reconstruct_total_return_series(raw_daily, yf_adj_daily, div_dict):
     return calc_adj, valid_div_count, round(valid_div_total, 2)
 
 
+def compute_dividend_history(div_dict, raw_daily, price, info, div_sources, scale=1.0, eps_ttm=None):
+    """
+    Agrège l'historique officiel multi-sources des dividendes par année civile (jusqu'à 12 ans)
+    pour alimenter le diagramme 'Buybacks & Dividendes' :
+      - Dividende annuel par action (DPS)
+      - Rendement annuel (%) calculé sur le cours de clôture fin d'année
+      - Dividende TTM (12 mois glissants), rendement actuel, CAGR 5 ans, payout ratio, série d'années consécutives
+    """
+    now_utc = datetime.now(timezone.utc)
+    cur_year = now_utc.year
+    cur_month = now_utc.month
+
+    annual_sums = {}
+    ttm_dps = 0.0
+    last_ex_date = None
+    last_amount = None
+    cutoff_ttm = pd.Timestamp(now_utc.replace(tzinfo=None)) - pd.Timedelta(days=365)
+
+    if div_dict:
+        for dt, amt in sorted(div_dict.items()):
+            if amt is None or amt <= 0:
+                continue
+            yr = int(dt.year)
+            annual_sums[yr] = annual_sums.get(yr, 0.0) + float(amt)
+            if dt >= cutoff_ttm:
+                ttm_dps += float(amt)
+            last_ex_date = dt.strftime("%Y-%m-%d")
+            last_amount = round(float(amt), 4)
+
+    # Repli TTM via info.dividendRate si l'entreprise verse mais que le calendrier 365j tombe entre 2 détachements
+    info_rate = safe_float(info.get("dividendRate"))
+    if info_rate and info_rate > 0:
+        info_rate = info_rate * scale
+    if ttm_dps <= 0 and info_rate and info_rate > 0:
+        ttm_dps = info_rate
+
+    # Sélection des 12 dernières années civiles pertinentes
+    sorted_yrs = sorted(annual_sums.keys())
+    if len(sorted_yrs) > 12:
+        sorted_yrs = sorted_yrs[-12:]
+
+    years_out = []
+    dps_out = []
+    yield_out = []
+
+    for yr in sorted_yrs:
+        dps_v = round(annual_sums[yr], 3)
+        # Détecte si l'année en cours est encore incomplète
+        is_partial = (yr == cur_year and cur_month < 11 and (yr - 1) in annual_sums and dps_v < 0.80 * annual_sums[yr - 1])
+        yr_lbl = f"{yr}*" if is_partial else str(yr)
+        years_out.append(yr_lbl)
+        dps_out.append(dps_v)
+
+        # Cours de clôture de fin d'année pour calculer le rendement annuel historique
+        yr_yield = None
+        if raw_daily is not None and not raw_daily.empty:
+            yr_slice = raw_daily[raw_daily.index.year == yr]
+            if not yr_slice.empty:
+                yr_close = float(yr_slice.iloc[-1])
+                if yr_close > 0:
+                    y_pct = (dps_v / yr_close) * 100.0
+                    if 0.0 <= y_pct <= 30.0:
+                        yr_yield = round(y_pct, 2)
+        yield_out.append(yr_yield)
+
+    # Rendement actuel (%)
+    cur_yield = None
+    if price and price > 0 and ttm_dps > 0:
+        y_calc = (ttm_dps / price) * 100.0
+        if 0.0 < y_calc <= 30.0:
+            cur_yield = round(y_calc, 2)
+    if cur_yield is None:
+        raw_dy = safe_float(info.get("dividendYield"), 0.0) or 0.0
+        if raw_dy > 0:
+            dy_pct = raw_dy * 100.0 if raw_dy < 0.25 else raw_dy
+            if 0.0 < dy_pct <= 30.0:
+                cur_yield = round(dy_pct, 2)
+
+    # Croissance annuelle moyenne (CAGR 5 ans ou max disponible) sur années complètes
+    full_yrs = [yr for yr in sorted_yrs if not (yr == cur_year and cur_month < 11 and (yr - 1) in annual_sums and annual_sums[yr] < 0.80 * annual_sums[yr - 1])]
+    cagr_5y = None
+    if len(full_yrs) >= 2:
+        end_yr = full_yrs[-1]
+        # Cherche un point de départ ~5 ans avant (ou le plus ancien disponible)
+        target_start = end_yr - 5
+        start_yr = min(full_yrs, key=lambda y: abs(y - target_start))
+        if start_yr >= end_yr:
+            start_yr = full_yrs[0]
+        span = end_yr - start_yr
+        v0 = annual_sums.get(start_yr, 0.0)
+        v1 = annual_sums.get(end_yr, 0.0)
+        if span >= 1 and v0 > 0 and v1 > 0:
+            cagr_val = (((v1 / v0) ** (1.0 / span)) - 1.0) * 100.0
+            if -80.0 <= cagr_val <= 150.0:
+                cagr_5y = round(cagr_val, 1)
+
+    # Nombre d'années consécutives de versement sans interruption (en partant de la dernière année complète)
+    streak = 0
+    if full_yrs:
+        check_yr = full_yrs[-1]
+        if check_yr >= cur_year - 1:
+            while annual_sums.get(check_yr, 0.0) > 0:
+                streak += 1
+                check_yr -= 1
+
+    # Payout ratio (%)
+    payout_pct = None
+    pr_raw = safe_float(info.get("payoutRatio"))
+    if pr_raw is not None and 0.0 <= pr_raw <= 2.5:
+        payout_pct = round(pr_raw * 100.0, 1)
+    elif ttm_dps > 0 and eps_ttm and eps_ttm > 0:
+        pr_calc = (ttm_dps / eps_ttm) * 100.0
+        if 0.0 <= pr_calc <= 250.0:
+            payout_pct = round(pr_calc, 1)
+
+    return {
+        "years": years_out,
+        "annual_dps": dps_out,
+        "annual_yield_pct": yield_out,
+        "ttm_dps": round(ttm_dps, 3) if ttm_dps > 0 else 0.0,
+        "current_yield_pct": cur_yield if cur_yield is not None else 0.0,
+        "cagr_5y_pct": cagr_5y,
+        "payout_ratio_pct": payout_pct,
+        "streak_years": int(streak),
+        "last_ex_date": last_ex_date,
+        "last_amount": last_amount,
+        "sources": list(div_sources or []),
+        "has_dividends": bool(len(dps_out) > 0 or (cur_yield and cur_yield > 0)),
+    }
+
+
+def fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence):
+    """
+    Extrait le tableau Consensus 3 ans (BNPA, Progression %, PER) + Objectif de cours & nb d'analystes
+    via tk.earnings_estimate ('0y', '+1y') et tk.info.
+    Ne fabrique jamais d'estimations : renvoie None sur les cases non couvertes.
+    """
+    now_yr = datetime.now(timezone.utc).year
+    fv_years = (fair_value_data or {}).get("years") or []
+    fv_eps = (fair_value_data or {}).get("eps") or []
+
+    # Détermination des 3 années (N-1 réel, N en cours est., N+1 est.)
+    last_actual_yr = None
+    last_actual_eps = None
+    for y_s, e_v in zip(fv_years, fv_eps):
+        if e_v is not None and str(y_s).isdigit():
+            last_actual_yr = int(y_s)
+            last_actual_eps = safe_float(e_v)
+
+    base_yr = last_actual_yr if (last_actual_yr and abs(now_yr - last_actual_yr) <= 2) else (now_yr - 1)
+    yr_labels = [str(base_yr), str(base_yr + 1), str(base_yr + 2)]
+
+    eps_0 = last_actual_eps
+    eps_1 = None
+    eps_2 = None
+    g_1_raw = None
+    g_2_raw = None
+    analysts_eps = None
+
+    def normalize_eps(val):
+        v = safe_float(val)
+        if v is None:
+            return None
+        # Protection Londres (GBp vs GBP) : évite de mélanger pence et livres
+        if is_pence and price and price > 0 and abs(v) > price * 1.5:
+            v = v * 0.01
+        return round(v, 2)
+
+    try:
+        ee = tk.earnings_estimate
+        if ee is not None and not ee.empty:
+            idx_lower = {str(k).strip().lower(): k for k in ee.index}
+            if "0y" in idx_lower:
+                row0 = ee.loc[idx_lower["0y"]]
+                y_ago = normalize_eps(row0.get("yearAgoEps"))
+                if y_ago is not None:
+                    eps_0 = y_ago
+                eps_1 = normalize_eps(row0.get("avg"))
+                g0 = safe_float(row0.get("growth"))
+                if g0 is not None:
+                    g_1_raw = round(g0 * 100.0, 1)
+                n_an = safe_float(row0.get("numberOfAnalysts"))
+                if n_an and n_an > 0:
+                    analysts_eps = int(round(n_an))
+            if "+1y" in idx_lower:
+                row1 = ee.loc[idx_lower["+1y"]]
+                eps_2 = normalize_eps(row1.get("avg"))
+                g1 = safe_float(row1.get("growth"))
+                if g1 is not None:
+                    g_2_raw = round(g1 * 100.0, 1)
+                if analysts_eps is None:
+                    n_an = safe_float(row1.get("numberOfAnalysts"))
+                    if n_an and n_an > 0:
+                        analysts_eps = int(round(n_an))
+    except Exception:
+        pass
+
+    # Repli léger via tk.info uniquement si données officielles présentes (trailingEps / forwardEps)
+    if eps_0 is None:
+        eps_0 = normalize_eps(info.get("trailingEps"))
+    if eps_1 is None and eps_2 is None:
+        fwd_eps = normalize_eps(info.get("forwardEps"))
+        if fwd_eps is not None:
+            eps_1 = fwd_eps
+
+    # Calcul des progressions YoY (%)
+    def calc_growth(prev_v, cur_v, fallback_g):
+        if prev_v is not None and cur_v is not None and prev_v > 0:
+            pct = ((cur_v - prev_v) / prev_v) * 100.0
+            if -200.0 <= pct <= 500.0:
+                return round(pct, 1)
+        return fallback_g
+
+    growth_1 = calc_growth(eps_0, eps_1, g_1_raw)
+    growth_2 = calc_growth(eps_1, eps_2, g_2_raw)
+
+    def calc_per(e_val):
+        if price and price > 0 and e_val is not None and e_val > 0:
+            r = price / e_val
+            if 0 < r < 250:
+                return round(r, 1)
+        return None
+
+    scale_target = 0.01 if is_pence else 1.0
+    t_mean = safe_float(info.get("targetMeanPrice"))
+    t_low = safe_float(info.get("targetLowPrice"))
+    t_high = safe_float(info.get("targetHighPrice"))
+    if t_mean is not None:
+        t_mean = round(t_mean * scale_target, 2)
+    if t_low is not None:
+        t_low = round(t_low * scale_target, 2)
+    if t_high is not None:
+        t_high = round(t_high * scale_target, 2)
+
+    an_count = safe_float(info.get("numberOfAnalystOpinions"))
+    an_count = int(round(an_count)) if (an_count and an_count > 0) else analysts_eps
+    rec_key = str(info.get("recommendationKey") or "").strip().lower() or None
+
+    return {
+        "years": yr_labels,
+        "eps": [eps_0, eps_1, eps_2],
+        "growth_pct": [None, growth_1, growth_2],
+        "per": [calc_per(eps_0), calc_per(eps_1), calc_per(eps_2)],
+        "target_mean": t_mean,
+        "target_low": t_low,
+        "target_high": t_high,
+        "analyst_count": an_count,
+        "recommendation": rec_key,
+    }
+
+
 def fetch_stock_data(mic_ticker, meta):
     ysym = meta.get("yahoo")
     if not ysym:
@@ -1508,6 +1759,10 @@ def fetch_stock_data(mic_ticker, meta):
     valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(
         tk, raw_clean if not raw_clean.empty else adj_clean, info, is_pence
     )
+    consensus_data = fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence)
+    dividends = compute_dividend_history(
+        div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")
+    )
 
     website = str(info.get("website") or "").strip()
     domain = ""
@@ -1533,6 +1788,8 @@ def fetch_stock_data(mic_ticker, meta):
         "buybacks": buybacks,
         "fair_value_data": fair_value_data,
         "quant": quant,
+        "consensus_data": consensus_data,
+        "dividends": dividends,
         "live_analytics": True,
     }
 

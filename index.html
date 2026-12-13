@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v3.5 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v3.7 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -62,10 +62,33 @@
       .sheet-panel {
         border-radius: 22px;
         border: 1px solid rgba(148,163,184,0.2);
-        max-width: 680px;
+        max-width: 720px;
         margin: auto;
-        max-height: 88vh;
+        max-height: 90vh;
+        transition: max-width 0.2s ease;
       }
+      .sheet-panel.modal-wide {
+        max-width: 980px;
+      }
+    }
+    .hiboo-gauge-track {
+      position: relative;
+      height: 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #EF4444 0%, #F97316 28%, #EAB308 52%, #22C55E 78%, #10B981 100%);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.45);
+    }
+    .hiboo-gauge-cursor {
+      position: absolute;
+      top: 50%;
+      width: 4px;
+      height: 18px;
+      border-radius: 999px;
+      background: #F8FAFC;
+      border: 1px solid #0F172A;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(248, 250, 252, 0.75);
+      transition: left 0.25s ease;
     }
     input, select, textarea {
       background: #172036;
@@ -131,6 +154,93 @@
       user-select: none;
       -webkit-user-select: none;
     }
+    .reg-fullscreen-card {
+      position: fixed !important;
+      inset: 0 !important;
+      z-index: 70 !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      border: none !important;
+      background: #0B1020 !important;
+      padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
+    }
+    .reg-fullscreen-card .reg-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    .landscape-reg-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+      align-items: start;
+    }
+    @media (min-width: 640px) {
+      .landscape-reg-grid {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      }
+    }
+    /* OPTIMISATION MODE PAYSAGE SUR SMARTPHONE (PIVOT D'ÉCRAN) */
+    @media (orientation: landscape) and (max-height: 540px) {
+      body {
+        padding-bottom: calc(46px + env(safe-area-inset-bottom));
+      }
+      header {
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+      }
+      .bottom-nav > div {
+        padding-top: 4px !important;
+        padding-bottom: 4px !important;
+      }
+      .bottom-nav button {
+        flex-direction: row !important;
+        justify-content: center !important;
+        gap: 5px !important;
+        font-size: 11px !important;
+      }
+      .bottom-nav button span:first-child {
+        font-size: 14px !important;
+      }
+      #stockModal {
+        padding: 4px !important;
+        justify-content: center !important;
+      }
+      #stockModalPanel {
+        max-height: 98vh !important;
+        max-width: 100% !important;
+        border-radius: 14px !important;
+        padding: 8px 12px !important;
+      }
+      #stockModalPanel > #stockModalContent {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .modal-drag-bar { display: none !important; }
+      .modal-landscape-sub { display: none !important; }
+      .modal-tabs-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+      }
+      .modal-tabs-grid button {
+        padding-top: 4px !important;
+        padding-bottom: 4px !important;
+        font-size: 10px !important;
+      }
+      .modal-price-banner {
+        padding: 6px 10px !important;
+      }
+      .landscape-reg-grid {
+        grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) !important;
+      }
+      .reg-canvas-wrap {
+        height: 62vh !important;
+        min-height: 210px !important;
+      }
+    }
     #toastBox {
       transition: all 0.25s ease;
     }
@@ -149,7 +259,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.5</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.7</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -191,8 +301,8 @@
 
 <!-- STOCK DETAIL BOTTOM-SHEET MODAL (REGRESSION, VALO, BUYBACKS, EDIT) -->
 <div id="stockModal" class="hidden fixed inset-0 z-50 sheet-backdrop flex flex-col justify-end md:justify-center md:p-4" onclick="if(event.target===this) closeStockModal()">
-  <div class="sheet-panel w-full p-4 md:p-5 space-y-4">
-    <div class="w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
+  <div id="stockModalPanel" class="sheet-panel w-full p-4 md:p-5 space-y-4">
+    <div class="modal-drag-bar w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
     <div id="stockModalContent"></div>
   </div>
 </div>
@@ -383,9 +493,15 @@ let activeRegStartDate = null;
 let activeRegWithDiv = true;
 let activeRegShowMA = false;
 let activeRegProj1Y = false;
+let activeRegShowWstp = false;
+let activeRegFullscreen = false;
+let activeRegSyncPeriod = false;
+let activeShowQualityInfo = false;
+let activeShowPotentialInfo = false;
 let activeRegZoom = null;
 let activeRegChartRef = null;
 let activeRegObjRef = null;
+let activeRegWstpRef = null;
 const liveRegCache = {};
 let activeValMetric = "pe";
 let activeFvViewMode = "chart";
@@ -1635,8 +1751,10 @@ function buildPreviewAnalytics(item) {
         const cycle = Math.sin(i * 0.055 + seed) * 0.75 + walk;
         const zBlend = cycle * (1 - Math.pow(frac, 4)) + targetZ * Math.pow(frac, 4);
         const adjP = Math.max(0.05, +(cVal * Math.exp(zBlend * sigma)).toFixed(2));
-        // Cours brut (sans dividendes réinvestis) légèrement supérieur dans le passé car Adj Close décote les dividendes passés
-        const rawP = Math.max(0.05, +(adjP * Math.pow(1 + estDivYield, yrsRem)).toFixed(2));
+        // Simulation par paliers annuels réalistes (rendement variable dans le temps)
+        const yrsStep = Math.floor(yrsRem);
+        const modYield = estDivYield * (0.85 + 0.30 * Math.sin(yrsStep * 0.7 + seed));
+        const rawP = Math.max(0.05, +(adjP * Math.pow(1 + Math.max(0, modYield), yrsStep)).toFixed(2));
         prices.push(adjP);
         raw_prices.push(rawP);
       }
@@ -1693,6 +1811,23 @@ function buildPreviewAnalytics(item) {
     isPreview: true, reg_5y: mkReg(), reg_3y: mkReg(), reg_series: previewSeries,
     valuation: { years: peYears, pe: peArr, pfcf: pfcfArr, pe_median: med(peArr), pfcf_median: med(pfcfArr), pe_current: peArr[4], pfcf_current: pfcfArr[4], forward_pe: +(peArr[4]*0.88).toFixed(1), ev_ebitda: +(basePe*0.68).toFixed(1) },
     buybacks: { years: bbYears, shares_m, buyback_m, total_change_pct: +(((shares_m[3]-shares_m[0])/shares_m[0])*100).toFixed(2), annual_rate_pct: annualRate, last_buyback_m: buyback_m[3] },
+    dividends: (() => {
+      const estY = item.profile.includes("Rendement") ? 4.2 : item.profile.includes("Défensif") ? 2.4 : item.profile.includes("Polyvalent") ? 1.5 : 0.0;
+      if (estY <= 0) {
+        return { years: [], annual_dps: [], annual_yield_pct: [], ttm_dps: 0, current_yield_pct: 0, cagr_5y_pct: null, payout_ratio_pct: null, streak_years: 0, last_ex_date: null, last_amount: null, sources: ["Aperçu estimatif"], has_dividends: false };
+      }
+      const dYrs = ["2019","2020","2021","2022","2023","2024","2025","2026"];
+      const baseDps = Math.max(0.1, (pNow * (estY / 100)) / Math.pow(1.07, 7));
+      const dpsArr = dYrs.map((_, idx) => +(baseDps * Math.pow(1.07, idx) * (idx === 1 ? 0.92 : 1)).toFixed(2));
+      const yldArr = dYrs.map((_, idx) => +(estY * (0.9 + 0.2 * Math.sin(idx + seed))).toFixed(2));
+      return {
+        years: dYrs, annual_dps: dpsArr, annual_yield_pct: yldArr,
+        ttm_dps: dpsArr[dpsArr.length - 1], current_yield_pct: +estY.toFixed(2),
+        cagr_5y_pct: 7.0, payout_ratio_pct: item.profile.includes("Rendement") ? 62.0 : 38.0,
+        streak_years: dYrs.length, last_ex_date: "2026-05-12", last_amount: dpsArr[dpsArr.length - 1],
+        sources: ["Aperçu estimatif"], has_dividends: true
+      };
+    })(),
     quant: {
       years: qYears, fin_currency: item.currency,
       revenue_m: qRev, net_income_m: qNi, fcf_m: qFcf,
@@ -1987,10 +2122,24 @@ function getStockAnalytics(item) {
       hasRawSeries = true;
     }
     const hasQuant = !!(md.quant && md.quant.years && md.quant.years.length);
+    let divObj = null;
+    let hasDividendsHistory = false;
+    if (md.dividends && Array.isArray(md.dividends.years)) {
+      divObj = md.dividends;
+      hasDividendsHistory = true;
+    } else if (liveOv && liveOv.dividends) {
+      divObj = liveOv.dividends;
+      hasDividendsHistory = true;
+    } else {
+      divObj = previewBase.dividends;
+      hasDividendsHistory = false;
+    }
     return {
       ...md,
       quant: hasQuant ? md.quant : previewBase.quant,
       quantIsPreview: !hasQuant,
+      dividends: divObj,
+      hasDividendsHistory,
       reg_series: regSeries,
       regSeriesIsLive,
       regAdjusted,
@@ -2000,9 +2149,15 @@ function getStockAnalytics(item) {
     };
   }
   if (liveOv && liveOv.series && Array.isArray(liveOv.series.dates) && liveOv.series.dates.length >= 10) {
-    return { ...previewBase, reg_series: liveOv.series, quantIsPreview: true, regSeriesIsLive: true, regAdjusted: true, hasRawSeries: true, hasDivMeta: true };
+    return {
+      ...previewBase,
+      reg_series: liveOv.series,
+      dividends: liveOv.dividends || previewBase.dividends,
+      hasDividendsHistory: !!liveOv.dividends,
+      quantIsPreview: true, regSeriesIsLive: true, regAdjusted: true, hasRawSeries: true, hasDivMeta: true
+    };
   }
-  return { ...previewBase, quantIsPreview: true, regSeriesIsLive: false, regAdjusted: true, hasRawSeries: true, hasDivMeta: false };
+  return { ...previewBase, quantIsPreview: true, hasDividendsHistory: false, regSeriesIsLive: false, regAdjusted: true, hasRawSeries: true, hasDivMeta: false };
 }
 
 async function hydrateLiveRegressionSeries(item) {
@@ -2078,6 +2233,71 @@ async function hydrateLiveRegressionSeries(item) {
     const finalAdj = (yfRatio0 > 0.05 && yfRatio0 < calcRatio0 - 0.005 && yfRatio0 < 0.995) ? yfNorm : calcAdj;
     const hasDivs = divCount > 0 || (rawPrices[0] > 0 && finalAdj[0] / rawPrices[0] < 0.995);
 
+    // Agrégation annuelle des dividendes officiels pour l'onglet "Buybacks & Div."
+    const nowYear = new Date().getUTCFullYear();
+    const nowMonth = new Date().getUTCMonth() + 1;
+    const ttmCutoffSec = Math.floor(Date.now() / 1000) - 365 * 86400;
+    const annualSums = {};
+    let ttmDps = 0, lastExDate = null, lastAmt = null;
+    for (const dv of validDivs) {
+      const dt = new Date(dv.sec * 1000);
+      const yr = dt.getUTCFullYear();
+      annualSums[yr] = (annualSums[yr] || 0) + dv.amt;
+      if (dv.sec >= ttmCutoffSec) ttmDps += dv.amt;
+      lastExDate = dt.getUTCFullYear() + "-" + String(dt.getUTCMonth() + 1).padStart(2, "0") + "-" + String(dt.getUTCDate()).padStart(2, "0");
+      lastAmt = +dv.amt.toFixed(3);
+    }
+    const yearCloseMap = {};
+    for (let i = 0; i < dates.length; i++) {
+      const yr = parseInt(dates[i].slice(0, 4), 10);
+      yearCloseMap[yr] = rawPrices[i];
+    }
+    let divYears = Object.keys(annualSums).map(Number).sort((a, b) => a - b);
+    if (divYears.length > 12) divYears = divYears.slice(-12);
+    const outYears = [], outDps = [], outYields = [];
+    for (const yr of divYears) {
+      const dpsV = +annualSums[yr].toFixed(3);
+      const isPartial = (yr === nowYear && nowMonth < 11 && annualSums[yr - 1] && dpsV < 0.80 * annualSums[yr - 1]);
+      outYears.push(isPartial ? `${yr}*` : String(yr));
+      outDps.push(dpsV);
+      const yc = yearCloseMap[yr];
+      const yPct = (yc && yc > 0) ? +((dpsV / yc) * 100).toFixed(2) : null;
+      outYields.push((yPct !== null && yPct >= 0 && yPct <= 30) ? yPct : null);
+    }
+    const lastPriceNow = rawPrices[n - 1] || item.price || 0;
+    const curYieldPct = (lastPriceNow > 0 && ttmDps > 0) ? +((ttmDps / lastPriceNow) * 100).toFixed(2) : 0;
+    const fullYrs = divYears.filter(yr => !(yr === nowYear && nowMonth < 11 && annualSums[yr - 1] && annualSums[yr] < 0.80 * annualSums[yr - 1]));
+    let cagr5y = null;
+    if (fullYrs.length >= 2) {
+      const eYr = fullYrs[fullYrs.length - 1];
+      const sYr = fullYrs.reduce((best, y) => Math.abs(y - (eYr - 5)) < Math.abs(best - (eYr - 5)) ? y : best, fullYrs[0]);
+      const span = eYr - sYr;
+      if (span >= 1 && annualSums[sYr] > 0 && annualSums[eYr] > 0) {
+        cagr5y = +((Math.pow(annualSums[eYr] / annualSums[sYr], 1 / span) - 1) * 100).toFixed(1);
+      }
+    }
+    let streak = 0;
+    if (fullYrs.length) {
+      let checkYr = fullYrs[fullYrs.length - 1];
+      if (checkYr >= nowYear - 1) {
+        while (annualSums[checkYr] > 0) { streak++; checkYr--; }
+      }
+    }
+    const liveDividends = {
+      years: outYears,
+      annual_dps: outDps,
+      annual_yield_pct: outYields,
+      ttm_dps: +ttmDps.toFixed(3),
+      current_yield_pct: curYieldPct,
+      cagr_5y_pct: cagr5y,
+      payout_ratio_pct: null,
+      streak_years: streak,
+      last_ex_date: lastExDate,
+      last_amount: lastAmt,
+      sources: ["Yahoo v8 Live"],
+      has_dividends: outDps.length > 0
+    };
+
     liveRegCache[item.ticker] = {
       loading: false,
       done: true,
@@ -2091,12 +2311,13 @@ async function hydrateLiveRegressionSeries(item) {
         div_total: +divTotal.toFixed(2),
         div_sources: ["Yahoo v8 Live"],
         has_dividends: hasDivs
-      }
+      },
+      dividends: liveDividends
     };
 
-    // Rafraîchit la modale si l'utilisateur est toujours sur cet onglet de cette valeur
-    if (activeModalStock && activeModalStock.ticker === item.ticker && activeModalTab === "regression") {
-      if (activeRegHorizon !== "custom") {
+    // Rafraîchit la modale si l'utilisateur est sur Régression ou Buybacks & Div.
+    if (activeModalStock && activeModalStock.ticker === item.ticker && (activeModalTab === "regression" || activeModalTab === "buybacks")) {
+      if (activeModalTab === "regression" && activeRegHorizon !== "custom") {
         activeRegStartDate = getDefaultRegStartDate(dates, activeRegHorizon);
       }
       renderStockModal();
@@ -2266,6 +2487,28 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     dn2.push(+Math.exp(logVal - 2 * sigma).toFixed(2));
   }
 
+  // Calcul de la courbe et enveloppe alternative (Brut si Avec div. activé, Adj si désactivé)
+  // -> Permet de fixer l'échelle Y sur l'UNION des deux séries : quand on active/désactive le toggle,
+  //    le repère Y ne saute plus et c'est bien la courbe & la droite qui basculent visuellement !
+  const altClean = withDiv ? cleanRaw : cleanAdj;
+  const altFit = withDiv ? rawFit : adjFit;
+  let altSsRes = 0;
+  for (let i = 0; i < n; i++) {
+    const rAlt = altFit.yL[i] - (altFit.ic + altFit.sl * tYrs[i]);
+    altSsRes += rAlt * rAlt;
+  }
+  const altSigma = n > 2 ? Math.sqrt(altSsRes / (n - 1)) : Math.sqrt(altSsRes / n);
+  const altPrices = [...altClean];
+  const altUp2 = tYrs.map(t => +Math.exp(altFit.ic + altFit.sl * t + 2 * altSigma).toFixed(2));
+  const altDn2 = tYrs.map(t => +Math.exp(altFit.ic + altFit.sl * t - 2 * altSigma).toFixed(2));
+  for (let s = 1; s <= projSteps; s++) {
+    const dtYrs = (s / 12);
+    const aLog = altFit.ic + altFit.sl * (tSpan + dtYrs);
+    altPrices.push(null);
+    altUp2.push(+Math.exp(aLog + 2 * altSigma).toFixed(2));
+    altDn2.push(+Math.exp(aLog - 2 * altSigma).toFixed(2));
+  }
+
   const proj1y = Math.exp(intercept + slope * (tSpan + 1.0));
   const proj1yPct = lastPrice > 0 ? (proj1y - lastPrice) / lastPrice : 0;
   const endIdx = allDates.length - 1;
@@ -2274,6 +2517,9 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   return {
     allDates,
     priceSeries,
+    altPrices,
+    altUp2,
+    altDn2,
     ma50Series,
     ma200Series,
     centerHist,
@@ -2304,12 +2550,15 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   };
 }
 
-function getVisibleYBounds(reg, minIdx, maxIdx) {
+function getVisibleYBounds(reg, minIdx, maxIdx, wstpTarget = null) {
   const s = Math.max(0, Math.floor(minIdx));
   const e = Math.min(reg.allDates.length - 1, Math.ceil(maxIdx));
   let lo = Infinity, hi = -Infinity;
+  const useUnion = !!reg.hasMeasurableDiv && Array.isArray(reg.altPrices);
   for (let i = s; i <= e; i++) {
-    const cand = [reg.priceSeries[i], reg.up2[i], reg.dn2[i]];
+    const cand = useUnion
+      ? [reg.priceSeries[i], reg.up2[i], reg.dn2[i], reg.altPrices[i], reg.altUp2[i], reg.altDn2[i]]
+      : [reg.priceSeries[i], reg.up2[i], reg.dn2[i]];
     for (const v of cand) {
       if (v !== null && v !== undefined && isFinite(v) && v > 0) {
         if (v < lo) lo = v;
@@ -2317,25 +2566,260 @@ function getVisibleYBounds(reg, minIdx, maxIdx) {
       }
     }
   }
+  if (wstpTarget && isFinite(wstpTarget) && wstpTarget > 0 && e >= reg.histLen - 1) {
+    if (wstpTarget < lo) lo = wstpTarget;
+    if (wstpTarget > hi) hi = wstpTarget;
+  }
   if (!isFinite(lo) || !isFinite(hi) || lo <= 0) return { yMin: 1, yMax: 100 };
-  return { yMin: lo * 0.90, yMax: hi * 1.08 };
+  return { yMin: lo * 0.90, yMax: hi * 1.09 };
 }
 
-function makeHibooPlugin(reg) {
+function getConsensusData(item, analytics) {
+  const cd = analytics && analytics.consensus_data;
+  const pNow = item.price > 0 ? item.price : 0;
+  const fallbackTarget = (analytics && analytics.consensus > 0) ? analytics.consensus
+    : (item.consensus > 0 ? item.consensus : (item.fv > 0 ? item.fv : null));
+
+  if (cd && Array.isArray(cd.years) && cd.years.length === 3) {
+    const tMean = (cd.target_mean && cd.target_mean > 0) ? cd.target_mean : fallbackTarget;
+    const upsidePct = (tMean && pNow > 0) ? ((tMean - pNow) / pNow) : null;
+    const hasEps = Array.isArray(cd.eps) && cd.eps.some(v => v !== null && v !== undefined);
+    return {
+      years: cd.years,
+      eps: cd.eps || [null, null, null],
+      growth_pct: cd.growth_pct || [null, null, null],
+      per: cd.per || [null, null, null],
+      target_mean: tMean,
+      target_low: cd.target_low || null,
+      target_high: cd.target_high || null,
+      analyst_count: cd.analyst_count || null,
+      recommendation: cd.recommendation || null,
+      upside_pct: upsidePct,
+      has_eps: hasEps,
+      isLive: true,
+      needsBotRefresh: false
+    };
+  }
+
+  // Repli propre avant exécution de update_data.py v3.6 : utilise les données réelles déjà présentes sans inventer d'estimations en mode live
+  const curYr = new Date().getFullYear();
+  const baseYr = curYr - 1;
+  const years = [String(baseYr), String(baseYr + 1), String(baseYr + 2)];
+  const upsidePct = (fallbackTarget && pNow > 0) ? ((fallbackTarget - pNow) / pNow) : null;
+
+  if (analytics && !analytics.isPreview) {
+    // Données live v3.0-v3.5 sans consensus_data encore synchronisé : affiche le réel disponible (TTM) + '—' pour le futur
+    const fvd = analytics.fair_value_data || {};
+    const val = analytics.valuation || {};
+    const eps0 = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm : null;
+    const per0 = (eps0 && pNow > 0) ? +(pNow / eps0).toFixed(1) : (val.pe_current || null);
+    const per1 = val.forward_pe || null;
+    const eps1 = (per1 && pNow > 0) ? +(pNow / per1).toFixed(2) : null;
+    const g1 = (eps0 && eps1 && eps0 > 0) ? +(((eps1 - eps0) / eps0) * 100).toFixed(1) : null;
+    return {
+      years,
+      eps: [eps0, eps1, null],
+      growth_pct: [null, g1, null],
+      per: [per0, per1, null],
+      target_mean: fallbackTarget,
+      target_low: null,
+      target_high: null,
+      analyst_count: null,
+      recommendation: null,
+      upside_pct: upsidePct,
+      has_eps: eps0 !== null || eps1 !== null,
+      isLive: false,
+      needsBotRefresh: true
+    };
+  }
+
+  // Mode aperçu initial (hors-ligne / avant 1er run bot)
+  const val = (analytics && analytics.valuation) || {};
+  const pe0 = val.pe_current || 22;
+  const gBase = item.profile && item.profile.includes("Offensif") ? 15.0 : item.profile && item.profile.includes("Polyvalent") ? 10.5 : 6.0;
+  const eps0 = pNow > 0 ? +(pNow / pe0).toFixed(2) : null;
+  const eps1 = eps0 ? +(eps0 * (1 + gBase / 100)).toFixed(2) : null;
+  const eps2 = eps1 ? +(eps1 * (1 + (gBase + 1.5) / 100)).toFixed(2) : null;
+  return {
+    years,
+    eps: [eps0, eps1, eps2],
+    growth_pct: [null, +gBase.toFixed(1), +(gBase + 1.5).toFixed(1)],
+    per: [eps0 && pNow > 0 ? +(pNow / eps0).toFixed(1) : null, eps1 && pNow > 0 ? +(pNow / eps1).toFixed(1) : null, eps2 && pNow > 0 ? +(pNow / eps2).toFixed(1) : null],
+    target_mean: fallbackTarget,
+    target_low: null,
+    target_high: null,
+    analyst_count: null,
+    recommendation: null,
+    upside_pct: upsidePct,
+    has_eps: eps0 !== null,
+    isLive: false,
+    needsBotRefresh: true
+  };
+}
+
+function computeQualityScore(item, analytics, reg) {
+  const q = (analytics && analytics.quant) || {};
+  const roicAvg = avgValid(q.roic);
+  const fcfMAvg = avgValid(q.fcf_margin);
+  const ndLast = lastValid(q.net_debt_ebitda);
+  const revCagr = q.rev_cagr;
+  const fcfCagr = q.fcf_cagr;
+  const r2Pct = reg ? reg.r2 * 100 : null;
+
+  // Pilier 1 : Rentabilité du capital — ROIC moyen (30 pts)
+  let p1 = 15, p1Txt = "N/A";
+  if (roicAvg !== null) {
+    p1Txt = roicAvg.toFixed(1).replace(".", ",") + " %";
+    p1 = roicAvg >= 22 ? 30 : roicAvg >= 15 ? 25 : roicAvg >= 10 ? 19 : roicAvg >= 6 ? 12 : roicAvg > 0 ? 7 : 3;
+  }
+
+  // Pilier 2 : Conversion en cash — Marge FCF moyenne (25 pts)
+  let p2 = 12, p2Txt = "N/A";
+  if (fcfMAvg !== null) {
+    p2Txt = fcfMAvg.toFixed(1).replace(".", ",") + " %";
+    p2 = fcfMAvg >= 22 ? 25 : fcfMAvg >= 14 ? 21 : fcfMAvg >= 8 ? 16 : fcfMAvg > 0 ? 10 : 3;
+  }
+
+  // Pilier 3 : Solidité bilan — Dette Nette / EBITDA (25 pts)
+  let p3 = 12, p3Txt = "N/A";
+  if (ndLast !== null) {
+    p3Txt = ndLast < 0 ? `${ndLast.toFixed(2).replace(".", ",")}x (Cash net)` : `${ndLast.toFixed(2).replace(".", ",")}x`;
+    p3 = ndLast < 0 ? 25 : ndLast <= 1.0 ? 22 : ndLast <= 2.0 ? 17 : ndLast <= 3.0 ? 11 : 4;
+  }
+
+  // Pilier 4 : Régularité opérationnelle — Croissance CA/FCF (10 pts) + Stabilité R² (10 pts)
+  let gPts = 5;
+  const gRef = (revCagr !== null && revCagr !== undefined) ? revCagr : fcfCagr;
+  if (gRef !== null && gRef !== undefined) {
+    gPts = gRef >= 15 ? 10 : gRef >= 9 ? 8 : gRef >= 4 ? 6 : gRef >= 0 ? 4 : 1;
+  }
+  let r2Pts = 5;
+  if (r2Pct !== null) {
+    r2Pts = r2Pct >= 85 ? 10 : r2Pct >= 70 ? 8 : r2Pct >= 50 ? 5 : 2;
+  }
+  const p4 = gPts + r2Pts;
+  const p4Txt = `${gRef != null ? (gRef > 0 ? "+" : "") + gRef.toFixed(1).replace(".", ",") + "% CA" : "CA N/A"} • R² ${r2Pct != null ? r2Pct.toFixed(0) + "%" : "N/A"}`;
+
+  const score = Math.max(0, Math.min(100, Math.round(p1 + p2 + p3 + p4)));
+  const label = score >= 80 ? "Excellente" : score >= 65 ? "Solide" : score >= 48 ? "Correcte" : "Fragile";
+
+  return {
+    score,
+    label,
+    pillars: [
+      { name: "ROIC moyen", meas: p1Txt, pts: p1, max: 30 },
+      { name: "Marge FCF moyenne", meas: p2Txt, pts: p2, max: 25 },
+      { name: "Bilan (Dette/EBITDA)", meas: p3Txt, pts: p3, max: 25 },
+      { name: "Croissance & Régularité", meas: p4Txt, pts: p4, max: 20 }
+    ]
+  };
+}
+
+function computePotentialScore(item, analytics, reg, cons) {
+  const val = (analytics && analytics.valuation) || {};
+  const pNow = item.price > 0 ? item.price : 0;
+
+  // Signal 1 : Position dans le canal Hiboo (Z-score entre -2σ et +2σ) -> 40 pts
+  let p1 = 20, p1Txt = "N/A";
+  if (reg && isFinite(reg.zScore)) {
+    const z = reg.zScore;
+    p1Txt = `${z > 0 ? "+" : ""}${z.toFixed(2)} σ (${fmtPct(reg.devPct)})`;
+    // Interpolation linéaire douce : -1.8σ -> 40 pts ; 0σ -> 22 pts ; +1.8σ -> 2 pts
+    const clamped = Math.max(-1.8, Math.min(1.8, z));
+    p1 = Math.round(21 - (clamped / 1.8) * 19);
+  }
+
+  // Signal 2 : Valorisation relative (PER / P-FCF vs médiane hist. + compression vers N+2) -> 30 pts
+  let multPts = 10, compPts = 5;
+  const peCur = val.pe_current, peMed = val.pe_median;
+  const pfcfCur = val.pfcf_current, pfcfMed = val.pfcf_median;
+  let relDiff = null;
+  if (peCur && peMed && peMed > 0) relDiff = (peCur - peMed) / peMed;
+  else if (pfcfCur && pfcfMed && pfcfMed > 0) relDiff = (pfcfCur - pfcfMed) / pfcfMed;
+  if (relDiff !== null) {
+    multPts = relDiff <= -0.20 ? 20 : relDiff <= -0.05 ? 16 : relDiff <= 0.10 ? 11 : relDiff <= 0.25 ? 6 : 2;
+  }
+  const per0 = cons && cons.per ? cons.per[0] : null;
+  const per2 = cons && cons.per ? cons.per[2] : null;
+  if (per0 && per2 && per0 > 0) {
+    const comp = (per0 - per2) / per0;
+    compPts = comp >= 0.25 ? 10 : comp >= 0.12 ? 8 : comp >= 0.03 ? 5 : 2;
+  }
+  const p2 = multPts + compPts;
+  const p2Txt = `${relDiff !== null ? fmtPct(relDiff) + " / méd." : "Méd. N/A"}${per0 && per2 ? ` • PER ${per0}x→${per2}x` : ""}`;
+
+  // Signal 3 : Marge de sécurité (Consensus + Prix Juste / FV perso) -> 30 pts
+  const upsides = [];
+  if (cons && cons.upside_pct !== null && isFinite(cons.upside_pct)) upsides.push(cons.upside_pct);
+  const customFv = item.fv > 0 ? item.fv : (item.customConsensus && item.consensus > 0 ? item.consensus : null);
+  if (customFv && pNow > 0) upsides.push((customFv - pNow) / pNow);
+  let p3 = 14, p3Txt = "N/A";
+  if (upsides.length) {
+    const avgUp = upsides.reduce((a, b) => a + b, 0) / upsides.length;
+    p3Txt = fmtPct(avgUp) + (upsides.length > 1 ? " (Cons. & FV)" : " vs cible");
+    p3 = avgUp >= 0.35 ? 30 : avgUp >= 0.22 ? 25 : avgUp >= 0.12 ? 19 : avgUp >= 0.03 ? 13 : avgUp >= -0.08 ? 7 : 2;
+  }
+
+  const score = Math.max(0, Math.min(100, Math.round(p1 + p2 + p3)));
+  const label = score >= 75 ? "Fort potentiel" : score >= 58 ? "Attractif" : score >= 40 ? "Équilibré" : "Tendu / Cher";
+
+  return {
+    score,
+    label,
+    pillars: [
+      { name: "Position canal Hiboo", meas: p1Txt, pts: p1, max: 40 },
+      { name: "Multiples & Compression", meas: p2Txt, pts: p2, max: 30 },
+      { name: "Marge séc. (Cons./FV)", meas: p3Txt, pts: p3, max: 30 }
+    ]
+  };
+}
+
+function getHistoryDepthMeta(dates) {
+  if (!dates || dates.length < 2) {
+    return { years: 0, tone: "warn", icon: "⚠️", text: "Historique insuffisant pour juger de la robustesse de la droite." };
+  }
+  const spanYrs = (Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / (365.25 * 86400000);
+  const yrsFmt = spanYrs.toFixed(1).replace(".", ",");
+  if (spanYrs >= 15) {
+    return {
+      years: spanYrs,
+      tone: "good",
+      icon: "✅",
+      text: `L'historique de cours est de ${yrsFmt} ans (≥ 15 ans) : en dehors de tout changement structurel, la droite de régression est robuste.`
+    };
+  }
+  if (spanYrs >= 7) {
+    return {
+      years: spanYrs,
+      tone: "mid",
+      icon: "🟡",
+      text: `L'historique de cours est de ${yrsFmt} ans (7 à 15 ans) : tendance exploitable, à croiser avec la qualité fondamentale et le consensus.`
+    };
+  }
+  return {
+    years: spanYrs,
+    tone: "warn",
+    icon: "⚠️",
+    text: `Historique court (${yrsFmt} ans < 7 ans) : la droite de régression reste indicative et sensible à la date de départ.`
+  };
+}
+
+function makeHibooPlugin(reg, wstpTarget = null) {
   return {
     id: "hibooOverlay",
     afterDatasetsDraw(chart) {
       const { ctx, chartArea, scales } = chart;
       if (!chartArea || !scales.x || !scales.y) return;
-      const todayIdx = reg.histLen - 1;
-      const lastIdx = reg.allDates.length - 1;
+      const curReg = chart._hibooActiveReg || reg;
+      const todayIdx = curReg.histLen - 1;
+      const lastIdx = curReg.allDates.length - 1;
       const visMin = Math.max(0, Math.round(scales.x.min ?? 0));
       const visMax = Math.min(lastIdx, Math.round(scales.x.max ?? lastIdx));
       const xEnd = scales.x.getPixelForValue(visMax);
 
       ctx.save();
-      // 1. Si Projection (+1 an) activée & "Auj." dans la fenêtre visible
-      if (reg.projSteps > 0 && todayIdx >= visMin && todayIdx <= visMax) {
+      // 1. Si Projection (+1 an) ou WSTP activée & "Auj." dans la fenêtre visible
+      if (curReg.projSteps > 0 && todayIdx >= visMin && todayIdx <= visMax) {
         const xToday = scales.x.getPixelForValue(todayIdx);
         ctx.beginPath();
         ctx.setLineDash([3, 3]);
@@ -2352,10 +2836,60 @@ function makeHibooPlugin(reg) {
         ctx.fillText("Auj.", xToday, chartArea.top - 5);
       }
 
-      // 2. Cours actuel (point bleu + badge sombre lisible) si visible dans le viewport
+      // 2. Repère WSTP (Wall Street Target Price à +1 an) si activé
+      if (wstpTarget && isFinite(wstpTarget) && wstpTarget > 0 && curReg.projSteps > 0 && visMax >= todayIdx) {
+        const xToday = scales.x.getPixelForValue(todayIdx);
+        const yNow = scales.y.getPixelForValue(curReg.lastPrice);
+        const xTgt = scales.x.getPixelForValue(lastIdx);
+        const yTgt = scales.y.getPixelForValue(wstpTarget);
+        if (xTgt <= chartArea.right + 2 && yTgt >= chartArea.top - 6 && yTgt <= chartArea.bottom + 6) {
+          ctx.beginPath();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = "#34D399";
+          ctx.lineWidth = 1.6;
+          ctx.moveTo(Math.max(chartArea.left, xToday), Math.max(chartArea.top, Math.min(chartArea.bottom, yNow)));
+          ctx.lineTo(xTgt, Math.max(chartArea.top, Math.min(chartArea.bottom, yTgt)));
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Marqueur losange émeraude sur l'objectif consensus
+          const clampedYT = Math.max(chartArea.top + 4, Math.min(chartArea.bottom - 4, yTgt));
+          ctx.beginPath();
+          ctx.moveTo(xTgt, clampedYT - 4.5);
+          ctx.lineTo(xTgt + 4.5, clampedYT);
+          ctx.lineTo(xTgt, clampedYT + 4.5);
+          ctx.lineTo(xTgt - 4.5, clampedYT);
+          ctx.closePath();
+          ctx.fillStyle = "#10B981";
+          ctx.fill();
+          ctx.strokeStyle = "#0F172A";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          const upPct = curReg.lastPrice > 0 ? ((wstpTarget - curReg.lastPrice) / curReg.lastPrice) * 100 : 0;
+          const wLbl = `WSTP ${wstpTarget.toFixed(2)} (${upPct >= 0 ? "+" : ""}${upPct.toFixed(1)}%)`;
+          ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+          const wTw = ctx.measureText(wLbl).width;
+          const wX = Math.max(chartArea.left + 4, xTgt - wTw - 10);
+          const wY = Math.max(chartArea.top + 10, Math.min(chartArea.bottom - 10, clampedYT - 12));
+          ctx.fillStyle = "rgba(6, 78, 59, 0.92)";
+          ctx.strokeStyle = "rgba(52, 211, 153, 0.75)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(wX - 4, wY - 7.5, wTw + 8, 15, 4) : ctx.rect(wX - 4, wY - 7.5, wTw + 8, 15);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#A7F3D0";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(wLbl, wX, wY);
+        }
+      }
+
+      // 3. Cours actuel (point bleu + badge sombre lisible) si visible dans le viewport
       if (todayIdx >= visMin && todayIdx <= visMax) {
         const xToday = scales.x.getPixelForValue(todayIdx);
-        const yNow = scales.y.getPixelForValue(reg.lastPrice);
+        const yNow = scales.y.getPixelForValue(curReg.lastPrice);
         if (yNow >= chartArea.top - 4 && yNow <= chartArea.bottom + 4) {
           ctx.beginPath();
           ctx.arc(xToday, yNow, 3.4, 0, Math.PI * 2);
@@ -2365,7 +2899,7 @@ function makeHibooPlugin(reg) {
           ctx.lineWidth = 1.3;
           ctx.stroke();
 
-          const priceLbl = reg.lastPrice.toFixed(2);
+          const priceLbl = curReg.lastPrice.toFixed(2);
           ctx.font = "700 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
           const tw = ctx.measureText(priceLbl).width;
           const lblX = Math.max(chartArea.left + 4, xToday - tw - 11);
@@ -2384,13 +2918,13 @@ function makeHibooPlugin(reg) {
         }
       }
 
-      // 3. Marqueurs (points) à l'extrémité droite VISIBLE des 5 droites + valeur exacte à 2 décimales
+      // 4. Marqueurs (points) à l'extrémité droite VISIBLE des 5 droites + valeur exacte à 2 décimales
       const rawItems = [
-        { val: reg.up2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
-        { val: reg.up1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
-        { val: reg.centerFull[visMax], dotColor: "#EF5350", textColor: "#FCA5A5", bold: true  },
-        { val: reg.dn1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
-        { val: reg.dn2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false }
+        { val: curReg.up2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: curReg.up1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: curReg.centerFull[visMax], dotColor: "#EF5350", textColor: "#FCA5A5", bold: true  },
+        { val: curReg.dn1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: curReg.dn2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false }
       ].filter(it => it.val !== null && it.val !== undefined && isFinite(it.val))
        .map(it => ({ ...it, rawY: scales.y.getPixelForValue(it.val), y: scales.y.getPixelForValue(it.val) }))
        .sort((a, b) => a.y - b.y);
@@ -2427,6 +2961,154 @@ function makeHibooPlugin(reg) {
   };
 }
 
+function updateRegLiveKpis(regObj, currency) {
+  if (!regObj) return;
+  const z = regObj.zScore;
+  const zLbl = z <= -1.0 ? "🟢 Sous-évalué" : z <= 0.5 ? "🔵 Équilibre" : z <= 1.2 ? "🟠 Tendu" : "🔴 Surévalué";
+  const zCol = z <= -1.0 ? "text-emerald-300" : z <= 0.5 ? "text-sky-300" : z <= 1.2 ? "text-amber-300" : "text-rose-300";
+  const r2Pct = regObj.r2 * 100;
+  const r2Lbl = r2Pct >= 80 ? "Très fiable" : r2Pct >= 60 ? "Fiabilité moy." : "Cyclique / Bruit";
+  const r2Col = r2Pct >= 80 ? "text-emerald-300" : r2Pct >= 60 ? "text-sky-300" : "text-amber-300";
+
+  const elDev = document.getElementById("kpiRegDev");
+  const elZ = document.getElementById("kpiRegZ");
+  const elCagr = document.getElementById("kpiRegCagr");
+  const elR2 = document.getElementById("kpiRegR2");
+  const elR2Lbl = document.getElementById("kpiRegR2Lbl");
+  const elProj = document.getElementById("kpiRegProj");
+  const elProjPct = document.getElementById("kpiRegProjPct");
+  const elPer = document.getElementById("regPeriodFooter");
+
+  if (elDev) { elDev.textContent = fmtPct(regObj.devPct); elDev.className = "text-sm font-extrabold mt-0.5 " + zCol; }
+  if (elZ) { elZ.textContent = `${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}`; elZ.className = "text-[10px] font-bold " + zCol; }
+  if (elCagr) elCagr.textContent = fmtPct(regObj.cagr) + "/an";
+  if (elR2) { elR2.textContent = r2Pct.toFixed(1).replace(".", ",") + " %"; elR2.className = "text-sm font-extrabold mt-0.5 " + r2Col; }
+  if (elR2Lbl) elR2Lbl.textContent = r2Lbl;
+  if (elProj) elProj.textContent = `${regObj.proj1y.toFixed(2)} ${currency || ""}`;
+  if (elProjPct) {
+    elProjPct.textContent = `${fmtPct(regObj.proj1yPct)} vs cours`;
+    elProjPct.className = "text-[10px] font-semibold " + (regObj.proj1yPct >= 0 ? "text-emerald-300" : "text-rose-300");
+  }
+  if (elPer) {
+    elPer.innerHTML = `Période : ${fmtDateLongFr(regObj.startDate)} - ${fmtDateLongFr(regObj.endDate)}${regObj.projSteps > 0 ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(regObj.projEndDate)})</span>` : ""}`;
+  }
+}
+
+function recomputeSyncOverlayOnViewport(chart, baseReg, loIdx, hiIdx) {
+  const nTot = baseReg.allDates.length;
+  const hEnd = Math.min(baseReg.histLen - 1, Math.max(0, Math.round(hiIdx)));
+  const hStart = Math.max(0, Math.min(hEnd - 9, Math.round(loIdx)));
+  if (!activeRegSyncPeriod || (hStart === 0 && hEnd >= baseReg.histLen - 1)) {
+    // Restaurer les droites de la période complète sélectionnée
+    chart.data.datasets.forEach(ds => {
+      if (ds._hibooKey === "up2") ds.data = baseReg.up2;
+      else if (ds._hibooKey === "up1") ds.data = baseReg.up1;
+      else if (ds._hibooKey === "centerHist") ds.data = baseReg.centerHist;
+      else if (ds._hibooKey === "centerProj") ds.data = baseReg.centerProj;
+      else if (ds._hibooKey === "dn1") ds.data = baseReg.dn1;
+      else if (ds._hibooKey === "dn2") ds.data = baseReg.dn2;
+    });
+    chart._hibooActiveReg = baseReg;
+    return baseReg;
+  }
+
+  // Régression OLS recalculée dynamiquement sur la fenêtre visible [hStart..hEnd]
+  const MS_PER_YEAR = 365.25 * 86400000;
+  const subPrices = [], subMs = [];
+  for (let i = hStart; i <= hEnd; i++) {
+    const p = baseReg.priceSeries[i];
+    const ms = Date.parse(baseReg.allDates[i]);
+    if (p !== null && isFinite(p) && p > 0 && !isNaN(ms)) {
+      subPrices.push(p);
+      subMs.push(ms);
+    }
+  }
+  if (subPrices.length < 10) return baseReg;
+
+  const m = subPrices.length;
+  const t0 = subMs[0];
+  const tYrs = subMs.map(ms => (ms - t0) / MS_PER_YEAR);
+  if (tYrs[m - 1] < 0.15) return baseReg;
+
+  const yLog = subPrices.map(p => Math.log(p));
+  let sx = 0, sy = 0;
+  for (let i = 0; i < m; i++) { sx += tYrs[i]; sy += yLog[i]; }
+  const mx = sx / m, my = sy / m;
+  let nm = 0, dn = 0;
+  for (let i = 0; i < m; i++) {
+    const dx = tYrs[i] - mx;
+    nm += dx * (yLog[i] - my);
+    dn += dx * dx;
+  }
+  const slope = dn > 1e-12 ? nm / dn : 0;
+  const intercept = my - slope * mx;
+
+  let ssRes = 0, ssTot = 0;
+  for (let i = 0; i < m; i++) {
+    const yh = intercept + slope * tYrs[i];
+    const r = yLog[i] - yh;
+    ssRes += r * r;
+    const dy = yLog[i] - my;
+    ssTot += dy * dy;
+  }
+  const sigma = m > 2 ? Math.sqrt(ssRes / (m - 1)) : Math.sqrt(ssRes / m);
+  const r2 = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
+  const cagr = Math.exp(slope) - 1;
+
+  const up2 = new Array(nTot).fill(null);
+  const up1 = new Array(nTot).fill(null);
+  const centerHist = new Array(nTot).fill(null);
+  const centerProj = new Array(nTot).fill(null);
+  const centerFull = new Array(nTot).fill(null);
+  const dn1 = new Array(nTot).fill(null);
+  const dn2 = new Array(nTot).fill(null);
+
+  for (let i = hStart; i < nTot; i++) {
+    const ms = Date.parse(baseReg.allDates[i]);
+    if (isNaN(ms)) continue;
+    const t = (ms - t0) / MS_PER_YEAR;
+    const logHat = intercept + slope * t;
+    const cVal = +Math.exp(logHat).toFixed(2);
+    up2[i] = +Math.exp(logHat + 2 * sigma).toFixed(2);
+    up1[i] = +Math.exp(logHat + sigma).toFixed(2);
+    dn1[i] = +Math.exp(logHat - sigma).toFixed(2);
+    dn2[i] = +Math.exp(logHat - 2 * sigma).toFixed(2);
+    centerFull[i] = cVal;
+    if (i < baseReg.histLen) centerHist[i] = cVal;
+    if (baseReg.projSteps > 0 && i >= baseReg.histLen - 1) centerProj[i] = cVal;
+  }
+
+  const lastLogHat = intercept + slope * tYrs[m - 1];
+  const lastPrice = subPrices[m - 1];
+  const centerNow = Math.exp(lastLogHat);
+  const devPct = centerNow > 0 ? (lastPrice - centerNow) / centerNow : 0;
+  const zScore = sigma > 1e-9 ? (Math.log(lastPrice) - lastLogHat) / sigma : 0;
+  const proj1y = Math.exp(intercept + slope * (tYrs[m - 1] + 1.0));
+  const proj1yPct = lastPrice > 0 ? (proj1y - lastPrice) / lastPrice : 0;
+
+  const syncReg = {
+    ...baseReg,
+    up2, up1, centerHist, centerProj, centerFull, dn1, dn2,
+    startDate: baseReg.allDates[hStart],
+    endDate: baseReg.allDates[hEnd],
+    cagr, r2, sigma, devPct,
+    zScore: +zScore.toFixed(2),
+    proj1y: +proj1y.toFixed(2),
+    proj1yPct
+  };
+
+  chart.data.datasets.forEach(ds => {
+    if (ds._hibooKey === "up2") ds.data = up2;
+    else if (ds._hibooKey === "up1") ds.data = up1;
+    else if (ds._hibooKey === "centerHist") ds.data = centerHist;
+    else if (ds._hibooKey === "centerProj") ds.data = centerProj;
+    else if (ds._hibooKey === "dn1") ds.data = dn1;
+    else if (ds._hibooKey === "dn2") ds.data = dn2;
+  });
+  chart._hibooActiveReg = syncReg;
+  return syncReg;
+}
+
 function updateRegZoomToolbar(reg) {
   const bar = document.getElementById("regZoomStatus");
   const resetBtn = document.getElementById("regResetZoomBtn");
@@ -2441,7 +3123,7 @@ function updateRegZoomToolbar(reg) {
       const factor = (lastIdx / Math.max(1, activeRegZoom.maxIdx - activeRegZoom.minIdx)).toFixed(1).replace(".", ",");
       const d1 = reg.allDates[Math.max(0, Math.round(activeRegZoom.minIdx))] || "";
       const d2 = reg.allDates[Math.min(lastIdx, Math.round(activeRegZoom.maxIdx))] || "";
-      bar.textContent = `🔍 Zoom ${factor}x (${d1.slice(0, 7)} → ${d2.slice(0, 7)})`;
+      bar.textContent = `🔍 Zoom ${factor}x (${d1.slice(0, 7)} → ${d2.slice(0, 7)})${activeRegSyncPeriod ? " • Sync" : ""}`;
       bar.classList.remove("hidden");
     } else {
       bar.classList.add("hidden");
@@ -2461,18 +3143,23 @@ function applyRegViewport(chart, reg, newMin, newMax) {
   } else {
     activeRegZoom = { minIdx: Math.round(lo), maxIdx: Math.round(hi) };
   }
-  const { yMin, yMax } = getVisibleYBounds(reg, lo, hi);
+  const activeReg = recomputeSyncOverlayOnViewport(chart, reg, lo, hi);
+  const wstpTgt = activeRegShowWstp ? activeRegWstpRef : null;
+  const { yMin, yMax } = getVisibleYBounds(activeReg, lo, hi, wstpTgt);
   chart.options.scales.x.min = Math.round(lo);
   chart.options.scales.x.max = Math.round(hi);
   chart.options.scales.y.min = yMin;
   chart.options.scales.y.max = yMax;
-  // Recalcule les graduations log adaptées au niveau de zoom courant
   const ratio = Math.log10(yMax / Math.max(yMin, 1e-6));
   chart._hibooAllowedLeads = ratio <= 1.45 ? [1, 2, 3, 4, 5, 6, 7, 8, 9]
     : ratio <= 2.2 ? [1, 2, 3, 5, 7, 8]
     : [1, 2, 5];
   chart.update("none");
   updateRegZoomToolbar(reg);
+  if (activeModalStock) {
+    const it = state[activeModalStock.source].find(x => x.ticker === activeModalStock.ticker);
+    updateRegLiveKpis(activeReg, it ? it.currency : "");
+  }
 }
 
 function stepRegZoom(direction) {
@@ -2572,7 +3259,7 @@ function attachRegGestures(canvas, chart, reg) {
         startMax: cur.max,
         isZoomed: (cur.max - cur.min) < lastIdx,
         moved: false,
-        lockMode: null // 'h' | 'v'
+        lockMode: null
       };
     }
   }, { passive: false });
@@ -2632,7 +3319,6 @@ function attachRegGestures(canvas, chart, reg) {
           lastTapTime = now;
           lastTapX = tx;
           lastTapY = ty;
-          // Un appui simple ne déclenche JAMAIS le popup ; s'il était déjà ouvert, il le ferme proprement
           if (chart._hibooTooltipOpen) clearRegTooltip(chart);
         }
       }
@@ -2727,6 +3413,24 @@ function toggleRegOption(optKey, checked) {
   else if (optKey === "proj") {
     activeRegProj1Y = !!checked;
     activeRegZoom = null;
+  } else if (optKey === "wstp") {
+    activeRegShowWstp = !!checked;
+    activeRegZoom = null;
+  } else if (optKey === "sync") {
+    activeRegSyncPeriod = !!checked;
+    if (activeRegChartRef && activeRegObjRef) {
+      const lastIdx = activeRegObjRef.allDates.length - 1;
+      const lo = activeRegZoom ? activeRegZoom.minIdx : 0;
+      const hi = activeRegZoom ? activeRegZoom.maxIdx : lastIdx;
+      applyRegViewport(activeRegChartRef, activeRegObjRef, lo, hi);
+      return;
+    }
+  } else if (optKey === "qinfo") {
+    activeShowQualityInfo = !activeShowQualityInfo;
+  } else if (optKey === "pinfo") {
+    activeShowPotentialInfo = !activeShowPotentialInfo;
+  } else if (optKey === "fullscreen") {
+    activeRegFullscreen = !activeRegFullscreen;
   }
   renderStockModal();
 }
@@ -2908,6 +3612,9 @@ function openStockModal(source, ticker) {
   activeFvDraft = null;
   activeFvViewMode = "chart";
   activeRegZoom = null;
+  activeRegFullscreen = false;
+  activeShowQualityInfo = false;
+  activeShowPotentialInfo = false;
   const savedStart = (state.regStarts || {})[ticker];
   if (savedStart) {
     activeRegHorizon = "custom";
@@ -2922,6 +3629,7 @@ function openStockModal(source, ticker) {
 function closeStockModal() {
   document.getElementById("stockModal").classList.add("hidden");
   activeModalStock = null;
+  activeRegFullscreen = false;
   destroyCharts();
   render();
 }
@@ -2929,6 +3637,8 @@ function closeStockModal() {
 function renderStockModal() {
   if (!activeModalStock) return;
   destroyCharts();
+  const panelEl = document.getElementById("stockModalPanel");
+  if (panelEl) panelEl.classList.toggle("modal-wide", activeModalTab === "regression" || activeModalTab === "buybacks");
   const { source, ticker } = activeModalStock;
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return closeStockModal();
@@ -3040,7 +3750,6 @@ function renderStockModal() {
     `;
   } else if (activeModalTab === "regression") {
     const ser = analytics.reg_series;
-    // Hydratation live automatique si market_data.json n'a pas encore les séries Adj+Brut & dividendes v3.5
     if (item.yahoo && (!analytics.hasRawSeries || !analytics.hasDivMeta)) {
       hydrateLiveRegressionSeries(item);
     }
@@ -3048,11 +3757,19 @@ function renderStockModal() {
     if (!activeRegStartDate && allDates.length) {
       activeRegStartDate = getDefaultRegStartDate(allDates, activeRegHorizon === "custom" ? "max" : activeRegHorizon);
     }
+    const cons = getConsensusData(item, analytics);
+    const hasWstpTarget = !!(cons.target_mean && cons.target_mean > 0);
+    const effectiveProjYears = (activeRegProj1Y || (activeRegShowWstp && hasWstpTarget)) ? 1 : 0;
+
     const reg = computeHibooRegression(ser, activeRegStartDate, {
       withDividends: activeRegWithDiv,
-      projYears: activeRegProj1Y ? 1 : 0,
+      projYears: effectiveProjYears,
       showMA: activeRegShowMA
     });
+    const qual = computeQualityScore(item, analytics, reg);
+    const pot = computePotentialScore(item, analytics, reg, cons);
+    const depthMeta = getHistoryDepthMeta(allDates);
+
     const minDate = allDates.length ? allDates[0] : "";
     const maxStartDate = allDates.length >= 12 ? allDates[allDates.length - 12] : (allDates[0] || "");
     const z = reg ? reg.zScore : 0;
@@ -3071,12 +3788,28 @@ function renderStockModal() {
         const boostStr = `${reg.divCagrDelta >= 0 ? "+" : ""}${(reg.divCagrDelta * 100).toFixed(2).replace(".", ",")} %/an`;
         const srcStr = reg.divSources && reg.divSources.length ? ` • ${reg.divSources.join(" + ")}` : "";
         divNoteHtml = activeRegWithDiv
-          ? `<span class="text-emerald-300">💰 ${reg.divCount > 1 ? reg.divCount + " dividendes réinvestis" : "Dividendes réinvestis"} (${boostStr}${srcStr})</span>`
-          : `<span class="text-slate-400">Cours brut hors dividendes (impact réinvestissement : <b class="text-slate-200">${boostStr}</b>)</span>`;
+          ? `<span class="text-emerald-300">💰 ${reg.divCount > 1 ? reg.divCount + " div. réinvestis" : "Div. réinvestis"} (${boostStr}${srcStr})</span>`
+          : `<span class="text-slate-400">Cours brut hors div. (impact : <b class="text-slate-200">${boostStr}</b>)</span>`;
       } else {
-        divNoteHtml = `<span class="text-slate-400">ℹ️ Aucun dividende significatif versé sur la période (courbe identique avec/sans dividendes)</span>`;
+        divNoteHtml = `<span class="text-slate-400">ℹ️ Aucun dividende significatif versé sur la période</span>`;
       }
     }
+
+    const depthCls = depthMeta.tone === "good"
+      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-200"
+      : depthMeta.tone === "mid"
+      ? "bg-amber-500/10 border-amber-500/30 text-amber-200"
+      : "bg-rose-500/10 border-rose-500/30 text-rose-200";
+
+    const fmtEpsCell = v => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(2).replace(".", ",") : "—";
+    const fmtGrowthCell = v => {
+      if (v === null || v === undefined || !isFinite(v)) return "—";
+      const cls = v >= 10 ? "text-emerald-300" : v >= 0 ? "text-sky-300" : "text-rose-300";
+      return `<span class="font-bold ${cls}">${v > 0 ? "+" : ""}${Number(v).toFixed(1).replace(".", ",")}%</span>`;
+    };
+    const fmtPerCell = v => (v !== null && v !== undefined && isFinite(v)) ? Math.round(Number(v)) + "x" : "—";
+    const upsVal = cons.upside_pct;
+    const upsCls = upsVal === null ? "text-slate-400" : upsVal >= 0.15 ? "text-emerald-300" : upsVal >= 0 ? "text-sky-300" : "text-rose-300";
 
     bodyHtml = `
       <!-- CONTRÔLE HORIZON & DATE DE DÉBUT (EFFET DE BORD) -->
@@ -3097,85 +3830,229 @@ function renderStockModal() {
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
           <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
             <div class="text-[10px] text-slate-400">Écart / Centrale</div>
-            <div class="text-sm font-extrabold ${zCol} mt-0.5">${fmtPct(reg.devPct)}</div>
-            <div class="text-[10px] font-bold ${zCol}">${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}</div>
+            <div id="kpiRegDev" class="text-sm font-extrabold ${zCol} mt-0.5">${fmtPct(reg.devPct)}</div>
+            <div id="kpiRegZ" class="text-[10px] font-bold ${zCol}">${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}</div>
           </div>
           <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
             <div class="text-[10px] text-slate-400">CAGR théorique</div>
-            <div class="text-sm font-extrabold text-white mt-0.5">${fmtPct(reg.cagr)}/an</div>
+            <div id="kpiRegCagr" class="text-sm font-extrabold text-white mt-0.5">${fmtPct(reg.cagr)}/an</div>
             <div class="text-[10px] text-slate-400">${activeRegWithDiv ? "avec div. (Adj)" : "hors div. (Brut)"}</div>
           </div>
           <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
             <div class="text-[10px] text-slate-400">Fiabilité R²</div>
-            <div class="text-sm font-extrabold ${r2Col} mt-0.5">${r2Pct.toFixed(1).replace(".",",")} %</div>
-            <div class="text-[10px] text-slate-400">${r2Lbl}</div>
+            <div id="kpiRegR2" class="text-sm font-extrabold ${r2Col} mt-0.5">${r2Pct.toFixed(1).replace(".",",")} %</div>
+            <div id="kpiRegR2Lbl" class="text-[10px] text-slate-400">${r2Lbl}</div>
           </div>
           <div class="bg-slate-900/85 border border-rose-500/30 rounded-xl p-2">
             <div class="text-[10px] text-slate-400">Cible +1 an</div>
-            <div class="text-sm font-extrabold text-rose-300 mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
-            <div class="text-[10px] font-semibold ${reg.proj1yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj1yPct)} vs cours</div>
+            <div id="kpiRegProj" class="text-sm font-extrabold text-rose-300 mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
+            <div id="kpiRegProjPct" class="text-[10px] font-semibold ${reg.proj1yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj1yPct)} vs cours</div>
           </div>
         </div>
 
-        <!-- CARTE GRAPHIQUE HARMONISÉE PULSECAP (THÈME SOMBRE + STYLE HIBOO) -->
-        <div class="glass-card p-3.5 border border-slate-700/70 shadow-lg space-y-2.5">
-          <!-- BARRE HORIZONTALE : TITRE À GAUCHE + 3 TOGGLES FONCTIONNELS À DROITE -->
-          <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-800/90">
-            <div class="text-sm font-bold text-white tracking-tight">Droite de régression</div>
-            <div class="flex items-center gap-3 flex-wrap text-[11px] font-medium text-slate-300">
-              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+        <!-- GRILLE RESPONSIVE HIBOO : 2 COLONNES SUR DESKTOP ET MOBILE PAYSAGE, EMPILÉ EN PORTRAIT -->
+        <div class="landscape-reg-grid">
+
+          <!-- COLONNE GAUCHE : GRAPHIQUE DROITE HIBOO + PROFONDEUR + SYNCHRO -->
+          <div class="${activeRegFullscreen ? 'reg-fullscreen-card' : 'glass-card p-3.5 border border-slate-700/70 shadow-lg'} space-y-2.5">
+            <!-- BARRE HORIZONTALE : TITRE À GAUCHE + 4 TOGGLES FONCTIONNELS À DROITE -->
+            <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-800/90">
+              <div class="text-sm font-bold text-white tracking-tight">Droite de régression</div>
+              <div class="flex items-center gap-2.5 flex-wrap text-[11px] font-medium text-slate-300">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <span class="hiboo-switch">
+                    <input type="checkbox" ${activeRegWithDiv ? "checked" : ""} onchange="toggleRegOption('div', this.checked)" />
+                    <span class="hiboo-slider"></span>
+                  </span>
+                  <span>Avec dividendes</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <span class="hiboo-switch">
+                    <input type="checkbox" ${activeRegShowMA ? "checked" : ""} onchange="toggleRegOption('ma', this.checked)" />
+                    <span class="hiboo-slider"></span>
+                  </span>
+                  <span>Moy. mobiles</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <span class="hiboo-switch">
+                    <input type="checkbox" ${activeRegProj1Y ? "checked" : ""} onchange="toggleRegOption('proj', this.checked)" />
+                    <span class="hiboo-slider"></span>
+                  </span>
+                  <span>Proj. (+1 an)</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 ${hasWstpTarget ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'} select-none" title="Wall Street Target Price (objectif consensus à 12 mois)">
+                  <span class="hiboo-switch">
+                    <input type="checkbox" ${activeRegShowWstp && hasWstpTarget ? "checked" : ""} ${hasWstpTarget ? "" : "disabled"} onchange="toggleRegOption('wstp', this.checked)" />
+                    <span class="hiboo-slider"></span>
+                  </span>
+                  <span>WSTP</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- STATUT DIVIDENDES + CONTRÔLES ZOOM RAPIDES -->
+            <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
+              <div>${divNoteHtml}</div>
+              <div class="flex items-center gap-1">
+                <span id="regZoomStatus" class="hidden px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/30"></span>
+                <button type="button" onclick="stepRegZoom(1)" title="Zoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">＋</button>
+                <button type="button" onclick="stepRegZoom(-1)" title="Dézoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">－</button>
+                <button id="regResetZoomBtn" type="button" onclick="resetRegZoom()" class="hidden px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold border border-rose-500/30">↺ Reset</button>
+                <button type="button" onclick="toggleRegOption('fullscreen')" title="${activeRegFullscreen ? 'Quitter le plein écran' : 'Afficher le graphique en plein écran (idéal en mode paysage)'}" class="px-2 py-0.5 rounded-md ${activeRegFullscreen ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'} font-bold">${activeRegFullscreen ? '✕ Quitter' : '⛶'}</button>
+              </div>
+            </div>
+
+            <!-- CANEVAS LOGARITHMIQUE INTERACTIF -->
+            <div id="regCanvasWrap" class="reg-canvas-wrap h-80 bg-slate-950/60 rounded-xl p-1.5 border border-slate-800/80">
+              <canvas id="modalRegChart"></canvas>
+            </div>
+
+            ${(activeRegShowMA || reg.hasMeasurableDiv) ? `
+              <div class="flex items-center gap-3 flex-wrap text-[10px] text-slate-300 px-1">
+                ${reg.hasMeasurableDiv ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3.5 border-t border-dashed border-amber-400/70"></span> ${activeRegWithDiv ? "Réf. cours brut (hors div.)" : "Réf. avec div. réinvestis"}</span>` : ""}
+                ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#F59E0B]"></span> MM50 (${reg.freq === "weekly" ? "10 sem." : "50j"})</span>` : ""}
+                ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#818CF8]"></span> MM200 (${reg.freq === "weekly" ? "40 sem." : "200j"})</span>` : ""}
+              </div>
+            ` : ""}
+
+            <!-- PIED DE GRAPHIQUE + GESTES -->
+            <div class="pt-0.5 flex items-center justify-between gap-2 flex-wrap text-[10.5px]">
+              <div id="regPeriodFooter" class="font-medium text-slate-300">
+                Période : ${fmtDateLongFr(reg.startDate)} - ${fmtDateLongFr(reg.endDate)}${reg.projSteps > 0 ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
+              </div>
+              <div class="text-[10px] text-slate-400">🤏 Pincer : zoom • Glisser • Double-tap : valeurs</div>
+            </div>
+
+            <!-- BANDEAU PROFONDEUR HISTORIQUE (FAÇON HIBOO) -->
+            <div class="text-[10.5px] px-3 py-2 rounded-xl border ${depthCls} leading-snug">
+              ${depthMeta.icon} ${depthMeta.text}
+            </div>
+
+            <!-- TOGGLE SYNCHRONISER LE CALCUL AVEC LA PÉRIODE ZOOMÉE -->
+            <div class="pt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
                 <span class="hiboo-switch">
-                  <input type="checkbox" ${activeRegWithDiv ? "checked" : ""} onchange="toggleRegOption('div', this.checked)" />
+                  <input type="checkbox" ${activeRegSyncPeriod ? "checked" : ""} onchange="toggleRegOption('sync', this.checked)" />
                   <span class="hiboo-slider"></span>
                 </span>
-                <span>Avec dividendes</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <span class="hiboo-switch">
-                  <input type="checkbox" ${activeRegShowMA ? "checked" : ""} onchange="toggleRegOption('ma', this.checked)" />
-                  <span class="hiboo-slider"></span>
-                </span>
-                <span>Moyennes mobiles</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <span class="hiboo-switch">
-                  <input type="checkbox" ${activeRegProj1Y ? "checked" : ""} onchange="toggleRegOption('proj', this.checked)" />
-                  <span class="hiboo-slider"></span>
-                </span>
-                <span>Projection (+1 an)</span>
+                <span>Synchroniser le calcul de la droite avec la période</span>
               </label>
             </div>
           </div>
 
-          <!-- STATUT DIVIDENDES + CONTRÔLES ZOOM RAPIDES -->
-          <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
-            <div>${divNoteHtml}</div>
-            <div class="flex items-center gap-1">
-              <span id="regZoomStatus" class="hidden px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/30"></span>
-              <button type="button" onclick="stepRegZoom(1)" title="Zoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">＋</button>
-              <button type="button" onclick="stepRegZoom(-1)" title="Dézoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">－</button>
-              <button id="regResetZoomBtn" type="button" onclick="resetRegZoom()" class="hidden px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold border border-rose-500/30">↺ Reset</button>
-            </div>
-          </div>
+          <!-- COLONNE DROITE : QUALITÉ + POTENTIEL + CONSENSUS 3 ANS + OBJECTIFS -->
+          <div class="space-y-3">
 
-          <!-- CANEVAS LOGARITHMIQUE INTERACTIF (PINCH-ZOOM, GLISSER, DOUBLE-TAP) -->
-          <div id="regCanvasWrap" class="reg-canvas-wrap h-80 bg-slate-950/60 rounded-xl p-1.5 border border-slate-800/80">
-            <canvas id="modalRegChart"></canvas>
-          </div>
+            <!-- 1. JAUGES QUALITÉ DE L'EXPLOITATION & POTENTIEL DE L'ACTION -->
+            <div class="glass-card p-3.5 border border-slate-700/70 space-y-3.5">
+              <!-- Qualité de l'exploitation -->
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-1.5 font-bold text-white">
+                    <span>Qualité de l'exploitation</span>
+                    <button type="button" onclick="toggleRegOption('qinfo')" title="Voir le détail du calcul" class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] flex items-center justify-center border border-slate-600">i</button>
+                  </div>
+                  <span class="text-[11px] font-extrabold ${qual.score >= 70 ? 'text-emerald-300' : qual.score >= 50 ? 'text-amber-300' : 'text-rose-300'}">${qual.score}/100 • ${qual.label}</span>
+                </div>
+                <div class="py-1">
+                  <div class="hiboo-gauge-track">
+                    <div class="hiboo-gauge-cursor" style="left:${Math.max(3, Math.min(97, qual.score))}%"></div>
+                  </div>
+                </div>
+                ${activeShowQualityInfo ? `
+                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1 text-[10px]">
+                    ${qual.pillars.map(pl => `
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-300">${pl.name} <span class="text-slate-500">(${pl.meas})</span></span>
+                        <span class="font-bold text-sky-300 shrink-0">${pl.pts}/${pl.max}</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ""}
+              </div>
 
-          ${activeRegShowMA ? `
-            <div class="flex items-center gap-3 text-[10px] text-slate-300 px-1">
-              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#F59E0B]"></span> MM50 (${reg.freq === "weekly" ? "10 sem." : "50j"})</span>
-              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#818CF8]"></span> MM200 (${reg.freq === "weekly" ? "40 sem." : "200j"})</span>
+              <!-- Potentiel de l'action -->
+              <div class="space-y-1.5 pt-2 border-t border-slate-800/80">
+                <div class="flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-1.5 font-bold text-white">
+                    <span>Potentiel de l'action</span>
+                    <button type="button" onclick="toggleRegOption('pinfo')" title="Voir le détail du calcul" class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] flex items-center justify-center border border-slate-600">i</button>
+                  </div>
+                  <span class="text-[11px] font-extrabold ${pot.score >= 70 ? 'text-emerald-300' : pot.score >= 50 ? 'text-amber-300' : 'text-rose-300'}">${pot.score}/100 • ${pot.label}</span>
+                </div>
+                <div class="py-1">
+                  <div class="hiboo-gauge-track">
+                    <div class="hiboo-gauge-cursor" style="left:${Math.max(3, Math.min(97, pot.score))}%"></div>
+                  </div>
+                </div>
+                ${activeShowPotentialInfo ? `
+                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1 text-[10px]">
+                    ${pot.pillars.map(pl => `
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-300">${pl.name} <span class="text-slate-500">(${pl.meas})</span></span>
+                        <span class="font-bold text-emerald-300 shrink-0">${pl.pts}/${pl.max}</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ""}
+              </div>
             </div>
-          ` : ""}
 
-          <!-- PIED DE GRAPHIQUE + AIDE GESTES TACTILES -->
-          <div class="pt-1 flex items-center justify-between gap-2 flex-wrap text-[10.5px]">
-            <div class="font-medium text-slate-300">
-              Période : ${fmtDateLongFr(reg.startDate)} - ${fmtDateLongFr(reg.endDate)}${activeRegProj1Y ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
+            <!-- 2. TABLEAU CONSENSUS 3 ANS (BNPA / PROGRESSION / PER) -->
+            <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <div class="text-sm font-bold text-white">Consensus</div>
+                <span class="text-[10px] text-slate-400">
+                  ${cons.analyst_count ? `${cons.analyst_count} analystes` : (cons.needsBotRefresh ? "⏳ MAJ bot v3.6 requise" : "Couverture limitée")}
+                </span>
+              </div>
+
+              <div class="overflow-hidden rounded-xl border border-slate-800">
+                <table class="w-full text-center border-collapse text-[11px]">
+                  <thead>
+                    <tr>
+                      <th class="py-2 px-2 bg-slate-900 text-slate-400 font-semibold text-left">${item.currency}</th>
+                      ${cons.years.map((yr, idx) => `
+                        <th class="py-2 px-2 font-bold text-white ${idx === 0 ? 'bg-sky-700/80' : 'bg-sky-600/85'}">${yr}${idx > 0 ? '<span class="text-[9px] font-normal opacity-80">e</span>' : ''}</th>
+                      `).join("")}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-800">
+                    <tr>
+                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">BNPA</td>
+                      ${cons.eps.map(v => `<td class="py-2 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtEpsCell(v)}</td>`).join("")}
+                    </tr>
+                    <tr>
+                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">Progression</td>
+                      ${cons.growth_pct.map((v, idx) => `<td class="py-2 px-2 bg-slate-900/25">${idx === 0 ? '<span class="text-slate-600">—</span>' : fmtGrowthCell(v)}</td>`).join("")}
+                    </tr>
+                    <tr>
+                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">PER</td>
+                      ${cons.per.map(v => `<td class="py-2 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtPerCell(v)}</td>`).join("")}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- 3. CARTES OBJECTIF DU COURS DU CONSENSUS & PERFORMANCE POTENTIELLE -->
+              <div class="grid grid-cols-2 gap-2 pt-0.5">
+                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between">
+                  <div class="text-[10px] text-slate-400 leading-tight">Objectif du cours du consensus</div>
+                  <div class="text-base font-extrabold text-white mt-1.5">
+                    ${cons.target_mean ? fmtNum(cons.target_mean, 2) + ' <span class="text-[10px] font-semibold text-slate-400">' + item.currency + '</span>' : "—"}
+                  </div>
+                  ${cons.target_low && cons.target_high ? `<div class="text-[9.5px] text-slate-500 mt-0.5">${fmtNum(cons.target_low,0)} – ${fmtNum(cons.target_high,0)}</div>` : ""}
+                </div>
+                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between">
+                  <div class="text-[10px] text-slate-400 leading-tight">Performance si le cours rejoint l'objectif</div>
+                  <div class="text-base font-extrabold ${upsCls} mt-1.5">
+                    ${upsVal !== null ? fmtPct(upsVal) : "—"}
+                  </div>
+                  <div class="text-[9.5px] text-slate-500 mt-0.5">${cons.analyst_count ? `Base ${cons.analyst_count} avis` : "Horizon 12 mois"}</div>
+                </div>
+              </div>
             </div>
-            <div class="text-[10px] text-slate-400">🤏 Pincer : zoom • Glisser : déplacer • Double-tap : valeurs</div>
+
           </div>
         </div>
       ` : `<div class="text-xs text-slate-400 p-4 text-center">Historique insuffisant pour tracer la droite de régression logarithmique.</div>`}
@@ -3357,18 +4234,104 @@ function renderStockModal() {
       </div>
     `;
   } else if (activeModalTab === "buybacks") {
+    if (item.yahoo && !analytics.hasDividendsHistory) {
+      hydrateLiveRegressionSeries(item);
+    }
     const bb = analytics.buybacks || {};
+    const div = analytics.dividends || {};
+    const liveLoading = !!(liveRegCache[item.ticker] && liveRegCache[item.ticker].loading);
     const rate = bb.annual_rate_pct, tot = bb.total_change_pct;
     const verdict = rate === null || rate === undefined ? "Données indisponibles" : rate <= -0.5 ? "✅ Relutif (Rachats nets)" : rate <= 0.5 ? "⚖️ Stable" : "⚠️ Dilutif (Émissions / SBC)";
     const vCol = rate <= -0.5 ? "text-emerald-400" : rate <= 0.5 ? "text-sky-300" : "text-rose-400";
+
+    const curYield = (div.current_yield_pct !== null && div.current_yield_pct !== undefined && isFinite(div.current_yield_pct)) ? div.current_yield_pct : 0;
+    const buybackYield = (rate !== null && rate !== undefined && isFinite(rate)) ? -rate : 0;
+    const totalShareholderYield = +(curYield + buybackYield).toFixed(2);
+    const tsyCol = totalShareholderYield >= 3.0 ? "text-emerald-300" : totalShareholderYield >= 0.5 ? "text-sky-300" : "text-rose-300";
+    const hasDivBars = Array.isArray(div.years) && div.years.length > 0 && Array.isArray(div.annual_dps) && div.annual_dps.some(v => v > 0);
+    const cagrDiv = div.cagr_5y_pct;
+    const cagrDivCol = cagrDiv === null || cagrDiv === undefined ? "text-slate-400" : cagrDiv >= 5 ? "text-emerald-300" : cagrDiv >= 0 ? "text-sky-300" : "text-rose-300";
+
     bodyHtml = `
-      <div class="grid grid-cols-3 gap-2 text-center">
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Évol. actions</div><div class="text-base font-extrabold ${vCol}">${tot!=null?(tot>0?"+":"")+tot+" %":"N/A"}</div><div class="text-[10px] text-slate-400">cumulé</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Rythme / an</div><div class="text-base font-extrabold ${vCol}">${rate!=null?(rate>0?"+":"")+rate+" %":"N/A"}</div><div class="text-[10px] text-slate-400">CAGR titres</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Dernier rachat</div><div class="text-base font-extrabold text-white">${bb.last_buyback_m?fmtNum(bb.last_buyback_m,0)+" M":"0 M"}</div><div class="text-[10px] text-slate-400">${item.currency}</div></div>
+      <!-- BANDEAU SYNTHÈSE : RETOUR ACTIONNAIRE TOTAL (DIVIDENDES + BUYBACKS NETS) -->
+      <div class="bg-slate-900/85 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs">
+        <div>
+          <div class="font-bold text-white">🤝 Retour Actionnaire Total (Dividendes + Rachats nets)</div>
+          <div class="text-[10.5px] text-slate-400 mt-0.5">
+            Dividende <b class="text-emerald-300">${curYield.toFixed(2).replace(".", ",")}%</b> + Impact Buybacks <b class="${buybackYield >= 0 ? 'text-sky-300' : 'text-rose-300'}">${buybackYield >= 0 ? "+" : ""}${buybackYield.toFixed(2).replace(".", ",")}%</b>/an
+          </div>
+        </div>
+        <div class="text-right">
+          <div class="text-base font-extrabold ${tsyCol}">${totalShareholderYield >= 0 ? "+" : ""}${totalShareholderYield.toFixed(2).replace(".", ",")}% / an</div>
+        </div>
       </div>
-      <div class="text-center text-xs font-bold ${vCol} bg-slate-900/60 py-1.5 rounded-xl">${verdict}</div>
-      <div class="bg-slate-900/70 rounded-2xl p-3 h-60"><canvas id="modalBbChart"></canvas></div>
+
+      <!-- GRILLE 2 COLONNES (DESKTOP & PAYSAGE) : DIVIDENDES | BUYBACKS -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+
+        <!-- BLOC 1 : HISTORIQUE DES DIVIDENDES -->
+        <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-bold text-white">💰 Historique des Dividendes</span>
+            <span class="text-[10px] text-slate-400">
+              ${liveLoading ? "⏳ Chargement officiel..." : (div.sources && div.sources.length ? div.sources.join(" + ") : "Multi-sources")}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-2 gap-2 text-center">
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[10px] text-slate-400">Dividende / an (TTM)</div>
+              <div class="text-sm font-extrabold text-white mt-0.5">${div.ttm_dps > 0 ? fmtNum(div.ttm_dps, 2) + " " + item.currency : "0,00 " + item.currency}</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[10px] text-slate-400">Rendement actuel</div>
+              <div class="text-sm font-extrabold ${curYield > 0 ? 'text-emerald-300' : 'text-slate-400'} mt-0.5">${curYield.toFixed(2).replace(".", ",")} %</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[10px] text-slate-400">Croissance (CAGR)</div>
+              <div class="text-sm font-extrabold ${cagrDivCol} mt-0.5">${cagrDiv !== null && cagrDiv !== undefined ? (cagrDiv > 0 ? "+" : "") + cagrDiv.toFixed(1).replace(".", ",") + " %/an" : "—"}</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[10px] text-slate-400">Série / Payout</div>
+              <div class="text-sm font-extrabold text-sky-300 mt-0.5">${div.streak_years > 0 ? div.streak_years + " ans" : "—"}${div.payout_ratio_pct != null ? ` • ${Math.round(div.payout_ratio_pct)}%` : ""}</div>
+            </div>
+          </div>
+
+          ${hasDivBars ? `
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 h-56">
+              <canvas id="modalDivChart"></canvas>
+            </div>
+            <div class="flex items-center justify-between text-[10px] text-slate-400 flex-wrap gap-1">
+              <span>${div.last_ex_date ? `Dernier détachement : <b class="text-slate-200">${fmtDateLongFr(div.last_ex_date)}</b> (${fmtNum(div.last_amount || 0, 2)} ${item.currency})` : "Historique annuel"}</span>
+              ${div.years.some(y => String(y).endsWith("*")) ? `<span class="text-slate-500">* année en cours</span>` : ""}
+            </div>
+          ` : `
+            <div class="bg-slate-950/50 border border-slate-800 rounded-xl p-6 text-center space-y-1.5">
+              <div class="text-lg">🚀</div>
+              <div class="text-xs font-bold text-slate-200">${liveLoading ? "Récupération des dividendes officiels en cours..." : "Aucun dividende versé"}</div>
+              <p class="text-[11px] text-slate-400">Cette entreprise réinvestit l'intégralité de ses flux de trésorerie dans sa croissance organique ou ses rachats d'actions.</p>
+            </div>
+          `}
+        </div>
+
+        <!-- BLOC 2 : RACHATS D'ACTIONS (BUYBACKS & DILUTION) -->
+        <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-bold text-white">🔄 Rachats d'actions (Buybacks)</span>
+            <span class="text-[10px] font-bold ${vCol}">${verdict}</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Évol. actions</div><div class="text-sm font-extrabold ${vCol} mt-0.5">${tot!=null?(tot>0?"+":"")+tot+" %":"N/A"}</div><div class="text-[9.5px] text-slate-500">cumulé</div></div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Rythme / an</div><div class="text-sm font-extrabold ${vCol} mt-0.5">${rate!=null?(rate>0?"+":"")+rate+" %":"N/A"}</div><div class="text-[9.5px] text-slate-500">CAGR titres</div></div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Dernier rachat</div><div class="text-sm font-extrabold text-white mt-0.5">${bb.last_buyback_m?fmtNum(bb.last_buyback_m,0)+" M":"0 M"}</div><div class="text-[9.5px] text-slate-500">${item.currency}</div></div>
+          </div>
+
+          <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 h-56"><canvas id="modalBbChart"></canvas></div>
+          <div class="text-[10px] text-slate-400">Baisse des actions diluées = relution directe du BNPA et du FCF par action.</div>
+        </div>
+
+      </div>
     `;
   } else {
     const isPort = source === "portfolio";
@@ -3417,13 +4380,13 @@ function renderStockModal() {
           <h2 class="text-lg font-extrabold text-white">${item.name}</h2>
           <span class="text-xs font-mono px-2 py-0.5 rounded-lg bg-slate-800 text-emerald-300">${item.ticker}</span>
         </div>
-        <p class="text-[11px] text-slate-400 mt-0.5">${item.env} • ${item.sector} • ${item.cycle}</p>
-        <p class="text-[11px] text-slate-500">${item.profile} • ${item.lynch}</p>
+        <p class="modal-landscape-sub text-[11px] text-slate-400 mt-0.5">${item.env} • ${item.sector} • ${item.cycle}</p>
+        <p class="modal-landscape-sub text-[11px] text-slate-500">${item.profile} • ${item.lynch}</p>
         </div>
       </div>
       <button onclick="closeStockModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400">✕</button>
     </div>
-    <div class="bg-slate-900/70 rounded-2xl p-3 space-y-2">
+    <div class="modal-price-banner bg-slate-900/70 rounded-2xl p-3 space-y-2">
       <div class="flex items-center justify-between">
         <div>
           <div class="text-xl font-extrabold text-white">${item.price > 0 ? fmtNum(item.price) + " " + item.currency : "Non coté"}</div>
@@ -3446,12 +4409,12 @@ function renderStockModal() {
       </div>
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
-    <div class="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-xl text-[11px] font-bold">
+    <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-6 gap-1 bg-slate-900 p-1 rounded-xl text-[11px] font-bold">
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quantitatif</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
       <button onclick="activeModalTab='valuation';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='valuation'?'bg-emerald-500 text-slate-950':'text-slate-400'}">💎 Multiples</button>
       <button onclick="activeModalTab='fairvalue';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='fairvalue'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧮 Prix Juste</button>
-      <button onclick="activeModalTab='buybacks';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='buybacks'?'bg-emerald-500 text-slate-950':'text-slate-400'}">🔄 Buybacks</button>
+      <button onclick="activeModalTab='buybacks';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='buybacks'?'bg-emerald-500 text-slate-950':'text-slate-400'}">🔄 Buybacks &amp; Div.</button>
       <button onclick="activeModalTab='edit';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='edit'?'bg-emerald-500 text-slate-950':'text-slate-400'}">✏️ Éditer</button>
     </div>
     ${bodyHtml}
@@ -3470,9 +4433,12 @@ function renderStockModal() {
     }
   } else if (activeModalTab === "regression") {
     const ser = analytics.reg_series;
+    const cons = getConsensusData(item, analytics);
+    const wstpTarget = (cons.target_mean && cons.target_mean > 0) ? cons.target_mean : null;
+    const effectiveProjYears = (activeRegProj1Y || (activeRegShowWstp && wstpTarget)) ? 1 : 0;
     const reg = computeHibooRegression(ser, activeRegStartDate, {
       withDividends: activeRegWithDiv,
-      projYears: activeRegProj1Y ? 1 : 0,
+      projYears: effectiveProjYears,
       showMA: activeRegShowMA
     });
     const canvas = document.getElementById("modalRegChart");
@@ -3480,20 +4446,32 @@ function renderStockModal() {
       const lastIdx = reg.allDates.length - 1;
       const initMin = (activeRegZoom && activeRegZoom.minIdx >= 0 && activeRegZoom.minIdx < lastIdx) ? activeRegZoom.minIdx : 0;
       const initMax = (activeRegZoom && activeRegZoom.maxIdx > initMin && activeRegZoom.maxIdx <= lastIdx) ? activeRegZoom.maxIdx : lastIdx;
-      const { yMin, yMax } = getVisibleYBounds(reg, initMin, initMax);
+      const wstpActive = activeRegShowWstp ? wstpTarget : null;
+      const { yMin, yMax } = getVisibleYBounds(reg, initMin, initMax, wstpActive);
 
       const datasets = [
-        { label: "+2σ", data: reg.up2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
-        { label: "+1σ", data: reg.up1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
-        { label: "Droite centrale (0σ)", data: reg.centerHist, borderColor: "#EF5350", borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 },
-        ...(reg.projSteps > 0 ? [{ label: "Projection (+1 an)", data: reg.centerProj, borderColor: "#EF5350", borderDash: [4, 3], borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 }] : []),
-        { label: "-1σ", data: reg.dn1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
-        { label: "-2σ", data: reg.dn2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { _hibooKey: "up2", label: "+2σ", data: reg.up2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { _hibooKey: "up1", label: "+1σ", data: reg.up1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { _hibooKey: "centerHist", label: "Droite centrale (0σ)", data: reg.centerHist, borderColor: "#EF5350", borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 },
+        ...(reg.projSteps > 0 ? [{ _hibooKey: "centerProj", label: "Projection (+1 an)", data: reg.centerProj, borderColor: "#EF5350", borderDash: [4, 3], borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 }] : []),
+        { _hibooKey: "dn1", label: "-1σ", data: reg.dn1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { _hibooKey: "dn2", label: "-2σ", data: reg.dn2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
         ...(activeRegShowMA ? [
-          { label: "MM50", data: reg.ma50Series, borderColor: "#F59E0B", borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 },
-          { label: "MM200", data: reg.ma200Series, borderColor: "#818CF8", borderWidth: 1.3, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 }
+          { _hibooKey: "ma50", label: "MM50", data: reg.ma50Series, borderColor: "#F59E0B", borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 },
+          { _hibooKey: "ma200", label: "MM200", data: reg.ma200Series, borderColor: "#818CF8", borderWidth: 1.3, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 }
         ] : []),
-        { label: activeRegWithDiv ? "Cours ajusté" : "Cours brut", data: reg.priceSeries, borderColor: "#38BDF8", borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 4, tension: 0.05 },
+        ...(reg.hasMeasurableDiv ? [{
+          _hibooKey: "altPrice",
+          label: activeRegWithDiv ? "Réf. hors div." : "Réf. avec div.",
+          data: reg.altPrices,
+          borderColor: "rgba(251, 191, 36, 0.36)",
+          borderDash: [4, 4],
+          borderWidth: 1.15,
+          pointRadius: 0,
+          pointHoverRadius: 2.5,
+          tension: 0.05
+        }] : []),
+        { _hibooKey: "price", label: activeRegWithDiv ? "Cours ajusté (avec div.)" : "Cours brut (hors div.)", data: reg.priceSeries, borderColor: "#38BDF8", borderWidth: 1.7, pointRadius: 0, pointHoverRadius: 4, tension: 0.05 },
       ];
 
       const logDecadeRatio = Math.log10(yMax / Math.max(yMin, 1e-6));
@@ -3504,14 +4482,13 @@ function renderStockModal() {
       const regChart = new Chart(canvas, {
         type: "line",
         data: { labels: reg.allDates, datasets },
-        plugins: [makeHibooPlugin(reg)],
+        plugins: [makeHibooPlugin(reg, wstpActive)],
         options: {
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
-          // Désactive 100% des tooltips/points au simple toucher ou survol -> déclenchement EXCLUSIF au double-tap
           events: [],
-          layout: { padding: { top: 14, right: 56, left: 4, bottom: 2 } },
+          layout: { padding: { top: 16, right: 56, left: 4, bottom: 2 } },
           interaction: { mode: "index", intersect: false },
           plugins: {
             legend: { display: false },
@@ -3580,11 +4557,17 @@ function renderStockModal() {
 
       regChart._hibooAllowedLeads = initialLeads;
       regChart._hibooTooltipOpen = false;
+      regChart._hibooActiveReg = reg;
       activeRegChartRef = regChart;
       activeRegObjRef = reg;
+      activeRegWstpRef = wstpTarget;
       activeCharts.push(regChart);
       attachRegGestures(canvas, regChart, reg);
-      updateRegZoomToolbar(reg);
+      if (activeRegSyncPeriod && activeRegZoom) {
+        applyRegViewport(regChart, reg, initMin, initMax);
+      } else {
+        updateRegZoomToolbar(reg);
+      }
     }
   } else if (activeModalTab === "valuation") {
     const val = analytics.valuation || {};
@@ -3665,17 +4648,95 @@ function renderStockModal() {
     }
   } else if (activeModalTab === "buybacks") {
     const bb = analytics.buybacks || {};
-    activeCharts.push(new Chart(document.getElementById("modalBbChart"), {
-      type: "bar",
-      data: {
-        labels: bb.years || [],
-        datasets: [
-          { label: "Actions diluées (M)", data: bb.shares_m || [], backgroundColor: "rgba(56,189,248,0.65)", borderRadius: 6, yAxisID: "y" },
-          { type: "line", label: `Rachats (M ${item.currency})`, data: bb.buyback_m || [], borderColor: "#34D399", backgroundColor: "#34D399", borderWidth: 2.5, tension: 0.25, yAxisID: "y1" }
-        ]
-      },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { y: { position: "left", ticks: { color: "#38BDF8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } }, y1: { position: "right", ticks: { color: "#34D399", font: { size: 10 } }, grid: { display: false } }, x: { ticks: { color: "#CBD5E1" }, grid: { display: false } } } }
-    }));
+    const div = analytics.dividends || {};
+
+    // 1. Diagramme Historique des Dividendes (Barres DPS + Courbe Rendement %)
+    const divCanvas = document.getElementById("modalDivChart");
+    if (divCanvas && Array.isArray(div.years) && div.years.length > 0) {
+      const ctxD = divCanvas.getContext("2d");
+      const dpsGrad = makeBarGradient(ctxD, "#34D399", "#059669");
+      const hasYields = Array.isArray(div.annual_yield_pct) && div.annual_yield_pct.some(v => v !== null && v > 0);
+      const maxDps = Math.max(...(div.annual_dps || [1]).map(v => v || 0), 0.1);
+      activeCharts.push(new Chart(divCanvas, {
+        type: "bar",
+        data: {
+          labels: div.years,
+          datasets: [
+            {
+              label: `Dividende (${item.currency}/act.)`,
+              data: div.annual_dps || [],
+              backgroundColor: dpsGrad,
+              borderRadius: 6,
+              borderSkipped: false,
+              maxBarThickness: 32,
+              yAxisID: "y"
+            },
+            ...(hasYields ? [{
+              type: "line",
+              label: "Rendement (%)",
+              data: div.annual_yield_pct,
+              borderColor: "#FBBF24",
+              backgroundColor: "#FBBF24",
+              borderDash: [4, 3],
+              borderWidth: 2,
+              pointRadius: 2.5,
+              tension: 0.25,
+              yAxisID: "y1"
+            }] : [])
+          ]
+        },
+        plugins: [makeBarValuePlugin(v => Number(v) >= 10 ? Number(v).toFixed(1).replace(".", ",") : Number(v).toFixed(2).replace(".", ","))],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: 18, right: 2, left: 2, bottom: 0 } },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } },
+            tooltip: {
+              callbacks: {
+                label: c => c.dataset.yAxisID === "y1"
+                  ? `${c.dataset.label} : ${Number(c.raw).toFixed(2)} %`
+                  : `${c.dataset.label} : ${Number(c.raw).toFixed(2)} ${item.currency}`
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: {
+              position: "left",
+              beginAtZero: true,
+              suggestedMax: maxDps * 1.18,
+              ticks: { color: "#34D399", font: { size: 9.5 }, maxTicksLimit: 5 },
+              grid: { color: "rgba(148,163,184,0.1)" }
+            },
+            ...(hasYields ? {
+              y1: {
+                position: "right",
+                beginAtZero: true,
+                ticks: { color: "#FBBF24", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "%" },
+                grid: { display: false }
+              }
+            } : {})
+          }
+        }
+      }));
+    }
+
+    // 2. Diagramme Rachats d'actions (Actions diluées + Montant des rachats)
+    const bbCanvas = document.getElementById("modalBbChart");
+    if (bbCanvas) {
+      activeCharts.push(new Chart(bbCanvas, {
+        type: "bar",
+        data: {
+          labels: bb.years || [],
+          datasets: [
+            { label: "Actions diluées (M)", data: bb.shares_m || [], backgroundColor: "rgba(56,189,248,0.65)", borderRadius: 6, yAxisID: "y" },
+            { type: "line", label: `Rachats (M ${item.currency})`, data: bb.buyback_m || [], borderColor: "#34D399", backgroundColor: "#34D399", borderWidth: 2.5, tension: 0.25, yAxisID: "y1" }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { y: { position: "left", ticks: { color: "#38BDF8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } }, y1: { position: "right", ticks: { color: "#34D399", font: { size: 10 } }, grid: { display: false } }, x: { ticks: { color: "#CBD5E1" }, grid: { display: false } } } }
+      }));
+    }
   }
 }
 
@@ -3801,6 +4862,23 @@ function resetAllData() {
   localStorage.removeItem(STORAGE_KEY);
   location.reload();
 }
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeRegFullscreen) {
+    activeRegFullscreen = false;
+    renderStockModal();
+  }
+});
+
+let _orientTimer = null;
+const handleViewportRotate = () => {
+  clearTimeout(_orientTimer);
+  _orientTimer = setTimeout(() => {
+    activeCharts.forEach(c => { try { c.resize(); } catch (e) {} });
+  }, 160);
+};
+window.addEventListener("orientationchange", handleViewportRotate);
+window.addEventListener("resize", handleViewportRotate);
 
 loadLocalState();
 render();
