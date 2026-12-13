@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v3.4 — Moteur de mise à jour automatique (Droite Hiboo 25 ans Adj/Brut + Pays/Cap + Quantitatif) (GitHub Actions + yfinance)
+PulseCap v3.5 — Moteur multi-sources (Dividendes officiels par pays + Droite Hiboo 25 ans + Quantitatif) (GitHub Actions + yfinance)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -9,10 +9,14 @@ Récupère pour vos 132 valeurs :
   - Suivi des rachats d'actions (Buybacks) et évolution du nombre d'actions diluées
 """
 
+import csv
+import io
 import json
 import math
 import os
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 
 import numpy as np
@@ -1167,20 +1171,184 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
     return valuation, buybacks, fair_value_data, quant
 
 
+HTTP_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
+}
+
+STOOQ_MIC_SUFFIX = {
+    "XNAS": ".US", "XNYS": ".US",
+    "XETR": ".DE",
+    "XLON": ".UK",
+    "XTKS": ".JP",
+    "XHKG": ".HK",
+    "XWAR": ".PL",
+}
+
+
+def http_get_text(url, timeout=8):
+    req = urllib.request.Request(url, headers=HTTP_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def fetch_yahoo_v8_dividends(ysym, scale=1.0):
+    """Récupère les dividendes directement via Yahoo Chart API v8 (events=div,split) en secours mondial."""
+    divs = {}
+    try:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(ysym)}?range=max&interval=1d&events=div,split"
+        data = json.loads(http_get_text(url, timeout=8))
+        res = (data.get("chart", {}).get("result") or [None])[0]
+        if not res:
+            return divs
+        ev_divs = (res.get("events") or {}).get("dividends") or {}
+        for _, item in ev_divs.items():
+            ts = item.get("date")
+            amt = safe_float(item.get("amount"))
+            if ts and amt and amt > 0:
+                dt = pd.Timestamp.fromtimestamp(int(ts), tz="UTC").tz_localize(None).normalize()
+                divs[dt] = round(amt * scale, 6)
+    except Exception:
+        pass
+    return divs
+
+
+def fetch_nasdaq_official_dividends(mic_ticker, ysym, splits_series=None):
+    """Récupère l'historique officiel des dividendes US via l'API publique Nasdaq (NASDAQ & NYSE)."""
+    divs = {}
+    mic = (mic_ticker.split(":")[0] if ":" in mic_ticker else "").upper()
+    if mic not in ("XNAS", "XNYS") and "." in ysym:
+        return divs
+    sym = ysym.split(".")[0].upper()
+    try:
+        url = f"https://api.nasdaq.com/api/quote/{urllib.parse.quote(sym)}/dividends?assetclass=stocks"
+        data = json.loads(http_get_text(url, timeout=8))
+        rows = (((data.get("data") or {}).get("dividends") or {}).get("rows")) or []
+        for row in rows:
+            ex_str = str(row.get("exOrEffDate") or "").strip()
+            amt_str = str(row.get("amount") or "").replace("$", "").replace(",", "").strip()
+            amt = safe_float(amt_str)
+            if not ex_str or ex_str.upper() == "N/A" or not amt or amt <= 0:
+                continue
+            try:
+                dt = pd.to_datetime(ex_str, format="%m/%d/%Y", errors="coerce")
+                if pd.isna(dt):
+                    dt = pd.to_datetime(ex_str, errors="coerce")
+                if pd.isna(dt):
+                    continue
+                dt = dt.tz_localize(None).normalize() if dt.tzinfo is not None else dt.normalize()
+                if splits_series is not None and not splits_series.empty:
+                    future_splits = splits_series[splits_series.index > dt]
+                    if not future_splits.empty:
+                        factor = float(np.prod(future_splits.values))
+                        if factor > 1.01 or factor < 0.99:
+                            amt = amt / factor
+                divs[dt] = round(amt, 6)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return divs
+
+
+def fetch_stooq_adj_series(mic_ticker, ysym):
+    """Source de secours gratuite Stooq (cours ajustés dividendes/splits pour US, DE, UK, JP, HK, PL)."""
+    mic = (mic_ticker.split(":")[0] if ":" in mic_ticker else "").upper()
+    suf = STOOQ_MIC_SUFFIX.get(mic)
+    if not suf:
+        return pd.Series(dtype=float)
+    base = ysym.split(".")[0].upper().replace("-", ".")
+    stooq_sym = f"{base}{suf}"
+    try:
+        url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(stooq_sym)}&i=d"
+        text = http_get_text(url, timeout=8)
+        if not text or "No data" in text or "Date,Open" not in text[:80]:
+            return pd.Series(dtype=float)
+        df = pd.read_csv(io.StringIO(text))
+        if df.empty or "Date" not in df.columns or "Close" not in df.columns:
+            return pd.Series(dtype=float)
+        df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+        df = df.dropna(subset=["Date", "Close"]).set_index("Date").sort_index()
+        return pd.to_numeric(df["Close"], errors="coerce").dropna()
+    except Exception:
+        return pd.Series(dtype=float)
+
+
+def merge_dividend_dicts(primary_divs, extra_divs):
+    """Fusionne deux dictionnaires {ex_date: montant} en dédupliquant les dates proches (±5 jours)."""
+    merged = dict(primary_divs)
+    existing_dates = sorted(merged.keys())
+    for dt, amt in sorted(extra_divs.items()):
+        if amt <= 0:
+            continue
+        is_dup = any(abs((dt - ed).days) <= 5 for ed in existing_dates)
+        if not is_dup:
+            merged[dt] = amt
+            existing_dates.append(dt)
+    return dict(sorted(merged.items()))
+
+
+def reconstruct_total_return_series(raw_daily, yf_adj_daily, div_dict):
+    """
+    Reconstruit la série exacte 'Avec dividendes réinvestis' (Total Return) alignée sur raw_daily :
+      - Aujourd'hui : adj[-1] == raw[-1]
+      - À chaque date ex-dividende t : tous les cours antérieurs sont multipliés par (P_{t-1} - D_t) / P_{t-1}
+      - Croise avec Yahoo Adj Close quotidien pour retenir la série la plus complète sur 25 ans.
+    """
+    if raw_daily is None or raw_daily.empty:
+        return raw_daily, 0, 0.0
+
+    idx = raw_daily.index
+    raw_vals = raw_daily.values.astype(float)
+    n = len(raw_vals)
+    factors = np.ones(n, dtype=float)
+    valid_div_count = 0
+    valid_div_total = 0.0
+
+    if div_dict:
+        start_dt = idx[0]
+        end_dt = idx[-1]
+        for ex_dt, amt in sorted(div_dict.items()):
+            if ex_dt < start_dt or ex_dt > end_dt or amt <= 0:
+                continue
+            pos = int(idx.searchsorted(ex_dt))
+            if pos <= 0 or pos >= n:
+                continue
+            p_prev = raw_vals[pos - 1]
+            if p_prev <= 0 or amt >= 0.35 * p_prev:
+                continue
+            ratio = (p_prev - amt) / p_prev
+            if 0.65 <= ratio < 1.0:
+                factors[:pos] *= ratio
+                valid_div_count += 1
+                valid_div_total += float(amt)
+
+    calc_adj = pd.Series(raw_vals * factors, index=idx)
+
+    if yf_adj_daily is not None and not yf_adj_daily.empty:
+        yf_aligned = yf_adj_daily.reindex(idx, method="nearest", tolerance=pd.Timedelta(days=3)).dropna()
+        if len(yf_aligned) == n and yf_aligned.iloc[-1] > 0:
+            yf_norm = yf_aligned * (raw_vals[-1] / float(yf_aligned.iloc[-1]))
+            calc_ratio = float(calc_adj.iloc[0] / raw_vals[0]) if raw_vals[0] > 0 else 1.0
+            yf_ratio = float(yf_norm.iloc[0] / raw_vals[0]) if raw_vals[0] > 0 else 1.0
+            if 0.05 < yf_ratio < calc_ratio - 0.005 and yf_ratio < 0.995:
+                return yf_norm, max(valid_div_count, 1), round(valid_div_total, 2)
+
+    return calc_adj, valid_div_count, round(valid_div_total, 2)
+
+
 def fetch_stock_data(mic_ticker, meta):
     ysym = meta.get("yahoo")
     if not ysym:
         return None
 
     tk = yf.Ticker(ysym)
-    # Historique long terme (jusqu'à 25 ans) en hebdomadaire avec conservation de Close (brut) et Adj Close (dividendes + splits)
-    hist = tk.history(period="max", interval="1wk", auto_adjust=False)
-    is_weekly = True
-    if hist is None or hist.empty or len(hist) < 20:
-        hist_d = tk.history(period="max", interval="1d", auto_adjust=False)
-        if hist_d is not None and not hist_d.empty:
-            hist = hist_d
-            is_weekly = False
+    # Historique JOURNALIER jusqu'à 25 ans (corrige le bug yfinance sur Adj Close hebdomadaire + capture chaque dividende)
+    hist_d = tk.history(period="max", interval="1d", auto_adjust=False, actions=True)
+    is_daily_fetched = hist_d is not None and not hist_d.empty and len(hist_d) >= 20
+    if not is_daily_fetched:
+        hist_d = tk.history(period="max", interval="1wk", auto_adjust=False, actions=True)
 
     info = {}
     try:
@@ -1188,42 +1356,97 @@ def fetch_stock_data(mic_ticker, meta):
     except Exception:
         info = {}
 
-    # Gestion spécifique Londres : GBp / GBX (pence) -> GBP (livres)
     raw_curr = str(info.get("currency") or "").strip()
     is_pence = raw_curr in ("GBp", "GBX")
     scale = 0.01 if is_pence else 1.0
 
     raw_close = pd.Series(dtype=float)
-    adj_close = pd.Series(dtype=float)
+    yf_adj_close = pd.Series(dtype=float)
+    splits_series = pd.Series(dtype=float)
+    div_dict = {}
+    div_sources = []
 
-    if hist is not None and not hist.empty:
-        if "Close" in hist.columns:
-            raw_close = hist["Close"].dropna() * scale
-        if "Adj Close" in hist.columns and not hist["Adj Close"].dropna().empty:
-            adj_close = hist["Adj Close"].dropna() * scale
-        else:
-            # Repli explicite sur auto_adjust=True si la colonne Adj Close n'est pas exposée
-            try:
-                hist_adj = tk.history(period="max", interval="1wk" if is_weekly else "1d", auto_adjust=True)
-                if hist_adj is not None and not hist_adj.empty and "Close" in hist_adj.columns:
-                    adj_close = hist_adj["Close"].dropna() * scale
-            except Exception:
-                pass
-            if adj_close.empty:
-                adj_close = raw_close.copy()
+    if hist_d is not None and not hist_d.empty:
+        if "Close" in hist_d.columns:
+            raw_close = hist_d["Close"].dropna() * scale
+        if "Adj Close" in hist_d.columns and not hist_d["Adj Close"].dropna().empty:
+            yf_adj_close = hist_d["Adj Close"].dropna() * scale
+        if "Stock Splits" in hist_d.columns:
+            sp = hist_d["Stock Splits"]
+            sp = sp[sp > 0]
+            if not sp.empty:
+                if sp.index.tz is not None:
+                    sp.index = sp.index.tz_localize(None)
+                splits_series = sp
+        if "Dividends" in hist_d.columns:
+            dv = hist_d["Dividends"]
+            dv = dv[dv > 0]
+            if not dv.empty:
+                if dv.index.tz is not None:
+                    dv.index = dv.index.tz_localize(None)
+                for dt_i, amt_i in dv.items():
+                    div_dict[dt_i.normalize()] = round(float(amt_i) * scale, 6)
+                div_sources.append("Yahoo 1d")
 
-    # Nettoyage des valeurs nulles/aberrantes sur 25 ans + échantillonnage hebdomadaire si > 5 ans en daily
-    adj_clean = clean_price_series(adj_close, max_years=25)
-    raw_clean = clean_price_series(raw_close, max_years=25)
+    # Source complémentaire 1 : tk.dividends
+    try:
+        tk_divs = tk.dividends
+        if tk_divs is not None and not tk_divs.empty:
+            if tk_divs.index.tz is not None:
+                tk_divs.index = tk_divs.index.tz_localize(None)
+            extra_tk = {dt_i.normalize(): round(float(amt_i) * scale, 6) for dt_i, amt_i in tk_divs.items() if amt_i > 0}
+            before_n = len(div_dict)
+            div_dict = merge_dividend_dicts(div_dict, extra_tk)
+            if len(div_dict) > before_n and "Yahoo Div" not in div_sources:
+                div_sources.append("Yahoo Div")
+    except Exception:
+        pass
 
-    if not is_weekly and len(adj_clean) > 260:
+    # Source complémentaire 2 : API officielle publique Nasdaq pour les titres US (NYSE / NASDAQ)
+    mic = (mic_ticker.split(":")[0] if ":" in mic_ticker else "").upper()
+    if mic in ("XNAS", "XNYS"):
+        nasdaq_divs = fetch_nasdaq_official_dividends(mic_ticker, ysym, splits_series)
+        if nasdaq_divs:
+            before_n = len(div_dict)
+            div_dict = merge_dividend_dicts(div_dict, nasdaq_divs)
+            if len(div_dict) > before_n or before_n == 0:
+                div_sources.append("Nasdaq API")
+
+    # Source complémentaire 3 : Yahoo Chart v8 direct (events=div,split) si aucun dividende trouvé malgré rendement déclaré
+    est_yield = safe_float(info.get("dividendYield"), 0.0) or 0.0
+    if len(div_dict) == 0 and est_yield > 0.001:
+        v8_divs = fetch_yahoo_v8_dividends(ysym, scale)
+        if v8_divs:
+            div_dict = merge_dividend_dicts(div_dict, v8_divs)
+            div_sources.append("Yahoo v8")
+
+    raw_daily = clean_price_series(raw_close, max_years=25)
+    yf_adj_daily = clean_price_series(yf_adj_close, max_years=25)
+
+    # Source complémentaire 4 : Stooq (secours Europe/US/UK/JP/HK) si aucun dividende mais rendement > 0.2%
+    if len(div_dict) == 0 and est_yield > 0.002 and not raw_daily.empty:
+        stooq_s = clean_price_series(fetch_stooq_adj_series(mic_ticker, ysym), max_years=25)
+        if not stooq_s.empty and len(stooq_s) >= int(len(raw_daily) * 0.7):
+            yf_adj_daily = stooq_s
+            div_sources.append("Stooq")
+
+    # Reconstruction mathématique exacte de la série "Avec dividendes réinvestis" (Total Return) en journalier
+    adj_daily, div_count, div_total = reconstruct_total_return_series(raw_daily, yf_adj_daily, div_dict)
+
+    # Ré-échantillonnage hebdomadaire synchronisé (W-FRI) APRÈS ajustement dividendes
+    if is_daily_fetched and len(raw_daily) > 260:
         try:
-            adj_clean = adj_clean.resample("W-FRI").last().dropna()
-            if not raw_clean.empty:
-                raw_clean = raw_clean.resample("W-FRI").last().dropna()
+            adj_clean = adj_daily.resample("W-FRI").last().dropna()
+            raw_clean = raw_daily.resample("W-FRI").last().dropna()
+            common_idx = adj_clean.index.intersection(raw_clean.index)
+            adj_clean = adj_clean.loc[common_idx]
+            raw_clean = raw_clean.loc[common_idx]
             is_weekly = True
         except Exception:
-            pass
+            adj_clean, raw_clean, is_weekly = adj_daily, raw_daily, False
+    else:
+        adj_clean, raw_clean = adj_daily, raw_daily
+        is_weekly = not is_daily_fetched
 
     price = safe_float(info.get("currentPrice")) or safe_float(info.get("regularMarketPrice"))
     if price is not None:
@@ -1259,22 +1482,27 @@ def fetch_stock_data(mic_ticker, meta):
     if target is not None:
         target *= scale
 
-    # Régression log-linéaire façon Hiboo : on stocke les deux séries alignées (Adj Close + Close brut)
     reg_5y = compute_log_regression(adj_clean, years=5, proj_years=1)
     reg_3y = compute_log_regression(adj_clean, years=3, proj_years=1)
+    reg_full_adj = compute_log_regression(adj_clean, years=None, proj_years=1)
+    reg_full_raw = compute_log_regression(raw_clean, years=None, proj_years=1)
+    div_cagr_boost = 0.0
+    if reg_full_adj and reg_full_raw:
+        div_cagr_boost = round(reg_full_adj["cagr"] - reg_full_raw["cagr"], 4)
+
     reg_series = None
     if len(adj_clean) >= 10:
-        if not raw_clean.empty:
-            raw_aligned = raw_clean.reindex(adj_clean.index, method="nearest", tolerance=pd.Timedelta(days=6))
-            raw_aligned = raw_aligned.fillna(adj_clean)
-        else:
-            raw_aligned = adj_clean
         reg_series = {
             "dates": [d.strftime("%Y-%m-%d") for d in adj_clean.index],
             "prices": [round(float(v), 2) for v in adj_clean.values],
-            "raw_prices": [round(float(v), 2) for v in raw_aligned.values],
+            "raw_prices": [round(float(v), 2) for v in raw_clean.values],
             "adjusted": True,
             "freq": "weekly" if is_weekly else "daily",
+            "div_count": int(div_count),
+            "div_total": round(float(div_total), 2),
+            "div_cagr_boost": div_cagr_boost,
+            "div_sources": div_sources,
+            "has_dividends": bool(div_count > 0 or abs(div_cagr_boost) >= 0.001),
         }
 
     valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(

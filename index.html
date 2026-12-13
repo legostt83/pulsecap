@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v3.4 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v3.5 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -92,11 +92,11 @@
       transform: translateX(-50%);
       box-shadow: 0 0 8px rgba(52,211,153,0.6);
     }
-        .hiboo-switch {
+    .hiboo-switch {
       position: relative;
       display: inline-block;
-      width: 30px;
-      height: 16px;
+      width: 32px;
+      height: 18px;
       flex-shrink: 0;
     }
     .hiboo-switch input { opacity: 0; width: 0; height: 0; }
@@ -104,7 +104,8 @@
       position: absolute;
       cursor: pointer;
       inset: 0;
-      background-color: #CBD5E1;
+      background-color: #334155;
+      border: 1px solid rgba(148, 163, 184, 0.25);
       transition: 0.2s;
       border-radius: 999px;
     }
@@ -115,13 +116,21 @@
       width: 12px;
       left: 2px;
       bottom: 2px;
-      background-color: #FFFFFF;
+      background-color: #F8FAFC;
       transition: 0.2s;
       border-radius: 50%;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
     }
-    .hiboo-switch input:checked + .hiboo-slider { background-color: #3b97d3; }
+    .hiboo-switch input:checked + .hiboo-slider {
+      background-color: #0EA5E9;
+      border-color: rgba(56, 189, 248, 0.5);
+    }
     .hiboo-switch input:checked + .hiboo-slider:before { transform: translateX(14px); }
+    .reg-canvas-wrap {
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+    }
     #toastBox {
       transition: all 0.25s ease;
     }
@@ -140,7 +149,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.4</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.5</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -374,6 +383,10 @@ let activeRegStartDate = null;
 let activeRegWithDiv = true;
 let activeRegShowMA = false;
 let activeRegProj1Y = false;
+let activeRegZoom = null;
+let activeRegChartRef = null;
+let activeRegObjRef = null;
+const liveRegCache = {};
 let activeValMetric = "pe";
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
@@ -1628,7 +1641,15 @@ function buildPreviewAnalytics(item) {
         raw_prices.push(rawP);
       }
     }
-    return { dates, prices, raw_prices, adjusted: true, freq: "weekly" };
+    const divCount = estDivYield >= 0.01 ? yrs * 2 : 0;
+    return {
+      dates, prices, raw_prices, adjusted: true, freq: "weekly",
+      div_count: divCount,
+      div_total: +(pNow * estDivYield * yrs * 0.65).toFixed(2),
+      div_cagr_boost: +estDivYield.toFixed(4),
+      div_sources: ["Aperçu estimatif"],
+      has_dividends: estDivYield > 0.001
+    };
   };
   const previewSeries = mkWeeklySeries(20);
   const targetZ = +((pos52(item) - 0.5) * 2.8).toFixed(2);
@@ -1928,19 +1949,29 @@ function fmtDateLongFr(isoStr) {
 
 function getStockAnalytics(item) {
   const md = (marketCache.stocks || {})[item.ticker];
+  const liveOv = liveRegCache[item.ticker];
   const previewBase = buildPreviewAnalytics(item);
+
   if (md && md.live_analytics) {
     let regSeries = null;
     let regSeriesIsLive = false;
     let regAdjusted = false;
     let hasRawSeries = false;
-    if (md.reg_series && Array.isArray(md.reg_series.dates) && md.reg_series.dates.length >= 10) {
+    let hasDivMeta = false;
+
+    if (liveOv && liveOv.series && Array.isArray(liveOv.series.dates) && liveOv.series.dates.length >= 10) {
+      regSeries = liveOv.series;
+      regSeriesIsLive = true;
+      regAdjusted = true;
+      hasRawSeries = true;
+      hasDivMeta = true;
+    } else if (md.reg_series && Array.isArray(md.reg_series.dates) && md.reg_series.dates.length >= 10) {
       regSeries = md.reg_series;
       regSeriesIsLive = true;
       regAdjusted = !!md.reg_series.adjusted;
       hasRawSeries = Array.isArray(md.reg_series.raw_prices) && md.reg_series.raw_prices.length === md.reg_series.dates.length;
+      hasDivMeta = md.reg_series.div_count !== undefined;
     } else if (md.reg_5y && Array.isArray(md.reg_5y.dates) && md.reg_5y.dates.length >= 10) {
-      // Compatibilité ascendante avec market_data.json v3.0–v3.2
       regSeries = {
         dates: md.reg_5y.dates.map(d => d.length === 7 ? d + "-01" : d),
         prices: md.reg_5y.prices,
@@ -1964,10 +1995,115 @@ function getStockAnalytics(item) {
       regSeriesIsLive,
       regAdjusted,
       hasRawSeries,
+      hasDivMeta,
       isPreview: false
     };
   }
-  return { ...previewBase, quantIsPreview: true, regSeriesIsLive: false, regAdjusted: true, hasRawSeries: true };
+  if (liveOv && liveOv.series && Array.isArray(liveOv.series.dates) && liveOv.series.dates.length >= 10) {
+    return { ...previewBase, reg_series: liveOv.series, quantIsPreview: true, regSeriesIsLive: true, regAdjusted: true, hasRawSeries: true, hasDivMeta: true };
+  }
+  return { ...previewBase, quantIsPreview: true, regSeriesIsLive: false, regAdjusted: true, hasRawSeries: true, hasDivMeta: false };
+}
+
+async function hydrateLiveRegressionSeries(item) {
+  if (!item || !item.yahoo) return;
+  const cached = liveRegCache[item.ticker];
+  if (cached && (cached.loading || cached.done)) return;
+
+  liveRegCache[item.ticker] = { loading: true, done: false, series: null };
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.yahoo)}?range=max&interval=1wk&events=div,split`;
+    const data = await fetchJsonWithProxy(url, 8000);
+    const res = data && data.chart && data.chart.result && data.chart.result[0];
+    if (!res || !Array.isArray(res.timestamp) || !res.indicators || !res.indicators.quote || !res.indicators.quote[0]) {
+      liveRegCache[item.ticker] = { loading: false, done: true, series: null };
+      return;
+    }
+    const meta = res.meta || {};
+    const rawCurr = meta.currency || item.currency || "EUR";
+    const scale = (rawCurr === "GBp" || rawCurr === "GBX") ? 0.01 : 1.0;
+    const tsArr = res.timestamp;
+    const closes = res.indicators.quote[0].close || [];
+    const adjs = (res.indicators.adjclose && res.indicators.adjclose[0] && res.indicators.adjclose[0].adjclose) || [];
+
+    // Cutoff à 25 ans
+    const cutoffSec = Math.floor(Date.now() / 1000) - Math.round(25 * 365.25 * 86400);
+    const dates = [], rawPrices = [], yfAdjPrices = [], secList = [];
+    for (let i = 0; i < tsArr.length; i++) {
+      if (tsArr[i] < cutoffSec) continue;
+      const rc = closes[i];
+      if (rc === null || rc === undefined || !isFinite(rc) || rc <= 0) continue;
+      const ac = (adjs[i] !== null && adjs[i] !== undefined && isFinite(adjs[i]) && adjs[i] > 0) ? adjs[i] : rc;
+      const d = new Date(tsArr[i] * 1000);
+      const iso = d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
+      dates.push(iso);
+      rawPrices.push(+(rc * scale).toFixed(2));
+      yfAdjPrices.push(+(ac * scale).toFixed(2));
+      secList.push(tsArr[i]);
+    }
+    if (dates.length < 10) {
+      liveRegCache[item.ticker] = { loading: false, done: true, series: null };
+      return;
+    }
+
+    // Extraction des événements dividendes officiels Yahoo v8
+    const evDivs = (res.events && res.events.dividends) ? Object.values(res.events.dividends) : [];
+    const validDivs = evDivs
+      .filter(dv => dv && dv.date >= secList[0] && dv.date <= secList[secList.length - 1] && dv.amount > 0)
+      .map(dv => ({ sec: dv.date, amt: dv.amount * scale }))
+      .sort((a, b) => a.sec - b.sec);
+
+    // Reconstruction mathématique Total Return (si adjclose == close malgré dividendes)
+    const n = rawPrices.length;
+    const factors = new Array(n).fill(1.0);
+    let divCount = 0, divTotal = 0;
+    for (const dv of validDivs) {
+      let pos = secList.findIndex(s => s >= dv.sec);
+      if (pos <= 0 || pos >= n) continue;
+      const pPrev = rawPrices[pos - 1];
+      if (pPrev <= 0 || dv.amt >= 0.35 * pPrev) continue;
+      const ratio = (pPrev - dv.amt) / pPrev;
+      if (ratio >= 0.65 && ratio < 1.0) {
+        for (let k = 0; k < pos; k++) factors[k] *= ratio;
+        divCount++;
+        divTotal += dv.amt;
+      }
+    }
+    const calcAdj = rawPrices.map((p, i) => +(p * factors[i]).toFixed(2));
+    // Normalise yfAdjPrices pour coller exactement au dernier cours brut
+    const normFactor = yfAdjPrices[n - 1] > 0 ? rawPrices[n - 1] / yfAdjPrices[n - 1] : 1;
+    const yfNorm = yfAdjPrices.map(p => +(p * normFactor).toFixed(2));
+    const calcRatio0 = rawPrices[0] > 0 ? calcAdj[0] / rawPrices[0] : 1;
+    const yfRatio0 = rawPrices[0] > 0 ? yfNorm[0] / rawPrices[0] : 1;
+    const finalAdj = (yfRatio0 > 0.05 && yfRatio0 < calcRatio0 - 0.005 && yfRatio0 < 0.995) ? yfNorm : calcAdj;
+    const hasDivs = divCount > 0 || (rawPrices[0] > 0 && finalAdj[0] / rawPrices[0] < 0.995);
+
+    liveRegCache[item.ticker] = {
+      loading: false,
+      done: true,
+      series: {
+        dates,
+        prices: finalAdj,
+        raw_prices: rawPrices,
+        adjusted: true,
+        freq: "weekly",
+        div_count: hasDivs ? Math.max(divCount, 1) : 0,
+        div_total: +divTotal.toFixed(2),
+        div_sources: ["Yahoo v8 Live"],
+        has_dividends: hasDivs
+      }
+    };
+
+    // Rafraîchit la modale si l'utilisateur est toujours sur cet onglet de cette valeur
+    if (activeModalStock && activeModalStock.ticker === item.ticker && activeModalTab === "regression") {
+      if (activeRegHorizon !== "custom") {
+        activeRegStartDate = getDefaultRegStartDate(dates, activeRegHorizon);
+      }
+      renderStockModal();
+    }
+  } catch (e) {
+    liveRegCache[item.ticker] = { loading: false, done: true, series: null };
+  }
 }
 
 function getDefaultRegStartDate(dates, horizonKey) {
@@ -2009,34 +2145,38 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   const projYears = opts.projYears || 0;
   const freq = series.freq || "weekly";
 
-  const srcPrices = (!withDiv && Array.isArray(series.raw_prices) && series.raw_prices.length === series.dates.length)
-    ? series.raw_prices
-    : series.prices;
+  const hasRaw = Array.isArray(series.raw_prices) && series.raw_prices.length === series.dates.length;
+  const srcPrices = (!withDiv && hasRaw) ? series.raw_prices : series.prices;
 
-  // Nettoyage complet avant découpage pour calculer MM50 & MM200 sans coupure au démarrage
-  const fullDates = [], fullPrices = [], fullMs = [];
+  // Nettoyage complet avant découpage pour MM50/MM200 & comparaison exacte Avec vs Hors dividendes
+  const fullDates = [], fullPrices = [], fullAdj = [], fullRaw = [], fullMs = [];
   for (let i = 0; i < series.dates.length; i++) {
     const p = Number(srcPrices[i]);
+    const pa = Number(series.prices[i]);
+    const pr = hasRaw ? Number(series.raw_prices[i]) : pa;
     const ms = Date.parse(series.dates[i]);
     if (!isFinite(p) || p <= 0 || isNaN(ms)) continue;
     fullDates.push(series.dates[i]);
     fullPrices.push(p);
+    fullAdj.push(isFinite(pa) && pa > 0 ? pa : p);
+    fullRaw.push(isFinite(pr) && pr > 0 ? pr : p);
     fullMs.push(ms);
   }
   if (fullPrices.length < 10) return null;
 
-  // Fenêtres MM50 / MM200 adaptées à la fréquence (5 séances/semaine : 10 sem = 50j, 40 sem = 200j)
   const w50 = freq === "daily" ? 50 : freq === "monthly" ? 3 : 10;
   const w200 = freq === "daily" ? 200 : freq === "monthly" ? 10 : 40;
   const fullMA50 = computeSMA(fullPrices, w50);
   const fullMA200 = computeSMA(fullPrices, w200);
 
   const minMs = startDateStr ? Date.parse(startDateStr) : -Infinity;
-  const cleanDates = [], cleanPrices = [], cleanMs = [], ma50Hist = [], ma200Hist = [];
+  const cleanDates = [], cleanPrices = [], cleanAdj = [], cleanRaw = [], cleanMs = [], ma50Hist = [], ma200Hist = [];
   for (let i = 0; i < fullDates.length; i++) {
     if (fullMs[i] >= minMs) {
       cleanDates.push(fullDates[i]);
       cleanPrices.push(fullPrices[i]);
+      cleanAdj.push(fullAdj[i]);
+      cleanRaw.push(fullRaw[i]);
       cleanMs.push(fullMs[i]);
       ma50Hist.push(fullMA50[i]);
       ma200Hist.push(fullMA200[i]);
@@ -2051,20 +2191,27 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   const tSpan = tYrs[n - 1];
   if (tSpan < 0.2) return null;
 
-  const yLog = cleanPrices.map(p => Math.log(p));
+  const fitOLS = (arr) => {
+    const yL = arr.map(p => Math.log(p));
+    let sx = 0, sy = 0;
+    for (let i = 0; i < n; i++) { sx += tYrs[i]; sy += yL[i]; }
+    const mx = sx / n, my = sy / n;
+    let nm = 0, dn = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = tYrs[i] - mx;
+      nm += dx * (yL[i] - my);
+      dn += dx * dx;
+    }
+    const sl = dn > 1e-12 ? nm / dn : 0;
+    const ic = my - sl * mx;
+    return { yL, sl, ic, my };
+  };
 
-  // Moindres carrés ordinaires sur ln(Prix) = intercept + slope * t_years
-  let sumX = 0, sumY = 0;
-  for (let i = 0; i < n; i++) { sumX += tYrs[i]; sumY += yLog[i]; }
-  const meanX = sumX / n, meanY = sumY / n;
-  let num = 0, den = 0;
-  for (let i = 0; i < n; i++) {
-    const dx = tYrs[i] - meanX;
-    num += dx * (yLog[i] - meanY);
-    den += dx * dx;
-  }
-  const slope = den > 1e-12 ? num / den : 0;
-  const intercept = meanY - slope * meanX;
+  const { yL: yLog, sl: slope, ic: intercept, my: meanY } = fitOLS(cleanPrices);
+  const adjFit = fitOLS(cleanAdj);
+  const rawFit = fitOLS(cleanRaw);
+  const divCagrDelta = (Math.exp(adjFit.sl) - 1) - (Math.exp(rawFit.sl) - 1);
+  const hasMeasurableDiv = Math.abs(divCagrDelta) >= 0.0008 || (cleanRaw[0] > 0 && Math.abs(cleanAdj[0] - cleanRaw[0]) / cleanRaw[0] >= 0.005);
 
   let ssRes = 0, ssTot = 0;
   const yHat = new Array(n);
@@ -2087,7 +2234,6 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   const devPct = centerNow > 0 ? (lastPrice - centerNow) / centerNow : 0;
   const zScore = sigma > 1e-9 ? residuals[n - 1] / sigma : 0;
 
-  // Construction des 5 courbes parallèles + projection optionnelle (+1 an = 12 mois)
   const projSteps = projYears > 0 ? Math.max(1, Math.round(projYears * 12)) : 0;
   const lastMs = cleanMs[n - 1];
   const allDates = [...cleanDates];
@@ -2123,7 +2269,7 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   const proj1y = Math.exp(intercept + slope * (tSpan + 1.0));
   const proj1yPct = lastPrice > 0 ? (proj1y - lastPrice) / lastPrice : 0;
   const endIdx = allDates.length - 1;
-  const centerEnd = projSteps > 0 ? centerProj[endIdx] : centerHist[endIdx];
+  const centerFull = allDates.map((_, idx) => (idx < n ? centerHist[idx] : centerProj[idx]));
 
   return {
     allDates,
@@ -2132,6 +2278,7 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     ma200Series,
     centerHist,
     centerProj,
+    centerFull,
     up1, up2, dn1, dn2,
     histLen: n,
     projSteps,
@@ -2140,11 +2287,7 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     projEndDate: allDates[endIdx],
     lastPrice: +lastPrice.toFixed(2),
     centerNow: +centerNow.toFixed(2),
-    centerEnd: +centerEnd.toFixed(2),
-    up1Now: +Math.exp(lastLogHat + sigma).toFixed(2),
-    up2Now: +Math.exp(lastLogHat + 2 * sigma).toFixed(2),
-    dn1Now: +Math.exp(lastLogHat - sigma).toFixed(2),
-    dn2Now: +Math.exp(lastLogHat - 2 * sigma).toFixed(2),
+    centerEnd: +centerFull[endIdx].toFixed(2),
     proj1y: +proj1y.toFixed(2),
     proj1yPct,
     zScore: +zScore.toFixed(2),
@@ -2153,8 +2296,29 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     r2,
     sigma,
     withDiv,
-    freq
+    freq,
+    divCagrDelta,
+    hasMeasurableDiv,
+    divCount: series.div_count ?? (hasMeasurableDiv ? 1 : 0),
+    divSources: series.div_sources || []
   };
+}
+
+function getVisibleYBounds(reg, minIdx, maxIdx) {
+  const s = Math.max(0, Math.floor(minIdx));
+  const e = Math.min(reg.allDates.length - 1, Math.ceil(maxIdx));
+  let lo = Infinity, hi = -Infinity;
+  for (let i = s; i <= e; i++) {
+    const cand = [reg.priceSeries[i], reg.up2[i], reg.dn2[i]];
+    for (const v of cand) {
+      if (v !== null && v !== undefined && isFinite(v) && v > 0) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+  }
+  if (!isFinite(lo) || !isFinite(hi) || lo <= 0) return { yMin: 1, yMax: 100 };
+  return { yMin: lo * 0.90, yMax: hi * 1.08 };
 }
 
 function makeHibooPlugin(reg) {
@@ -2165,15 +2329,17 @@ function makeHibooPlugin(reg) {
       if (!chartArea || !scales.x || !scales.y) return;
       const todayIdx = reg.histLen - 1;
       const lastIdx = reg.allDates.length - 1;
-      const xToday = scales.x.getPixelForValue(todayIdx);
-      const xEnd = scales.x.getPixelForValue(lastIdx);
+      const visMin = Math.max(0, Math.round(scales.x.min ?? 0));
+      const visMax = Math.min(lastIdx, Math.round(scales.x.max ?? lastIdx));
+      const xEnd = scales.x.getPixelForValue(visMax);
 
       ctx.save();
-      // 1. Si Projection (+1 an) activée, ligne verticale discrète séparant "Auj." de la projection
-      if (reg.projSteps > 0) {
+      // 1. Si Projection (+1 an) activée & "Auj." dans la fenêtre visible
+      if (reg.projSteps > 0 && todayIdx >= visMin && todayIdx <= visMax) {
+        const xToday = scales.x.getPixelForValue(todayIdx);
         ctx.beginPath();
         ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = "rgba(100, 116, 139, 0.45)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.38)";
         ctx.lineWidth = 1;
         ctx.moveTo(xToday, chartArea.top);
         ctx.lineTo(xToday, chartArea.bottom);
@@ -2181,41 +2347,52 @@ function makeHibooPlugin(reg) {
         ctx.setLineDash([]);
 
         ctx.font = "600 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
-        ctx.fillStyle = "#64748B";
+        ctx.fillStyle = "#94A3B8";
         ctx.textAlign = "center";
         ctx.fillText("Auj.", xToday, chartArea.top - 5);
       }
 
-      // 2. Marqueur & annotation directe du cours actuel à côté du dernier point de la courbe bleue (ex: 163.50)
-      const yNow = scales.y.getPixelForValue(reg.lastPrice);
-      ctx.beginPath();
-      ctx.arc(xToday, yNow, 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = "#3b97d3";
-      ctx.fill();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      // 2. Cours actuel (point bleu + badge sombre lisible) si visible dans le viewport
+      if (todayIdx >= visMin && todayIdx <= visMax) {
+        const xToday = scales.x.getPixelForValue(todayIdx);
+        const yNow = scales.y.getPixelForValue(reg.lastPrice);
+        if (yNow >= chartArea.top - 4 && yNow <= chartArea.bottom + 4) {
+          ctx.beginPath();
+          ctx.arc(xToday, yNow, 3.4, 0, Math.PI * 2);
+          ctx.fillStyle = "#38BDF8";
+          ctx.fill();
+          ctx.strokeStyle = "#0F172A";
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
 
-      const priceLbl = reg.lastPrice.toFixed(2);
-      ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
-      const tw = ctx.measureText(priceLbl).width;
-      const lblX = Math.max(chartArea.left + 4, xToday - tw - 7);
-      const lblY = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, yNow));
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.fillRect(lblX - 2, lblY - 7, tw + 4, 14);
-      ctx.fillStyle = "#1E293B";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(priceLbl, lblX, lblY);
+          const priceLbl = reg.lastPrice.toFixed(2);
+          ctx.font = "700 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+          const tw = ctx.measureText(priceLbl).width;
+          const lblX = Math.max(chartArea.left + 4, xToday - tw - 11);
+          const lblY = Math.max(chartArea.top + 9, Math.min(chartArea.bottom - 9, yNow));
+          ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(lblX - 4, lblY - 8, tw + 8, 16, 4) : ctx.rect(lblX - 4, lblY - 8, tw + 8, 16);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#F8FAFC";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(priceLbl, lblX, lblY);
+        }
+      }
 
-      // 3. Marqueurs (points) à l'extrémité droite des 5 droites + valeur exacte à 2 décimales
+      // 3. Marqueurs (points) à l'extrémité droite VISIBLE des 5 droites + valeur exacte à 2 décimales
       const rawItems = [
-        { val: reg.up2[lastIdx], dotColor: "#888888", textColor: "#111827", bold: false },
-        { val: reg.up1[lastIdx], dotColor: "#888888", textColor: "#111827", bold: false },
-        { val: reg.centerEnd,    dotColor: "#d9534f", textColor: "#111827", bold: true  },
-        { val: reg.dn1[lastIdx], dotColor: "#888888", textColor: "#111827", bold: false },
-        { val: reg.dn2[lastIdx], dotColor: "#888888", textColor: "#111827", bold: false }
-      ].map(it => ({ ...it, rawY: scales.y.getPixelForValue(it.val), y: scales.y.getPixelForValue(it.val) }))
+        { val: reg.up2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: reg.up1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: reg.centerFull[visMax], dotColor: "#EF5350", textColor: "#FCA5A5", bold: true  },
+        { val: reg.dn1[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false },
+        { val: reg.dn2[visMax],        dotColor: "#94A3B8", textColor: "#CBD5E1", bold: false }
+      ].filter(it => it.val !== null && it.val !== undefined && isFinite(it.val))
+       .map(it => ({ ...it, rawY: scales.y.getPixelForValue(it.val), y: scales.y.getPixelForValue(it.val) }))
        .sort((a, b) => a.y - b.y);
 
       const minGap = 12;
@@ -2224,28 +2401,286 @@ function makeHibooPlugin(reg) {
           rawItems[i].y = rawItems[i - 1].y + minGap;
         }
       }
-      // Recentrage léger si le bas dépasse chartArea.bottom
-      const overflow = rawItems[rawItems.length - 1].y - (chartArea.bottom - 4);
-      if (overflow > 0) {
-        for (let i = 0; i < rawItems.length; i++) rawItems[i].y -= overflow;
+      if (rawItems.length) {
+        const overflow = rawItems[rawItems.length - 1].y - (chartArea.bottom - 4);
+        if (overflow > 0) {
+          for (let i = 0; i < rawItems.length; i++) rawItems[i].y -= overflow;
+        }
       }
 
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
+      const drawX = Math.min(chartArea.right, Math.max(chartArea.left, xEnd));
       rawItems.forEach(it => {
         const yDot = Math.max(chartArea.top, Math.min(chartArea.bottom, it.rawY));
         const yTxt = Math.max(chartArea.top + 5, Math.min(chartArea.bottom - 5, it.y));
         ctx.beginPath();
-        ctx.arc(xEnd, yDot, 2.7, 0, Math.PI * 2);
+        ctx.arc(drawX, yDot, 2.8, 0, Math.PI * 2);
         ctx.fillStyle = it.dotColor;
         ctx.fill();
         ctx.font = (it.bold ? "700 " : "500 ") + "10.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
         ctx.fillStyle = it.textColor;
-        ctx.fillText(it.val.toFixed(2), xEnd + 6, yTxt);
+        ctx.fillText(it.val.toFixed(2), drawX + 6, yTxt);
       });
       ctx.restore();
     }
   };
+}
+
+function updateRegZoomToolbar(reg) {
+  const bar = document.getElementById("regZoomStatus");
+  const resetBtn = document.getElementById("regResetZoomBtn");
+  const wrap = document.getElementById("regCanvasWrap");
+  if (!reg) return;
+  const lastIdx = reg.allDates.length - 1;
+  const isZoomed = !!(activeRegZoom && (activeRegZoom.minIdx > 0 || activeRegZoom.maxIdx < lastIdx));
+  if (wrap) wrap.style.touchAction = isZoomed ? "none" : "pan-y";
+  if (resetBtn) resetBtn.classList.toggle("hidden", !isZoomed);
+  if (bar) {
+    if (isZoomed) {
+      const factor = (lastIdx / Math.max(1, activeRegZoom.maxIdx - activeRegZoom.minIdx)).toFixed(1).replace(".", ",");
+      const d1 = reg.allDates[Math.max(0, Math.round(activeRegZoom.minIdx))] || "";
+      const d2 = reg.allDates[Math.min(lastIdx, Math.round(activeRegZoom.maxIdx))] || "";
+      bar.textContent = `🔍 Zoom ${factor}x (${d1.slice(0, 7)} → ${d2.slice(0, 7)})`;
+      bar.classList.remove("hidden");
+    } else {
+      bar.classList.add("hidden");
+    }
+  }
+}
+
+function applyRegViewport(chart, reg, newMin, newMax) {
+  const lastIdx = reg.allDates.length - 1;
+  const minSpan = Math.min(12, lastIdx);
+  let span = Math.max(minSpan, Math.min(lastIdx, newMax - newMin));
+  let lo = Math.max(0, Math.min(lastIdx - span, newMin));
+  let hi = lo + span;
+  if (hi - lo >= lastIdx - 0.5) {
+    lo = 0; hi = lastIdx;
+    activeRegZoom = null;
+  } else {
+    activeRegZoom = { minIdx: Math.round(lo), maxIdx: Math.round(hi) };
+  }
+  const { yMin, yMax } = getVisibleYBounds(reg, lo, hi);
+  chart.options.scales.x.min = Math.round(lo);
+  chart.options.scales.x.max = Math.round(hi);
+  chart.options.scales.y.min = yMin;
+  chart.options.scales.y.max = yMax;
+  // Recalcule les graduations log adaptées au niveau de zoom courant
+  const ratio = Math.log10(yMax / Math.max(yMin, 1e-6));
+  chart._hibooAllowedLeads = ratio <= 1.45 ? [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    : ratio <= 2.2 ? [1, 2, 3, 5, 7, 8]
+    : [1, 2, 5];
+  chart.update("none");
+  updateRegZoomToolbar(reg);
+}
+
+function stepRegZoom(direction) {
+  const chart = activeRegChartRef, reg = activeRegObjRef;
+  if (!chart || !reg) return;
+  const lastIdx = reg.allDates.length - 1;
+  const curMin = activeRegZoom ? activeRegZoom.minIdx : 0;
+  const curMax = activeRegZoom ? activeRegZoom.maxIdx : lastIdx;
+  const curSpan = curMax - curMin;
+  const center = (curMin + curMax) / 2;
+  const factor = direction > 0 ? 0.65 : 1.5;
+  const newSpan = curSpan * factor;
+  applyRegViewport(chart, reg, center - newSpan / 2, center + newSpan / 2);
+}
+
+function resetRegZoom() {
+  const chart = activeRegChartRef, reg = activeRegObjRef;
+  activeRegZoom = null;
+  if (chart && reg) {
+    applyRegViewport(chart, reg, 0, reg.allDates.length - 1);
+    clearRegTooltip(chart);
+  }
+}
+
+function clearRegTooltip(chart) {
+  if (!chart) return;
+  chart.setActiveElements([]);
+  if (chart.tooltip) chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+  chart._hibooTooltipOpen = false;
+  chart.update("none");
+}
+
+function showRegTooltipAtClientPoint(chart, canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const relX = clientX - rect.left;
+  const relY = clientY - rect.top;
+  const { chartArea, scales } = chart;
+  if (!chartArea || !scales.x) return;
+  if (relX < chartArea.left - 8 || relX > chartArea.right + 8 || relY < chartArea.top - 8 || relY > chartArea.bottom + 8) {
+    clearRegTooltip(chart);
+    return;
+  }
+  const xIdx = Math.round(scales.x.getValueForPixel(relX));
+  const lastIdx = (chart.data.labels || []).length - 1;
+  if (isNaN(xIdx) || xIdx < 0 || xIdx > lastIdx) return;
+
+  const activeEls = [];
+  chart.data.datasets.forEach((ds, dsIdx) => {
+    const v = ds.data[xIdx];
+    if (v !== null && v !== undefined && isFinite(v)) {
+      activeEls.push({ datasetIndex: dsIdx, index: xIdx });
+    }
+  });
+  if (!activeEls.length) return;
+  chart.setActiveElements(activeEls);
+  chart.tooltip.setActiveElements(activeEls, { x: scales.x.getPixelForValue(xIdx), y: Math.max(chartArea.top + 12, Math.min(chartArea.bottom - 12, relY)) });
+  chart._hibooTooltipOpen = true;
+  chart.update("none");
+}
+
+function attachRegGestures(canvas, chart, reg) {
+  const lastIdx = reg.allDates.length - 1;
+  let pinchState = null;
+  let panState = null;
+  let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
+
+  const getCurRange = () => ({
+    min: activeRegZoom ? activeRegZoom.minIdx : 0,
+    max: activeRegZoom ? activeRegZoom.maxIdx : lastIdx
+  });
+
+  // --- TOUCH (Mobile : Pincer 2 doigts = zoomer, Glisser 1 doigt = déplacer, Double-tap = valeurs exactes) ---
+  canvas.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      panState = null;
+      const t0 = e.touches[0], t1 = e.touches[1];
+      const rect = canvas.getBoundingClientRect();
+      const midX = ((t0.clientX + t1.clientX) / 2) - rect.left;
+      const ca = chart.chartArea;
+      const anchorFrac = ca && ca.width > 0 ? Math.max(0, Math.min(1, (midX - ca.left) / ca.width)) : 0.5;
+      const cur = getCurRange();
+      pinchState = {
+        startDist: Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)),
+        startMin: cur.min,
+        startMax: cur.max,
+        anchorFrac
+      };
+      if (chart._hibooTooltipOpen) clearRegTooltip(chart);
+    } else if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const cur = getCurRange();
+      panState = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startMin: cur.min,
+        startMax: cur.max,
+        isZoomed: (cur.max - cur.min) < lastIdx,
+        moved: false,
+        lockMode: null // 'h' | 'v'
+      };
+    }
+  }, { passive: false });
+
+  canvas.addEventListener("touchmove", (e) => {
+    if (e.touches.length === 2 && pinchState) {
+      e.preventDefault();
+      const t0 = e.touches[0], t1 = e.touches[1];
+      const curDist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const scaleRatio = pinchState.startDist / curDist;
+      const oldSpan = pinchState.startMax - pinchState.startMin;
+      const anchorIdx = pinchState.startMin + oldSpan * pinchState.anchorFrac;
+      const newSpan = Math.max(Math.min(12, lastIdx), Math.min(lastIdx, oldSpan * scaleRatio));
+      const newMin = anchorIdx - newSpan * pinchState.anchorFrac;
+      const newMax = newMin + newSpan;
+      applyRegViewport(chart, reg, newMin, newMax);
+      return;
+    }
+
+    if (e.touches.length === 1 && panState) {
+      const t = e.touches[0];
+      const dx = t.clientX - panState.startX;
+      const dy = t.clientY - panState.startY;
+      if (!panState.moved && Math.hypot(dx, dy) > 8) {
+        panState.moved = true;
+        panState.lockMode = Math.abs(dx) >= Math.abs(dy) * 0.85 ? "h" : "v";
+      }
+      if (panState.isZoomed && panState.lockMode === "h") {
+        e.preventDefault();
+        if (chart._hibooTooltipOpen) clearRegTooltip(chart);
+        const ca = chart.chartArea;
+        const w = (ca && ca.width > 0) ? ca.width : canvas.clientWidth;
+        const span = panState.startMax - panState.startMin;
+        const deltaIdx = -(dx / Math.max(1, w)) * span;
+        applyRegViewport(chart, reg, panState.startMin + deltaIdx, panState.startMax + deltaIdx);
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener("touchend", (e) => {
+    if (pinchState && e.touches.length < 2) {
+      pinchState = null;
+      return;
+    }
+    if (panState && e.touches.length === 0) {
+      const wasTap = !panState.moved;
+      const tx = panState.startX, ty = panState.startY;
+      panState = null;
+      if (wasTap) {
+        const now = Date.now();
+        const isDoubleTap = (now - lastTapTime < 340) && Math.hypot(tx - lastTapX, ty - lastTapY) < 36;
+        if (isDoubleTap) {
+          e.preventDefault();
+          lastTapTime = 0;
+          showRegTooltipAtClientPoint(chart, canvas, tx, ty);
+        } else {
+          lastTapTime = now;
+          lastTapX = tx;
+          lastTapY = ty;
+          // Un appui simple ne déclenche JAMAIS le popup ; s'il était déjà ouvert, il le ferme proprement
+          if (chart._hibooTooltipOpen) clearRegTooltip(chart);
+        }
+      }
+    }
+  }, { passive: false });
+
+  // --- DESKTOP (Molette = zoom, Glisser = déplacer, Double-clic = valeurs exactes) ---
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const ca = chart.chartArea;
+    const anchorFrac = ca && ca.width > 0 ? Math.max(0, Math.min(1, (relX - ca.left) / ca.width)) : 0.5;
+    const cur = getCurRange();
+    const oldSpan = cur.max - cur.min;
+    const anchorIdx = cur.min + oldSpan * anchorFrac;
+    const zoomFactor = e.deltaY < 0 ? 0.80 : 1.25;
+    const newSpan = Math.max(Math.min(12, lastIdx), Math.min(lastIdx, oldSpan * zoomFactor));
+    const newMin = anchorIdx - newSpan * anchorFrac;
+    applyRegViewport(chart, reg, newMin, newMin + newSpan);
+  }, { passive: false });
+
+  let mousePan = null;
+  canvas.addEventListener("mousedown", (e) => {
+    const cur = getCurRange();
+    if ((cur.max - cur.min) < lastIdx) {
+      mousePan = { startX: e.clientX, startMin: cur.min, startMax: cur.max, moved: false };
+    }
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!mousePan || activeRegChartRef !== chart) return;
+    const dx = e.clientX - mousePan.startX;
+    if (Math.abs(dx) > 4) mousePan.moved = true;
+    const ca = chart.chartArea;
+    const w = (ca && ca.width > 0) ? ca.width : canvas.clientWidth;
+    const span = mousePan.startMax - mousePan.startMin;
+    const deltaIdx = -(dx / Math.max(1, w)) * span;
+    applyRegViewport(chart, reg, mousePan.startMin + deltaIdx, mousePan.startMax + deltaIdx);
+  });
+  window.addEventListener("mouseup", () => { mousePan = null; });
+
+  canvas.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    showRegTooltipAtClientPoint(chart, canvas, e.clientX, e.clientY);
+  });
+  canvas.addEventListener("click", () => {
+    if (chart._hibooTooltipOpen) clearRegTooltip(chart);
+  });
 }
 
 function setRegHorizonPreset(preset) {
@@ -2256,6 +2691,7 @@ function setRegHorizonPreset(preset) {
   const dates = (analytics.reg_series && analytics.reg_series.dates) || [];
   activeRegHorizon = preset;
   activeRegStartDate = getDefaultRegStartDate(dates, preset);
+  activeRegZoom = null;
   if (state.regStarts && state.regStarts[ticker]) {
     delete state.regStarts[ticker];
     saveLocalState();
@@ -2278,6 +2714,7 @@ function onRegStartDateChange(newDate) {
   }
   activeRegHorizon = "custom";
   activeRegStartDate = newDate;
+  activeRegZoom = null;
   state.regStarts = state.regStarts || {};
   state.regStarts[ticker] = newDate;
   saveLocalState();
@@ -2287,7 +2724,10 @@ function onRegStartDateChange(newDate) {
 function toggleRegOption(optKey, checked) {
   if (optKey === "div") activeRegWithDiv = !!checked;
   else if (optKey === "ma") activeRegShowMA = !!checked;
-  else if (optKey === "proj") activeRegProj1Y = !!checked;
+  else if (optKey === "proj") {
+    activeRegProj1Y = !!checked;
+    activeRegZoom = null;
+  }
   renderStockModal();
 }
 
@@ -2467,6 +2907,7 @@ function openStockModal(source, ticker) {
   activeModalTab = "quant";
   activeFvDraft = null;
   activeFvViewMode = "chart";
+  activeRegZoom = null;
   const savedStart = (state.regStarts || {})[ticker];
   if (savedStart) {
     activeRegHorizon = "custom";
@@ -2599,6 +3040,10 @@ function renderStockModal() {
     `;
   } else if (activeModalTab === "regression") {
     const ser = analytics.reg_series;
+    // Hydratation live automatique si market_data.json n'a pas encore les séries Adj+Brut & dividendes v3.5
+    if (item.yahoo && (!analytics.hasRawSeries || !analytics.hasDivMeta)) {
+      hydrateLiveRegressionSeries(item);
+    }
     const allDates = (ser && ser.dates) || [];
     if (!activeRegStartDate && allDates.length) {
       activeRegStartDate = getDefaultRegStartDate(allDates, activeRegHorizon === "custom" ? "max" : activeRegHorizon);
@@ -2616,14 +3061,24 @@ function renderStockModal() {
     const r2Pct = reg ? reg.r2 * 100 : 0;
     const r2Lbl = r2Pct >= 80 ? "Très fiable" : r2Pct >= 60 ? "Fiabilité moy." : "Cyclique / Bruit";
     const r2Col = r2Pct >= 80 ? "text-emerald-300" : r2Pct >= 60 ? "text-sky-300" : "text-amber-300";
+    const liveLoading = !!(liveRegCache[item.ticker] && liveRegCache[item.ticker].loading);
+
+    let divNoteHtml = "";
+    if (reg) {
+      if (liveLoading) {
+        divNoteHtml = `<span class="text-sky-300">⏳ Chargement de l'historique officiel des dividendes...</span>`;
+      } else if (reg.hasMeasurableDiv) {
+        const boostStr = `${reg.divCagrDelta >= 0 ? "+" : ""}${(reg.divCagrDelta * 100).toFixed(2).replace(".", ",")} %/an`;
+        const srcStr = reg.divSources && reg.divSources.length ? ` • ${reg.divSources.join(" + ")}` : "";
+        divNoteHtml = activeRegWithDiv
+          ? `<span class="text-emerald-300">💰 ${reg.divCount > 1 ? reg.divCount + " dividendes réinvestis" : "Dividendes réinvestis"} (${boostStr}${srcStr})</span>`
+          : `<span class="text-slate-400">Cours brut hors dividendes (impact réinvestissement : <b class="text-slate-200">${boostStr}</b>)</span>`;
+      } else {
+        divNoteHtml = `<span class="text-slate-400">ℹ️ Aucun dividende significatif versé sur la période (courbe identique avec/sans dividendes)</span>`;
+      }
+    }
 
     bodyHtml = `
-      ${analytics.regSeriesIsLive && (!analytics.regAdjusted || !analytics.hasRawSeries) ? `
-        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
-          ⏳ Relancez GitHub Actions avec <code>update_data.py v3.4</code> pour charger l'historique 25 ans complet (<b>Adj Close</b> + <b>Close brut</b> + Pays).
-        </div>
-      ` : ""}
-
       <!-- CONTRÔLE HORIZON & DATE DE DÉBUT (EFFET DE BORD) -->
       <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
         <div class="flex items-center gap-1.5">
@@ -2632,7 +3087,7 @@ function renderStockModal() {
         </div>
         <div class="flex gap-1 bg-slate-950 p-0.5 rounded-lg text-[10px]">
           ${[["3y","3A"],["5y","5A"],["10y","10A"],["max","Max"]].map(([k, lbl]) => `
-            <button onclick="setRegHorizonPreset('${k}')" class="px-2 py-1 rounded-md font-bold ${activeRegHorizon===k?'bg-[#d9534f] text-white':'text-slate-400'}">${lbl}</button>
+            <button onclick="setRegHorizonPreset('${k}')" class="px-2 py-1 rounded-md font-bold ${activeRegHorizon===k?'bg-[#EF5350] text-white':'text-slate-400'}">${lbl}</button>
           `).join("")}
         </div>
       </div>
@@ -2657,17 +3112,17 @@ function renderStockModal() {
           </div>
           <div class="bg-slate-900/85 border border-rose-500/30 rounded-xl p-2">
             <div class="text-[10px] text-slate-400">Cible +1 an</div>
-            <div class="text-sm font-extrabold text-[#f87171] mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
+            <div class="text-sm font-extrabold text-rose-300 mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
             <div class="text-[10px] font-semibold ${reg.proj1yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj1yPct)} vs cours</div>
           </div>
         </div>
 
-        <!-- CARTE GRAPHIQUE STYLE HIBOO (THÈME CLAIR — FOND BLANC PUR) -->
-        <div class="bg-white text-slate-900 rounded-2xl p-3.5 border border-slate-200 shadow-md space-y-2.5">
+        <!-- CARTE GRAPHIQUE HARMONISÉE PULSECAP (THÈME SOMBRE + STYLE HIBOO) -->
+        <div class="glass-card p-3.5 border border-slate-700/70 shadow-lg space-y-2.5">
           <!-- BARRE HORIZONTALE : TITRE À GAUCHE + 3 TOGGLES FONCTIONNELS À DROITE -->
-          <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-100">
-            <div class="text-sm font-bold text-slate-900 tracking-tight">Droite de régression</div>
-            <div class="flex items-center gap-3 flex-wrap text-[11px] font-medium text-slate-700">
+          <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-800/90">
+            <div class="text-sm font-bold text-white tracking-tight">Droite de régression</div>
+            <div class="flex items-center gap-3 flex-wrap text-[11px] font-medium text-slate-300">
               <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <span class="hiboo-switch">
                   <input type="checkbox" ${activeRegWithDiv ? "checked" : ""} onchange="toggleRegOption('div', this.checked)" />
@@ -2692,19 +3147,35 @@ function renderStockModal() {
             </div>
           </div>
 
-          <!-- CANEVAS LOGARITHMIQUE HIBOO -->
-          <div class="h-80"><canvas id="modalRegChart"></canvas></div>
+          <!-- STATUT DIVIDENDES + CONTRÔLES ZOOM RAPIDES -->
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
+            <div>${divNoteHtml}</div>
+            <div class="flex items-center gap-1">
+              <span id="regZoomStatus" class="hidden px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/30"></span>
+              <button type="button" onclick="stepRegZoom(1)" title="Zoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">＋</button>
+              <button type="button" onclick="stepRegZoom(-1)" title="Dézoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">－</button>
+              <button id="regResetZoomBtn" type="button" onclick="resetRegZoom()" class="hidden px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold border border-rose-500/30">↺ Reset</button>
+            </div>
+          </div>
+
+          <!-- CANEVAS LOGARITHMIQUE INTERACTIF (PINCH-ZOOM, GLISSER, DOUBLE-TAP) -->
+          <div id="regCanvasWrap" class="reg-canvas-wrap h-80 bg-slate-950/60 rounded-xl p-1.5 border border-slate-800/80">
+            <canvas id="modalRegChart"></canvas>
+          </div>
 
           ${activeRegShowMA ? `
-            <div class="flex items-center gap-3 text-[10px] text-slate-600 px-1">
-              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#f59e0b]"></span> MM50 (${reg.freq === "weekly" ? "10 sem." : "50j"})</span>
-              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#6366f1]"></span> MM200 (${reg.freq === "weekly" ? "40 sem." : "200j"})</span>
+            <div class="flex items-center gap-3 text-[10px] text-slate-300 px-1">
+              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#F59E0B]"></span> MM50 (${reg.freq === "weekly" ? "10 sem." : "50j"})</span>
+              <span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#818CF8]"></span> MM200 (${reg.freq === "weekly" ? "40 sem." : "200j"})</span>
             </div>
           ` : ""}
 
-          <!-- PIED DE GRAPHIQUE FAÇON HIBOO -->
-          <div class="pt-1 text-[11px] font-medium text-slate-800 text-left">
-            Période : ${fmtDateLongFr(reg.startDate)} - ${fmtDateLongFr(reg.endDate)}${activeRegProj1Y ? ` <span class="text-slate-500">(projection jusqu'au ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
+          <!-- PIED DE GRAPHIQUE + AIDE GESTES TACTILES -->
+          <div class="pt-1 flex items-center justify-between gap-2 flex-wrap text-[10.5px]">
+            <div class="font-medium text-slate-300">
+              Période : ${fmtDateLongFr(reg.startDate)} - ${fmtDateLongFr(reg.endDate)}${activeRegProj1Y ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
+            </div>
+            <div class="text-[10px] text-slate-400">🤏 Pincer : zoom • Glisser : déplacer • Double-tap : valeurs</div>
           </div>
         </div>
       ` : `<div class="text-xs text-slate-400 p-4 text-center">Historique insuffisant pour tracer la droite de régression logarithmique.</div>`}
@@ -3006,64 +3477,76 @@ function renderStockModal() {
     });
     const canvas = document.getElementById("modalRegChart");
     if (reg && canvas) {
-      const allPosVals = [...reg.priceSeries, ...reg.up2, ...reg.dn2].filter(v => v !== null && v > 0);
-      const yMin = Math.min(...allPosVals) * 0.90;
-      const yMax = Math.max(...allPosVals) * 1.08;
+      const lastIdx = reg.allDates.length - 1;
+      const initMin = (activeRegZoom && activeRegZoom.minIdx >= 0 && activeRegZoom.minIdx < lastIdx) ? activeRegZoom.minIdx : 0;
+      const initMax = (activeRegZoom && activeRegZoom.maxIdx > initMin && activeRegZoom.maxIdx <= lastIdx) ? activeRegZoom.maxIdx : lastIdx;
+      const { yMin, yMax } = getVisibleYBounds(reg, initMin, initMax);
 
       const datasets = [
-        { label: "+2σ", data: reg.up2, borderColor: "#888888", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
-        { label: "+1σ", data: reg.up1, borderColor: "#888888", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
-        { label: "Droite centrale (0σ)", data: reg.centerHist, borderColor: "#d9534f", borderWidth: 1.5, pointRadius: 0 },
-        ...(reg.projSteps > 0 ? [{ label: "Projection (+1 an)", data: reg.centerProj, borderColor: "#d9534f", borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0 }] : []),
-        { label: "-1σ", data: reg.dn1, borderColor: "#888888", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
-        { label: "-2σ", data: reg.dn2, borderColor: "#888888", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+        { label: "+2σ", data: reg.up2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { label: "+1σ", data: reg.up1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { label: "Droite centrale (0σ)", data: reg.centerHist, borderColor: "#EF5350", borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 },
+        ...(reg.projSteps > 0 ? [{ label: "Projection (+1 an)", data: reg.centerProj, borderColor: "#EF5350", borderDash: [4, 3], borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 3.5 }] : []),
+        { label: "-1σ", data: reg.dn1, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
+        { label: "-2σ", data: reg.dn2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
         ...(activeRegShowMA ? [
-          { label: "MM50", data: reg.ma50Series, borderColor: "#f59e0b", borderWidth: 1.2, pointRadius: 0, tension: 0.1 },
-          { label: "MM200", data: reg.ma200Series, borderColor: "#6366f1", borderWidth: 1.3, pointRadius: 0, tension: 0.1 }
+          { label: "MM50", data: reg.ma50Series, borderColor: "#F59E0B", borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 },
+          { label: "MM200", data: reg.ma200Series, borderColor: "#818CF8", borderWidth: 1.3, pointRadius: 0, pointHoverRadius: 3, tension: 0.1 }
         ] : []),
-        { label: activeRegWithDiv ? "Cours ajusté" : "Cours brut", data: reg.priceSeries, borderColor: "#3b97d3", borderWidth: 1.5, pointRadius: 0, tension: 0.05 },
+        { label: activeRegWithDiv ? "Cours ajusté" : "Cours brut", data: reg.priceSeries, borderColor: "#38BDF8", borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 4, tension: 0.05 },
       ];
 
-      // Génération des graduations clés Hiboo sur axe Y logarithmique (ex: 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300...)
       const logDecadeRatio = Math.log10(yMax / Math.max(yMin, 1e-6));
-      const allowedLeads = logDecadeRatio <= 1.45 ? [1, 2, 3, 4, 5, 6, 7, 8, 9]
+      const initialLeads = logDecadeRatio <= 1.45 ? [1, 2, 3, 4, 5, 6, 7, 8, 9]
         : logDecadeRatio <= 2.2 ? [1, 2, 3, 5, 7, 8]
         : [1, 2, 5];
 
-      activeCharts.push(new Chart(canvas, {
+      const regChart = new Chart(canvas, {
         type: "line",
         data: { labels: reg.allDates, datasets },
         plugins: [makeHibooPlugin(reg)],
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          animation: false,
+          // Désactive 100% des tooltips/points au simple toucher ou survol -> déclenchement EXCLUSIF au double-tap
+          events: [],
           layout: { padding: { top: 14, right: 56, left: 4, bottom: 2 } },
           interaction: { mode: "index", intersect: false },
           plugins: {
             legend: { display: false },
             tooltip: {
-              backgroundColor: "rgba(15, 23, 42, 0.94)",
+              enabled: true,
+              backgroundColor: "rgba(15, 23, 42, 0.96)",
+              borderColor: "rgba(56, 189, 248, 0.45)",
+              borderWidth: 1,
               titleColor: "#F8FAFC",
               bodyColor: "#E2E8F0",
+              padding: 9,
               callbacks: {
+                title: items => items.length ? fmtDateLongFr(items[0].label) : "",
                 label: c => c.raw !== null ? `${c.dataset.label} : ${Number(c.raw).toFixed(2)} ${item.currency}` : null
               }
             }
           },
           scales: {
             x: {
-              title: { display: true, text: "Date", color: "#111827", font: { size: 11, weight: "600" }, padding: { top: 4 } },
-              border: { display: true, color: "#111827", width: 1 },
+              min: initMin,
+              max: initMax,
+              title: { display: true, text: "Date", color: "#94A3B8", font: { size: 10.5, weight: "600" }, padding: { top: 4 } },
+              border: { display: true, color: "#475569", width: 1 },
               grid: { display: false },
               ticks: {
-                color: "#111827",
+                color: "#CBD5E1",
                 font: { size: 10 },
                 maxRotation: 0,
                 autoSkip: true,
-                maxTicksLimit: 9,
+                maxTicksLimit: 8,
                 callback: function(val) {
                   const lbl = this.getLabelForValue(val);
-                  return lbl ? lbl.slice(0, 4) : "";
+                  if (!lbl) return "";
+                  const span = (this.max - this.min);
+                  return span <= 80 ? lbl.slice(0, 7) : lbl.slice(0, 4);
                 }
               }
             },
@@ -3071,19 +3554,20 @@ function renderStockModal() {
               type: "logarithmic",
               min: yMin,
               max: yMax,
-              title: { display: true, text: "Valeur", color: "#111827", font: { size: 11, weight: "600" }, padding: { bottom: 4 } },
-              border: { display: true, color: "#111827", width: 1 },
-              grid: { color: "rgba(15, 23, 42, 0.04)", drawTicks: true, tickColor: "#111827", tickLength: 4 },
+              title: { display: true, text: "Valeur", color: "#94A3B8", font: { size: 10.5, weight: "600" }, padding: { bottom: 4 } },
+              border: { display: true, color: "#475569", width: 1 },
+              grid: { color: "rgba(148, 163, 184, 0.08)", drawTicks: true, tickColor: "#475569", tickLength: 4 },
               ticks: {
-                color: "#111827",
+                color: "#CBD5E1",
                 font: { size: 10 },
                 autoSkip: false,
-                callback: (v) => {
+                callback: function(v) {
                   const n = Number(v);
                   if (!isFinite(n) || n <= 0) return "";
+                  const leads = (this.chart && this.chart._hibooAllowedLeads) || initialLeads;
                   const mag = Math.pow(10, Math.floor(Math.log10(n)));
                   const lead = n / mag;
-                  if (allowedLeads.some(k => Math.abs(lead - k) < 0.04)) {
+                  if (leads.some(k => Math.abs(lead - k) < 0.04)) {
                     return n >= 10 ? Math.round(n) : +n.toFixed(1);
                   }
                   return "";
@@ -3092,7 +3576,15 @@ function renderStockModal() {
             }
           }
         }
-      }));
+      });
+
+      regChart._hibooAllowedLeads = initialLeads;
+      regChart._hibooTooltipOpen = false;
+      activeRegChartRef = regChart;
+      activeRegObjRef = reg;
+      activeCharts.push(regChart);
+      attachRegGestures(canvas, regChart, reg);
+      updateRegZoomToolbar(reg);
     }
   } else if (activeModalTab === "valuation") {
     const val = analytics.valuation || {};
