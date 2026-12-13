@@ -1,0 +1,1107 @@
+#!/usr/bin/env python3
+"""
+PulseCap v2 — Moteur de mise à jour automatique (GitHub Actions + yfinance)
+Récupère pour vos 132 valeurs :
+  - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
+  - Taux de change FX en direct vers l'EUR (12 devises)
+  - Droites de régression log-linéaire 3 ans & 5 ans avec canaux ±1σ / ±2σ et Z-score
+  - Historique de valorisation (PER & P/FCF sur 4-5 exercices + médianes)
+  - Suivi des rachats d'actions (Buybacks) et évolution du nombre d'actions diluées
+"""
+
+import json
+import math
+import os
+import time
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+OUTPUT_FILE = "market_data.json"
+CUSTOM_TICKERS_FILE = "custom_tickers.json"
+
+FX_PAIRS = {
+    "USD": "EURUSD=X",
+    "CAD": "EURCAD=X",
+    "JPY": "EURJPY=X",
+    "HKD": "EURHKD=X",
+    "GBP": "EURGBP=X",
+    "DKK": "EURDKK=X",
+    "CHF": "EURCHF=X",
+    "SGD": "EURSGD=X",
+    "KRW": "EURKRW=X",
+    "AUD": "EURAUD=X",
+    "AED": "EURAED=X",
+    "NOK": "EURNOK=X",
+    "SEK": "EURSEK=X",
+}
+
+DEFAULT_FX = {
+    "EUR": 1.0,
+    "USD": 0.92717,
+    "CAD": 0.64495,
+    "JPY": 0.005756,
+    "HKD": 0.11841,
+    "GBP": 1.1984,
+    "DKK": 0.13405,
+    "CHF": 1.07,
+    "SGD": 0.692,
+    "KRW": 0.00066,
+    "AUD": 0.605,
+    "AED": 0.2524,
+    "NOK": 0.0855,
+    "SEK": 0.0875
+}
+
+TICKERS = {
+  "XAMS:ADYEN": {
+    "yahoo": "ADYEN.AS",
+    "name": "Adyen",
+    "currency": "EUR"
+  },
+  "XPAR:EL": {
+    "yahoo": "EL.PA",
+    "name": "EssilorLuxottica",
+    "currency": "EUR"
+  },
+  "XAMS:WKL": {
+    "yahoo": "WKL.AS",
+    "name": "Wolters Kluwer",
+    "currency": "EUR"
+  },
+  "XAMS:BESI": {
+    "yahoo": "BESI.AS",
+    "name": "BE Semiconductor",
+    "currency": "EUR"
+  },
+  "XPAR:IDL": {
+    "yahoo": "IDL.PA",
+    "name": "ID Logistics",
+    "currency": "EUR"
+  },
+  "MTAA:RACE": {
+    "yahoo": "RACE.MI",
+    "name": "Ferrari",
+    "currency": "EUR"
+  },
+  "XAMS:THEON": {
+    "yahoo": "THEON.AS",
+    "name": "Theon International",
+    "currency": "EUR"
+  },
+  "XPAR:VU": {
+    "yahoo": "VU.PA",
+    "name": "VusionGroup",
+    "currency": "EUR"
+  },
+  "XETR:SAP": {
+    "yahoo": "SAP.DE",
+    "name": "SAP SE",
+    "currency": "EUR"
+  },
+  "XPAR:VIE": {
+    "yahoo": "VIE.PA",
+    "name": "Veolia Environnement",
+    "currency": "EUR"
+  },
+  "XPAR:ALSTI": {
+    "yahoo": "ALSTI.PA",
+    "name": "STIF",
+    "currency": "EUR"
+  },
+  "XPAR:TE": {
+    "yahoo": "TE.PA",
+    "name": "Technip Energies",
+    "currency": "EUR"
+  },
+  "MTAA:PRY": {
+    "yahoo": "PRY.MI",
+    "name": "Prysmian",
+    "currency": "EUR"
+  },
+  "XPAR:MEDCL": {
+    "yahoo": "MEDCL.PA",
+    "name": "MedinCell",
+    "currency": "EUR"
+  },
+  "XMAD:ART": {
+    "yahoo": "ART.MC",
+    "name": "Arteche",
+    "currency": "EUR"
+  },
+  "XCSE:NOVO B": {
+    "yahoo": "NOVO-B.CO",
+    "name": "Novo Nordisk",
+    "currency": "DKK"
+  },
+  "XPAR:ALHGR": {
+    "yahoo": "ALHGR.PA",
+    "name": "Hoffmann Green Cement",
+    "currency": "EUR"
+  },
+  "XPAR:ALBLD": {
+    "yahoo": "ALBLD.PA",
+    "name": "Bilendi",
+    "currency": "EUR"
+  },
+  "XHKG:1913": {
+    "yahoo": "1913.HK",
+    "name": "Prada",
+    "currency": "HKD"
+  },
+  "XPAR:CS": {
+    "yahoo": "CS.PA",
+    "name": "AXA",
+    "currency": "EUR"
+  },
+  "XPAR:ALRIB": {
+    "yahoo": "ALRIB.PA",
+    "name": "Riber",
+    "currency": "EUR"
+  },
+  "XTSE:CSU": {
+    "yahoo": "CSU.TO",
+    "name": "Constellation Software",
+    "currency": "CAD"
+  },
+  "XNAS:NVDA": {
+    "yahoo": "NVDA",
+    "name": "Nvidia Corp",
+    "currency": "USD"
+  },
+  "XNAS:MELI": {
+    "yahoo": "MELI",
+    "name": "MercadoLibre",
+    "currency": "USD"
+  },
+  "XNAS:AVGO": {
+    "yahoo": "AVGO",
+    "name": "Broadcom",
+    "currency": "USD"
+  },
+  "XNYS:MA": {
+    "yahoo": "MA",
+    "name": "Mastercard",
+    "currency": "USD"
+  },
+  "XNAS:CEG": {
+    "yahoo": "CEG",
+    "name": "Constellation Energy",
+    "currency": "USD"
+  },
+  "XTKS:4568": {
+    "yahoo": "4568.T",
+    "name": "Daiichi Sankyo",
+    "currency": "JPY"
+  },
+  "XTSE:IVN": {
+    "yahoo": "IVN.TO",
+    "name": "Ivanhoe Mines",
+    "currency": "CAD"
+  },
+  "XHKG:1211": {
+    "yahoo": "1211.HK",
+    "name": "BYD Company",
+    "currency": "HKD"
+  },
+  "XNYS:CRCL": {
+    "yahoo": "CRCL",
+    "name": "Circle Internet",
+    "currency": "USD"
+  },
+  "XNYS:UBER": {
+    "yahoo": "UBER",
+    "name": "Uber Technologies",
+    "currency": "USD"
+  },
+  "XNAS:SRPT": {
+    "yahoo": "SRPT",
+    "name": "Sarepta Therapeutics",
+    "currency": "USD"
+  },
+  "XHKG:2050": {
+    "yahoo": "2050.HK",
+    "name": "Zhejiang Sanhua",
+    "currency": "HKD"
+  },
+  "XNAS:CALM": {
+    "yahoo": "CALM",
+    "name": "Cal-Maine Foods",
+    "currency": "USD"
+  },
+  "XNYS:LEU": {
+    "yahoo": "LEU",
+    "name": "Centrus Energy",
+    "currency": "USD"
+  },
+  "XNAS:CRSP": {
+    "yahoo": "CRSP",
+    "name": "CRISPR Therapeutics",
+    "currency": "USD"
+  },
+  "XLON:SRB": {
+    "yahoo": "SRB.L",
+    "name": "Serabi Gold",
+    "currency": "GBP"
+  },
+  "XTKS:3350": {
+    "yahoo": "3350.T",
+    "name": "Metaplanet",
+    "currency": "JPY"
+  },
+  "XNAS:AMSC": {
+    "yahoo": "AMSC",
+    "name": "American Superconductor",
+    "currency": "USD"
+  },
+  "XNAS:META": {
+    "yahoo": "META",
+    "name": "Meta Platforms",
+    "currency": "USD"
+  },
+  "XNYS:TDG": {
+    "yahoo": "TDG",
+    "name": "TransDigm Group",
+    "currency": "USD"
+  },
+  "XNAS:AVAV": {
+    "yahoo": "AVAV",
+    "name": "AeroVironment",
+    "currency": "USD"
+  },
+  "XNAS:PLTR": {
+    "yahoo": "PLTR",
+    "name": "Palantir Technologies",
+    "currency": "USD"
+  },
+  "XNYS:VRT": {
+    "yahoo": "VRT",
+    "name": "Vertiv Holdings",
+    "currency": "USD"
+  },
+  "XNAS:RKLB": {
+    "yahoo": "RKLB",
+    "name": "Rocket Lab",
+    "currency": "USD"
+  },
+  "XNYS:IONQ": {
+    "yahoo": "IONQ",
+    "name": "IonQ",
+    "currency": "USD"
+  },
+  "XNAS:AREC": {
+    "yahoo": "AREC",
+    "name": "American Resources",
+    "currency": "USD"
+  },
+  "XAMS:ASML": {
+    "yahoo": "ASML.AS",
+    "name": "ASML Holding",
+    "currency": "EUR"
+  },
+  "XAMS:ASM": {
+    "yahoo": "ASM.AS",
+    "name": "ASM International",
+    "currency": "EUR"
+  },
+  "XNAS:CRDO": {
+    "yahoo": "CRDO",
+    "name": "Credo Technology",
+    "currency": "USD"
+  },
+  "XNYS:COHR": {
+    "yahoo": "COHR",
+    "name": "Coherent Corp",
+    "currency": "USD"
+  },
+  "XNYS:TSM": {
+    "yahoo": "TSM",
+    "name": "TSMC (ADR)",
+    "currency": "USD"
+  },
+  "XNYS:NOW": {
+    "yahoo": "NOW",
+    "name": "ServiceNow",
+    "currency": "USD"
+  },
+  "XNAS:BKNG": {
+    "yahoo": "BKNG",
+    "name": "Booking Holdings",
+    "currency": "USD"
+  },
+  "XNYS:ETN": {
+    "yahoo": "ETN",
+    "name": "Eaton Corp",
+    "currency": "USD"
+  },
+  "XETR:RHM": {
+    "yahoo": "RHM.DE",
+    "name": "Rheinmetall",
+    "currency": "EUR"
+  },
+  "XETR:ENR": {
+    "yahoo": "ENR.DE",
+    "name": "Siemens Energy",
+    "currency": "EUR"
+  },
+  "XNYS:GEV": {
+    "yahoo": "GEV",
+    "name": "GE Vernova",
+    "currency": "USD"
+  },
+  "XNYS:FNV": {
+    "yahoo": "FNV",
+    "name": "Franco-Nevada",
+    "currency": "USD"
+  },
+  "XNYS:AEM": {
+    "yahoo": "AEM",
+    "name": "Agnico Eagle Mines",
+    "currency": "USD"
+  },
+  "XNYS:TPL": {
+    "yahoo": "TPL",
+    "name": "Texas Pacific Land",
+    "currency": "USD"
+  },
+  "XNYS:CCJ": {
+    "yahoo": "CCJ",
+    "name": "Cameco Corp",
+    "currency": "USD"
+  },
+  "XNAS:AMZN": {
+    "yahoo": "AMZN",
+    "name": "Amazon.com",
+    "currency": "USD"
+  },
+  "XNYS:SPGI": {
+    "yahoo": "SPGI",
+    "name": "S&P Global",
+    "currency": "USD"
+  },
+  "XNYS:MCO": {
+    "yahoo": "MCO",
+    "name": "Moody's Corp",
+    "currency": "USD"
+  },
+  "XNYS:MSCI": {
+    "yahoo": "MSCI",
+    "name": "MSCI Inc",
+    "currency": "USD"
+  },
+  "XNAS:IBKR": {
+    "yahoo": "IBKR",
+    "name": "Interactive Brokers",
+    "currency": "USD"
+  },
+  "XPAR:SAF": {
+    "yahoo": "SAF.PA",
+    "name": "Safran",
+    "currency": "EUR"
+  },
+  "XPAR:EXENS": {
+    "yahoo": "EXENS.PA",
+    "name": "Exosens",
+    "currency": "EUR"
+  },
+  "XNYS:HWM": {
+    "yahoo": "HWM",
+    "name": "Howmet Aerospace",
+    "currency": "USD"
+  },
+  "XNAS:CRWD": {
+    "yahoo": "CRWD",
+    "name": "CrowdStrike",
+    "currency": "USD"
+  },
+  "XNAS:FTNT": {
+    "yahoo": "FTNT",
+    "name": "Fortinet",
+    "currency": "USD"
+  },
+  "XNAS:PANW": {
+    "yahoo": "PANW",
+    "name": "Palo Alto Networks",
+    "currency": "USD"
+  },
+  "XBRU:ARGX": {
+    "yahoo": "ARGX.BR",
+    "name": "argenx SE",
+    "currency": "EUR"
+  },
+  "XETR:MUV2": {
+    "yahoo": "MUV2.DE",
+    "name": "Munich Re",
+    "currency": "EUR"
+  },
+  "XNYS:ONON": {
+    "yahoo": "ONON",
+    "name": "On Holding",
+    "currency": "USD"
+  },
+  "XNYS:DECK": {
+    "yahoo": "DECK",
+    "name": "Deckers Outdoor",
+    "currency": "USD"
+  },
+  "XNAS:MU": {
+    "yahoo": "MU",
+    "name": "Micron Technology",
+    "currency": "USD"
+  },
+  "XKRX:000660": {
+    "yahoo": "000660.KS",
+    "name": "SK Hynix",
+    "currency": "KRW"
+  },
+  "XTKS:6857": {
+    "yahoo": "6857.T",
+    "name": "Advantest",
+    "currency": "JPY"
+  },
+  "XNAS:TER": {
+    "yahoo": "TER",
+    "name": "Teradyne",
+    "currency": "USD"
+  },
+  "XNYS:KEYS": {
+    "yahoo": "KEYS",
+    "name": "Keysight Technologies",
+    "currency": "USD"
+  },
+  "XNAS:NXPI": {
+    "yahoo": "NXPI",
+    "name": "NXP Semiconductors",
+    "currency": "USD"
+  },
+  "XSWX:VACN": {
+    "yahoo": "VACN.SW",
+    "name": "VAT Group",
+    "currency": "CHF"
+  },
+  "XETR:SMHN": {
+    "yahoo": "SMHN.DE",
+    "name": "SUSS MicroTec",
+    "currency": "EUR"
+  },
+  "MTAA:TPRO": {
+    "yahoo": "TPRO.MI",
+    "name": "Technoprobe",
+    "currency": "EUR"
+  },
+  "XNYS:JPM": {
+    "yahoo": "JPM",
+    "name": "JPMorgan Chase",
+    "currency": "USD"
+  },
+  "XNYS:BAC": {
+    "yahoo": "BAC",
+    "name": "Bank of America",
+    "currency": "USD"
+  },
+  "XNYS:NU": {
+    "yahoo": "NU",
+    "name": "Nu Holdings",
+    "currency": "USD"
+  },
+  "XNAS:GRAB": {
+    "yahoo": "GRAB",
+    "name": "Grab Holdings",
+    "currency": "USD"
+  },
+  "XSES:D05": {
+    "yahoo": "D05.SI",
+    "name": "DBS Group",
+    "currency": "SGD"
+  },
+  "XATH:TPEIR": {
+    "yahoo": "TPEIR.AT",
+    "name": "Piraeus Financial",
+    "currency": "EUR"
+  },
+  "XPAR:SCR": {
+    "yahoo": "SCR.PA",
+    "name": "SCOR SE",
+    "currency": "EUR"
+  },
+  "XHKG:1299": {
+    "yahoo": "1299.HK",
+    "name": "AIA Group",
+    "currency": "HKD"
+  },
+  "XNYS:RTX": {
+    "yahoo": "RTX",
+    "name": "RTX Corp",
+    "currency": "USD"
+  },
+  "XLON:BA": {
+    "yahoo": "BA.L",
+    "name": "BAE Systems",
+    "currency": "GBP"
+  },
+  "XMAD:IDR": {
+    "yahoo": "IDR.MC",
+    "name": "Indra Sistemas",
+    "currency": "EUR"
+  },
+  "MTAA:FCT": {
+    "yahoo": "FCT.MI",
+    "name": "Fincantieri",
+    "currency": "EUR"
+  },
+  "XSES:BS6": {
+    "yahoo": "BS6.SI",
+    "name": "Yangzijiang Shipbuilding",
+    "currency": "SGD"
+  },
+  "PRIVÉ:SPACEX": {
+    "yahoo": null,
+    "name": "SpaceX (Non coté)",
+    "currency": "USD"
+  },
+  "XNYS:MTZ": {
+    "yahoo": "MTZ",
+    "name": "MasTec",
+    "currency": "USD"
+  },
+  "XNYS:BE": {
+    "yahoo": "BE",
+    "name": "Bloom Energy",
+    "currency": "USD"
+  },
+  "XPAR:ALESE": {
+    "yahoo": "ALESE.PA",
+    "name": "Entech",
+    "currency": "EUR"
+  },
+  "XASX:TEA": {
+    "yahoo": "TEA.AX",
+    "name": "Tasmea Limited",
+    "currency": "AUD"
+  },
+  "XNYS:OR": {
+    "yahoo": "OR",
+    "name": "OR Royalties (Osisko)",
+    "currency": "USD"
+  },
+  "XNYS:CDE": {
+    "yahoo": "CDE",
+    "name": "Coeur Mining",
+    "currency": "USD"
+  },
+  "XAMS:AMG": {
+    "yahoo": "AMG.AS",
+    "name": "AMG Critical Materials",
+    "currency": "EUR"
+  },
+  "XLON:ATYM": {
+    "yahoo": "ATYM.L",
+    "name": "Atalaya Mining",
+    "currency": "GBP"
+  },
+  "XPAR:BN": {
+    "yahoo": "BN.PA",
+    "name": "Danone",
+    "currency": "EUR"
+  },
+  "XAMS:AD": {
+    "yahoo": "AD.AS",
+    "name": "Ahold Delhaize",
+    "currency": "EUR"
+  },
+  "XNAS:TXRH": {
+    "yahoo": "TXRH",
+    "name": "Texas Roadhouse",
+    "currency": "USD"
+  },
+  "XHKG:2020": {
+    "yahoo": "2020.HK",
+    "name": "ANTA Sports",
+    "currency": "HKD"
+  },
+  "XHKG:8371": {
+    "yahoo": "8371.HK",
+    "name": "Taste Gourmet Group",
+    "currency": "HKD"
+  },
+  "XMAD:PUIG": {
+    "yahoo": "PUIG.MC",
+    "name": "Puig Brands",
+    "currency": "EUR"
+  },
+  "XNAS:TCOM": {
+    "yahoo": "TCOM",
+    "name": "Trip.com Group",
+    "currency": "USD"
+  },
+  "XNYS:YUMC": {
+    "yahoo": "YUMC",
+    "name": "Yum China",
+    "currency": "USD"
+  },
+  "XHKG:0300": {
+    "yahoo": "0300.HK",
+    "name": "Midea Group",
+    "currency": "HKD"
+  },
+  "XTKS:9983": {
+    "yahoo": "9983.T",
+    "name": "Fast Retailing (Uniqlo)",
+    "currency": "JPY"
+  },
+  "XATH:BELA": {
+    "yahoo": "BELA.AT",
+    "name": "Jumbo S.A.",
+    "currency": "EUR"
+  },
+  "XNAS:ONC": {
+    "yahoo": "ONC",
+    "name": "BeOne Medicines (ex-BeiGene)",
+    "currency": "USD"
+  },
+  "XNAS:BEAM": {
+    "yahoo": "BEAM",
+    "name": "Beam Therapeutics",
+    "currency": "USD"
+  },
+  "XMAD:CBAV": {
+    "yahoo": "CBAV.MC",
+    "name": "Clínica Baviera",
+    "currency": "EUR"
+  },
+  "XPAR:IPN": {
+    "yahoo": "IPN.PA",
+    "name": "Ipsen",
+    "currency": "EUR"
+  },
+  "XCSE:NSIS B": {
+    "yahoo": "NSIS-B.CO",
+    "name": "Novonesis",
+    "currency": "DKK"
+  },
+  "XHKG:1801": {
+    "yahoo": "1801.HK",
+    "name": "Innovent Biologics",
+    "currency": "HKD"
+  },
+  "XKOS:049960": {
+    "yahoo": "049960.KQ",
+    "name": "Cell Biotech",
+    "currency": "KRW"
+  },
+  "XPAR:ATEME": {
+    "yahoo": "ATEME.PA",
+    "name": "Ateme",
+    "currency": "EUR"
+  },
+  "XPAR:ALLIX": {
+    "yahoo": "ALLIX.PA",
+    "name": "Wallix Group",
+    "currency": "EUR"
+  },
+  "XTKS:6200": {
+    "yahoo": "6200.T",
+    "name": "Insource Co",
+    "currency": "JPY"
+  },
+  "XNYS:VICI": {
+    "yahoo": "VICI",
+    "name": "VICI Properties",
+    "currency": "USD"
+  },
+  "XDFM:EMAAR": {
+    "yahoo": "EMAAR.AE",
+    "name": "Emaar Properties",
+    "currency": "AED"
+  }
+}
+
+
+def safe_float(val, default=None):
+    try:
+        if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+            return default
+        return float(val)
+    except Exception:
+        return default
+
+
+def fetch_fx_rates(existing_fx):
+    fx = dict(DEFAULT_FX)
+    if existing_fx:
+        fx.update(existing_fx)
+    fx["EUR"] = 1.0
+    for code, ysym in FX_PAIRS.items():
+        try:
+            hist = yf.Ticker(ysym).history(period="5d")
+            if hist is not None and not hist.empty:
+                rate = safe_float(hist["Close"].dropna().iloc[-1])
+                if rate and rate > 0:
+                    # EURXXX=X donne combien de XXX pour 1 EUR -> on stocke 1 XXX en EUR
+                    fx[code] = round(1.0 / rate, 6)
+        except Exception as e:
+            print(f"[FX] Erreur {code} ({ysym}): {e}")
+    return fx
+
+
+def compute_log_regression(close_series, years=5):
+    """Calcule la régression log-linéaire et les canaux ±1σ / ±2σ sur N années."""
+    if close_series is None or close_series.empty:
+        return None
+
+    s = close_series.dropna()
+    s = s[s > 0]
+    if len(s) < 12:
+        return None
+
+    # Découpage sur les N dernières années
+    end_dt = s.index[-1]
+    start_dt = end_dt - pd.DateOffset(years=years)
+    s = s[s.index >= start_dt]
+    if len(s) < 10:
+        return None
+
+    # Rééchantillonnage mensuel (fin de mois) pour garder un JSON léger et rapide sur mobile
+    try:
+        monthly = s.resample("ME").last().dropna()
+    except Exception:
+        monthly = s.resample("M").last().dropna()
+
+    # S'assurer que le dernier point exact est bien inclus
+    if len(monthly) < 8:
+        monthly = s
+
+    prices = monthly.values.astype(float)
+    dates = [d.strftime("%Y-%m") for d in monthly.index]
+    x = np.arange(len(prices), dtype=float)
+    y = np.log(prices)
+
+    slope, intercept = np.polyfit(x, y, 1)
+    y_hat = slope * x + intercept
+    residuals = y - y_hat
+    sigma = float(np.std(residuals, ddof=1)) if len(residuals) > 2 else float(np.std(residuals))
+
+    ss_res = float(np.sum(residuals ** 2))
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    r2 = max(0.0, min(1.0, 1.0 - (ss_res / ss_tot))) if ss_tot > 0 else 0.0
+
+    # CAGR annualisé basé sur la durée réelle en années
+    span_years = max((monthly.index[-1] - monthly.index[0]).days / 365.25, 0.25)
+    total_log_growth = slope * (len(prices) - 1)
+    cagr = math.exp(total_log_growth / span_years) - 1.0
+
+    z_score = float(residuals[-1] / sigma) if sigma > 1e-9 else 0.0
+
+    return {
+        "dates": dates,
+        "prices": [round(float(v), 2) for v in prices],
+        "center": [round(float(math.exp(v)), 2) for v in y_hat],
+        "up1": [round(float(math.exp(v + sigma)), 2) for v in y_hat],
+        "dn1": [round(float(math.exp(v - sigma)), 2) for v in y_hat],
+        "up2": [round(float(math.exp(v + 2 * sigma)), 2) for v in y_hat],
+        "dn2": [round(float(math.exp(v - 2 * sigma)), 2) for v in y_hat],
+        "z_score": round(z_score, 2),
+        "cagr": round(cagr, 4),
+        "r2": round(r2, 3),
+        "sigma": round(sigma, 4),
+    }
+
+
+def find_row(df, candidates):
+    """Trouve la première ligne existante parmi une liste de noms dans un DataFrame yfinance."""
+    if df is None or df.empty:
+        return None
+    idx_map = {str(k).strip().lower(): k for k in df.index}
+    for cand in candidates:
+        if cand.lower() in idx_map:
+            return df.loc[idx_map[cand.lower()]]
+    return None
+
+
+def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
+    """Extrait l'historique PER / P-FCF et l'évolution des actions diluées / buybacks."""
+    val_years, pe_vals, pfcf_vals = [], [], []
+    bb_years, shares_m, buyback_m = [], [], []
+
+    try:
+        fin = tk.financials
+        cf = tk.cashflow
+    except Exception:
+        fin, cf = None, None
+
+    eps_row = find_row(fin, ["Diluted EPS", "Basic EPS"])
+    shares_row = find_row(fin, ["Diluted Average Shares", "Basic Average Shares"])
+    net_inc_row = find_row(fin, ["Net Income", "Net Income Common Stockholders"])
+    fcf_row = find_row(cf, ["Free Cash Flow"])
+    ocf_row = find_row(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
+    capex_row = find_row(cf, ["Capital Expenditure"])
+    repurchase_row = find_row(cf, [
+        "Repurchase Of Capital Stock",
+        "Common Stock Payments",
+        "Repurchase Of Common Stock",
+    ])
+
+    # Collecte des années fiscales disponibles (triées chronologiquement)
+    cols = []
+    if fin is not None and not fin.empty:
+        cols = sorted(list(fin.columns))
+    elif cf is not None and not cf.empty:
+        cols = sorted(list(cf.columns))
+
+    for col in cols:
+        yr_label = str(col.year) if hasattr(col, "year") else str(col)[:4]
+
+        # Cours de clôture autour de la date de clôture fiscale
+        yr_price = None
+        if hist_close is not None and not hist_close.empty and hasattr(col, "year"):
+            try:
+                target_ts = pd.Timestamp(col).tz_localize(None)
+                idx_naive = hist_close.index.tz_localize(None) if hist_close.index.tz is not None else hist_close.index
+                mask = idx_naive <= target_ts + pd.Timedelta(days=10)
+                if mask.any():
+                    yr_price = safe_float(hist_close.iloc[np.where(mask)[0][-1]])
+            except Exception:
+                pass
+
+        # Actions diluées
+        sh = safe_float(shares_row.get(col)) if shares_row is not None and col in shares_row.index else None
+        if sh and sh > 0:
+            bb_years.append(yr_label)
+            shares_m.append(round(sh / 1e6, 2))
+            rep = safe_float(repurchase_row.get(col)) if repurchase_row is not None and col in repurchase_row.index else 0.0
+            # Dans yfinance, les rachats sont souvent en flux négatif -> on affiche un montant positif en M
+            buyback_m.append(round(abs(rep) / 1e6, 2) if rep else 0.0)
+
+        # EPS & FCF par action pour PER / P-FCF historiques
+        eps = safe_float(eps_row.get(col)) if eps_row is not None and col in eps_row.index else None
+        if eps is None and net_inc_row is not None and col in net_inc_row.index and sh and sh > 0:
+            ni = safe_float(net_inc_row.get(col))
+            if ni is not None:
+                eps = ni / sh
+
+        fcf = safe_float(fcf_row.get(col)) if fcf_row is not None and col in fcf_row.index else None
+        if fcf is None and ocf_row is not None and capex_row is not None:
+            if col in ocf_row.index and col in capex_row.index:
+                o_v, c_v = safe_float(ocf_row.get(col)), safe_float(capex_row.get(col))
+                if o_v is not None and c_v is not None:
+                    fcf = o_v + c_v if c_v < 0 else o_v - c_v
+
+        pe_yr = None
+        if yr_price and eps and eps > 0:
+            ratio = yr_price / eps
+            if 0 < ratio < 200:
+                pe_yr = round(ratio, 1)
+
+        pfcf_yr = None
+        if yr_price and fcf and fcf > 0 and sh and sh > 0:
+            fcf_ps = fcf / sh
+            if fcf_ps > 0:
+                ratio = yr_price / fcf_ps
+                if 0 < ratio < 200:
+                    pfcf_yr = round(ratio, 1)
+
+        if pe_yr is not None or pfcf_yr is not None:
+            val_years.append(yr_label)
+            pe_vals.append(pe_yr)
+            pfcf_vals.append(pfcf_yr)
+
+    # Multiples actuels (TTM / info)
+    pe_cur = safe_float(info.get("trailingPE")) or safe_float(info.get("forwardPE"))
+    if pe_cur and (pe_cur <= 0 or pe_cur > 250):
+        pe_cur = None
+    elif pe_cur:
+        pe_cur = round(pe_cur, 1)
+
+    mcap = safe_float(info.get("marketCap"))
+    fcf_ttm = safe_float(info.get("freeCashflow"))
+    pfcf_cur = None
+    if mcap and fcf_ttm and fcf_ttm > 0:
+        ratio = mcap / fcf_ttm
+        if 0 < ratio < 250:
+            pfcf_cur = round(ratio, 1)
+
+    if pe_cur is not None or pfcf_cur is not None:
+        val_years.append("Actuel")
+        pe_vals.append(pe_cur)
+        pfcf_vals.append(pfcf_cur)
+
+    valid_pe = [v for v in pe_vals if v is not None]
+    valid_pfcf = [v for v in pfcf_vals if v is not None]
+
+    valuation = {
+        "years": val_years,
+        "pe": pe_vals,
+        "pfcf": pfcf_vals,
+        "pe_median": round(float(np.median(valid_pe)), 1) if valid_pe else None,
+        "pfcf_median": round(float(np.median(valid_pfcf)), 1) if valid_pfcf else None,
+        "pe_current": pe_cur,
+        "pfcf_current": pfcf_cur,
+        "forward_pe": round(safe_float(info.get("forwardPE")), 1) if safe_float(info.get("forwardPE")) else None,
+        "ev_ebitda": round(safe_float(info.get("enterpriseToEbitda")), 1) if safe_float(info.get("enterpriseToEbitda")) else None,
+    }
+
+    # Calcul relution / dilution
+    total_change_pct = None
+    annual_rate_pct = None
+    if len(shares_m) >= 2 and shares_m[0] > 0:
+        total_change_pct = round(((shares_m[-1] - shares_m[0]) / shares_m[0]) * 100.0, 2)
+        n_yrs = max(len(shares_m) - 1, 1)
+        annual_rate_pct = round((((shares_m[-1] / shares_m[0]) ** (1.0 / n_yrs)) - 1.0) * 100.0, 2)
+
+    buybacks = {
+        "years": bb_years,
+        "shares_m": shares_m,
+        "buyback_m": buyback_m,
+        "total_change_pct": total_change_pct,
+        "annual_rate_pct": annual_rate_pct,
+        "last_buyback_m": buyback_m[-1] if buyback_m else None,
+    }
+
+    return valuation, buybacks
+
+
+def fetch_stock_data(mic_ticker, meta):
+    ysym = meta.get("yahoo")
+    if not ysym:
+        return None
+
+    tk = yf.Ticker(ysym)
+    hist = tk.history(period="5y", interval="1wk", auto_adjust=False)
+    if hist is None or hist.empty:
+        hist = tk.history(period="2y", interval="1d", auto_adjust=False)
+
+    info = {}
+    try:
+        info = tk.info or {}
+    except Exception:
+        info = {}
+
+    # Gestion spécifique Londres : GBp / GBX (pence) -> GBP (livres)
+    raw_curr = str(info.get("currency") or "").strip()
+    is_pence = raw_curr in ("GBp", "GBX")
+    scale = 0.01 if is_pence else 1.0
+
+    close_series = hist["Close"].dropna() * scale if (hist is not None and not hist.empty and "Close" in hist) else pd.Series(dtype=float)
+
+    price = safe_float(info.get("currentPrice")) or safe_float(info.get("regularMarketPrice"))
+    if price is not None:
+        price = price * scale
+    elif not close_series.empty:
+        price = float(close_series.iloc[-1])
+
+    if not price or price <= 0:
+        return None
+
+    low52 = safe_float(info.get("fiftyTwoWeekLow"))
+    high52 = safe_float(info.get("fiftyTwoWeekHigh"))
+    if low52 is not None:
+        low52 *= scale
+    elif not close_series.empty:
+        last_1y = close_series.tail(52)
+        low52 = float(last_1y.min())
+
+    if high52 is not None:
+        high52 *= scale
+    elif not close_series.empty:
+        last_1y = close_series.tail(52)
+        high52 = float(last_1y.max())
+
+    target = safe_float(info.get("targetMeanPrice"))
+    if target is not None:
+        target *= scale
+
+    reg_5y = compute_log_regression(close_series, years=5)
+    reg_3y = compute_log_regression(close_series, years=3)
+    valuation, buybacks = compute_valuation_and_buybacks(tk, close_series, info, is_pence)
+
+    website = str(info.get("website") or "").strip()
+    domain = ""
+    if website:
+        domain = website.replace("https://", "").replace("http://", "").split("/")[0].replace("www.", "")
+
+    return {
+        "yahoo": ysym,
+        "domain": domain or None,
+        "price": round(price, 2),
+        "low52": round(low52, 2) if low52 else None,
+        "high52": round(high52, 2) if high52 else None,
+        "consensus": round(target, 2) if target else None,
+        "dividend_yield": round(safe_float(info.get("dividendYield"), 0.0), 4),
+        "market_cap": safe_float(info.get("marketCap")),
+        "reg_5y": reg_5y,
+        "reg_3y": reg_3y,
+        "valuation": valuation,
+        "buybacks": buybacks,
+        "live_analytics": True,
+    }
+
+
+def main():
+    existing = {}
+    if os.path.exists(OUTPUT_FILE):
+        try:
+            with open(OUTPUT_FILE, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+        except Exception:
+            existing = {}
+
+    # Fusion optionnelle avec custom_tickers.json si vous ajoutez de nouvelles valeurs
+    all_tickers = dict(TICKERS)
+    if os.path.exists(CUSTOM_TICKERS_FILE):
+        try:
+            with open(CUSTOM_TICKERS_FILE, "r", encoding="utf-8") as f:
+                all_tickers.update(json.load(f))
+        except Exception as e:
+            print(f"[WARN] Impossible de lire {CUSTOM_TICKERS_FILE}: {e}")
+
+    print("=== 1/2 Mise à jour des taux de change FX ===")
+    fx = fetch_fx_rates(existing.get("fx"))
+    print("FX:", fx)
+
+    print(f"=== 2/2 Mise à jour de {len(all_tickers)} valeurs ===")
+    stocks_out = dict(existing.get("stocks", {}))
+    success, failed = 0, 0
+
+    for idx, (mic, meta) in enumerate(all_tickers.items(), start=1):
+        if not meta.get("yahoo"):
+            continue
+        try:
+            res = fetch_stock_data(mic, meta)
+            if res:
+                stocks_out[mic] = res
+                success += 1
+                z = (res.get("reg_5y") or {}).get("z_score")
+                print(f"[{idx:3d}/{len(all_tickers)}] OK  {mic:14s} -> {res['price']:10.2f} | Z5Y={z}")
+            else:
+                failed += 1
+                print(f"[{idx:3d}/{len(all_tickers)}] VID {mic:14s} (données précédentes conservées)")
+        except Exception as e:
+            failed += 1
+            print(f"[{idx:3d}/{len(all_tickers)}] ERR {mic:14s}: {e}")
+        # Pause courte pour éviter le rate-limit Yahoo Finance
+        time.sleep(0.35)
+
+    now_utc = datetime.now(timezone.utc)
+    payload = {
+        "updated_at": now_utc.isoformat(),
+        "updated_label": now_utc.strftime("%d/%m/%Y %H:%M UTC"),
+        "source": "yfinance (GitHub Actions)",
+        "stats": {
+            "total": len(all_tickers),
+            "success": success,
+            "failed": failed,
+        },
+        "fx": fx,
+        "stocks": stocks_out,
+    }
+
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+
+    print(f"\nTerminé ! {success} réussies, {failed} ignorées/erreurs -> {OUTPUT_FILE}")
+
+
+if __name__ == "__main__":
+    main()
