@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v3.7 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v3.8 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -162,7 +162,7 @@
       border-radius: 0 !important;
       border: none !important;
       background: #0B1020 !important;
-      padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important;
+      padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)) !important;
       display: flex !important;
       flex-direction: column !important;
       overflow: hidden !important;
@@ -172,74 +172,194 @@
       height: auto !important;
       min-height: 0 !important;
     }
-    .landscape-reg-grid {
+    .reg-workspace-grid {
       display: grid;
       grid-template-columns: 1fr;
+      grid-template-areas:
+        "kpis"
+        "chart"
+        "side";
       gap: 0.75rem;
       align-items: start;
     }
-    @media (min-width: 640px) {
-      .landscape-reg-grid {
+    .reg-area-kpis { grid-area: kpis; }
+    .reg-area-chart { grid-area: chart; min-width: 0; }
+    .reg-area-side { grid-area: side; min-width: 0; }
+
+    @media (min-width: 768px) {
+      .reg-workspace-grid {
         grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+        grid-template-areas:
+          "kpis kpis"
+          "chart side";
       }
     }
-    /* OPTIMISATION MODE PAYSAGE SUR SMARTPHONE (PIVOT D'ÉCRAN) */
-    @media (orientation: landscape) and (max-height: 540px) {
-      body {
-        padding-bottom: calc(46px + env(safe-area-inset-bottom));
-      }
-      header {
-        padding-top: 6px !important;
-        padding-bottom: 6px !important;
-      }
-      .bottom-nav > div {
-        padding-top: 4px !important;
-        padding-bottom: 4px !important;
-      }
-      .bottom-nav button {
-        flex-direction: row !important;
-        justify-content: center !important;
-        gap: 5px !important;
-        font-size: 11px !important;
-      }
-      .bottom-nav button span:first-child {
-        font-size: 14px !important;
-      }
-      #stockModal {
-        padding: 4px !important;
-        justify-content: center !important;
-      }
-      #stockModalPanel {
-        max-height: 98vh !important;
-        max-width: 100% !important;
-        border-radius: 14px !important;
-        padding: 8px 12px !important;
-      }
-      #stockModalPanel > #stockModalContent {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-      .modal-drag-bar { display: none !important; }
-      .modal-landscape-sub { display: none !important; }
-      .modal-tabs-grid {
-        grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
-      }
-      .modal-tabs-grid button {
-        padding-top: 4px !important;
-        padding-bottom: 4px !important;
-        font-size: 10px !important;
-      }
-      .modal-price-banner {
-        padding: 6px 10px !important;
-      }
-      .landscape-reg-grid {
-        grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) !important;
-      }
-      .reg-canvas-wrap {
-        height: 62vh !important;
-        min-height: 210px !important;
-      }
+
+    /* ======================================================================
+       MODE PAYSAGE SMARTPHONE (PIVOT D'ÉCRAN) — CSS MEDIA + CLASSE JS FIABLE
+       ====================================================================== */
+    html.mobile-landscape-mode body {
+      padding-bottom: calc(44px + env(safe-area-inset-bottom));
+    }
+    html.mobile-landscape-mode header {
+      padding-top: 5px !important;
+      padding-bottom: 5px !important;
+    }
+    html.mobile-landscape-mode .bottom-nav > div {
+      padding-top: 3px !important;
+      padding-bottom: 3px !important;
+    }
+    html.mobile-landscape-mode .bottom-nav button {
+      flex-direction: row !important;
+      justify-content: center !important;
+      gap: 5px !important;
+      font-size: 11px !important;
+    }
+    html.mobile-landscape-mode .bottom-nav button span:first-child {
+      font-size: 14px !important;
+    }
+
+    /* Fiche Action en mode paysage : plein écran propre sans chrome superflu */
+    html.mobile-landscape-mode #stockModal {
+      padding: 0 !important;
+      justify-content: stretch !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel {
+      height: 100dvh !important;
+      max-height: 100dvh !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      border-radius: 0 !important;
+      border: none !important;
+      padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)) !important;
+      overflow-y: auto;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active {
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 0 !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active #stockModalContent {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    html.mobile-landscape-mode .modal-drag-bar { display: none !important; }
+    html.mobile-landscape-mode .modal-landscape-sub { display: none !important; }
+    html.mobile-landscape-mode .modal-landscape-topbar {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+    }
+    html.mobile-landscape-mode .modal-landscape-price-inline {
+      display: inline-flex !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .modal-price-banner,
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .modal-preview-banner {
+      display: none !important;
+    }
+    html.mobile-landscape-mode .modal-tabs-grid {
+      grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+      padding: 2px !important;
+    }
+    html.mobile-landscape-mode .modal-tabs-grid button {
+      padding-top: 3px !important;
+      padding-bottom: 3px !important;
+      font-size: 10px !important;
+      white-space: nowrap;
+    }
+
+    /* Grille 2 colonnes plein écran sur l'onglet Régression en mode paysage */
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-workspace-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr) !important;
+      grid-template-rows: auto minmax(0, 1fr) !important;
+      grid-template-areas:
+        "chart kpis"
+        "chart side" !important;
+      gap: 8px !important;
+      align-items: stretch !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-area-chart {
+      display: flex !important;
+      flex-direction: column !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      padding: 8px 10px !important;
+      gap: 4px !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-area-chart > * {
+      margin-top: 0 !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 130px !important;
+      padding: 2px !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-area-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 4px !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-area-kpis > div {
+      padding: 4px 6px !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-area-side {
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 2px;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-landscape-hide-in-chart {
+      display: none !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-landscape-side-extras {
+      display: block !important;
+    }
+    /* En plein écran explicite avec volet droit activé */
+    .reg-fs-split {
+      position: fixed !important;
+      inset: 0 !important;
+      z-index: 70 !important;
+      background: #0B1020 !important;
+      padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)) !important;
+      display: grid !important;
+      grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) !important;
+      grid-template-rows: auto minmax(0, 1fr) !important;
+      grid-template-areas:
+        "chart kpis"
+        "chart side" !important;
+      gap: 8px !important;
+      overflow: hidden !important;
+    }
+    .reg-fs-split .reg-area-chart {
+      display: flex !important;
+      flex-direction: column !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow: hidden !important;
+    }
+    .reg-fs-split .reg-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    .reg-fs-split .reg-area-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 4px !important;
+    }
+    .reg-fs-split .reg-area-side {
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
     }
     #toastBox {
       transition: all 0.25s ease;
@@ -259,7 +379,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.7</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.8</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -495,6 +615,7 @@ let activeRegShowMA = false;
 let activeRegProj1Y = false;
 let activeRegShowWstp = false;
 let activeRegFullscreen = false;
+let activeRegFsShowSide = true;
 let activeRegSyncPeriod = false;
 let activeShowQualityInfo = false;
 let activeShowPotentialInfo = false;
@@ -1736,28 +1857,34 @@ function buildPreviewAnalytics(item) {
     const startCenter = endCenter / Math.pow(1 + cagr, yrs);
     const estDivYield = item.profile.includes("Rendement") ? 0.042 : item.profile.includes("Défensif") ? 0.025 : item.profile.includes("Polyvalent") ? 0.016 : 0.006;
     let walk = 0;
+    const rawTmp = [];
     for (let i = 0; i < n; i++) {
       const d = new Date(now.getTime() - (n - 1 - i) * 7 * 86400000);
       const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
       dates.push(iso);
       const frac = i / Math.max(n - 1, 1);
-      const yrsRem = yrs * (1 - frac);
       const cVal = startCenter * Math.pow(endCenter / startCenter, frac);
       if (i === n - 1) {
-        prices.push(+pNow.toFixed(2));
-        raw_prices.push(+pNow.toFixed(2));
+        rawTmp.push(+pNow.toFixed(2));
       } else {
         walk = walk * 0.93 + (rng() - 0.5) * 0.36;
         const cycle = Math.sin(i * 0.055 + seed) * 0.75 + walk;
         const zBlend = cycle * (1 - Math.pow(frac, 4)) + targetZ * Math.pow(frac, 4);
-        const adjP = Math.max(0.05, +(cVal * Math.exp(zBlend * sigma)).toFixed(2));
-        // Simulation par paliers annuels réalistes (rendement variable dans le temps)
-        const yrsStep = Math.floor(yrsRem);
-        const modYield = estDivYield * (0.85 + 0.30 * Math.sin(yrsStep * 0.7 + seed));
-        const rawP = Math.max(0.05, +(adjP * Math.pow(1 + Math.max(0, modYield), yrsStep)).toFixed(2));
-        prices.push(adjP);
-        raw_prices.push(rawP);
+        rawTmp.push(Math.max(0.05, +(cVal * Math.exp(zBlend * sigma)).toFixed(2)));
       }
+    }
+    // Construction strictement monotone des dividendes (paliers annuels à chaque détachement)
+    const backFactors = new Array(n).fill(1.0);
+    if (estDivYield > 0.001) {
+      for (let ex = 52; ex < n; ex += 52) {
+        const yStep = estDivYield * (0.90 + 0.20 * ((ex / 52) % 3) / 2);
+        const keepRatio = 1.0 - Math.min(0.15, yStep);
+        for (let k = 0; k < ex; k++) backFactors[k] *= keepRatio;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      raw_prices.push(rawTmp[i]);
+      prices.push(+(rawTmp[i] * backFactors[i]).toFixed(2));
     }
     const divCount = estDivYield >= 0.01 ? yrs * 2 : 0;
     return {
@@ -2367,50 +2494,63 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   const freq = series.freq || "weekly";
 
   const hasRaw = Array.isArray(series.raw_prices) && series.raw_prices.length === series.dates.length;
-  const srcPrices = (!withDiv && hasRaw) ? series.raw_prices : series.prices;
 
-  // Nettoyage complet avant découpage pour MM50/MM200 & comparaison exacte Avec vs Hors dividendes
-  const fullDates = [], fullPrices = [], fullAdj = [], fullRaw = [], fullMs = [];
+  // Nettoyage complet avant découpage pour MM50/MM200 & capitalisation en avant exacte
+  const fullDates = [], fullAdj = [], fullRaw = [], fullMs = [];
   for (let i = 0; i < series.dates.length; i++) {
-    const p = Number(srcPrices[i]);
     const pa = Number(series.prices[i]);
     const pr = hasRaw ? Number(series.raw_prices[i]) : pa;
     const ms = Date.parse(series.dates[i]);
-    if (!isFinite(p) || p <= 0 || isNaN(ms)) continue;
+    if (!isFinite(pa) || pa <= 0 || !isFinite(pr) || pr <= 0 || isNaN(ms)) continue;
     fullDates.push(series.dates[i]);
-    fullPrices.push(p);
-    fullAdj.push(isFinite(pa) && pa > 0 ? pa : p);
-    fullRaw.push(isFinite(pr) && pr > 0 ? pr : p);
+    fullAdj.push(pa);
+    fullRaw.push(pr);
     fullMs.push(ms);
   }
-  if (fullPrices.length < 10) return null;
+  if (fullAdj.length < 10) return null;
 
   const w50 = freq === "daily" ? 50 : freq === "monthly" ? 3 : 10;
   const w200 = freq === "daily" ? 200 : freq === "monthly" ? 10 : 40;
-  const fullMA50 = computeSMA(fullPrices, w50);
-  const fullMA200 = computeSMA(fullPrices, w200);
+  const fullMA50Adj = computeSMA(fullAdj, w50);
+  const fullMA200Adj = computeSMA(fullAdj, w200);
+  const fullMA50Raw = computeSMA(fullRaw, w50);
+  const fullMA200Raw = computeSMA(fullRaw, w200);
 
   const minMs = startDateStr ? Date.parse(startDateStr) : -Infinity;
-  const cleanDates = [], cleanPrices = [], cleanAdj = [], cleanRaw = [], cleanMs = [], ma50Hist = [], ma200Hist = [];
+  const cleanDates = [], cleanAdj = [], cleanRaw = [], cleanMs = [], ma50Base = [], ma200Base = [];
   for (let i = 0; i < fullDates.length; i++) {
     if (fullMs[i] >= minMs) {
       cleanDates.push(fullDates[i]);
-      cleanPrices.push(fullPrices[i]);
       cleanAdj.push(fullAdj[i]);
       cleanRaw.push(fullRaw[i]);
       cleanMs.push(fullMs[i]);
-      ma50Hist.push(fullMA50[i]);
-      ma200Hist.push(fullMA200[i]);
+      ma50Base.push(withDiv ? fullMA50Adj[i] : fullMA50Raw[i]);
+      ma200Base.push(withDiv ? fullMA200Adj[i] : fullMA200Raw[i]);
     }
   }
-  if (cleanPrices.length < 10) return null;
+  if (cleanAdj.length < 10) return null;
 
-  const n = cleanPrices.length;
+  const n = cleanAdj.length;
   const t0 = cleanMs[0];
   const MS_PER_YEAR = 365.25 * 86400000;
   const tYrs = cleanMs.map(ms => (ms - t0) / MS_PER_YEAR);
   const tSpan = tYrs[n - 1];
   if (tSpan < 0.2) return null;
+
+  // CAPITALISATION EN AVANT (Forward-Compounded Total Return) depuis la date de début t0 :
+  // - À t0 : TR(t0) == Raw(t0) (même point de départ pour les deux courbes)
+  // - À chaque dividende réinvesti : TR(t) = Adj(t) * (Raw(t0) / Adj(t0)) >= Raw(t)
+  // -> La courbe "Avec dividendes" monte PLUS HAUT grâce aux intérêts composés des dividendes !
+  const rawOverAdj0 = (cleanAdj[0] > 0 && cleanRaw[0] > 0) ? (cleanRaw[0] / cleanAdj[0]) : 1.0;
+  const divCumFactor = rawOverAdj0 >= 1.0 ? rawOverAdj0 : 1.0;
+  const cleanTR = cleanAdj.map((pa, i) => {
+    const trVal = pa * divCumFactor;
+    return +Math.max(cleanRaw[i], trVal).toFixed(2);
+  });
+
+  const cleanPrices = withDiv ? cleanTR : cleanRaw;
+  const ma50Hist = ma50Base.map(v => (v !== null && isFinite(v)) ? +(withDiv ? v * divCumFactor : v).toFixed(2) : null);
+  const ma200Hist = ma200Base.map(v => (v !== null && isFinite(v)) ? +(withDiv ? v * divCumFactor : v).toFixed(2) : null);
 
   const fitOLS = (arr) => {
     const yL = arr.map(p => Math.log(p));
@@ -2429,10 +2569,10 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
   };
 
   const { yL: yLog, sl: slope, ic: intercept, my: meanY } = fitOLS(cleanPrices);
-  const adjFit = fitOLS(cleanAdj);
+  const trFit = fitOLS(cleanTR);
   const rawFit = fitOLS(cleanRaw);
-  const divCagrDelta = (Math.exp(adjFit.sl) - 1) - (Math.exp(rawFit.sl) - 1);
-  const hasMeasurableDiv = Math.abs(divCagrDelta) >= 0.0008 || (cleanRaw[0] > 0 && Math.abs(cleanAdj[0] - cleanRaw[0]) / cleanRaw[0] >= 0.005);
+  const divCagrDelta = (Math.exp(trFit.sl) - 1) - (Math.exp(rawFit.sl) - 1);
+  const hasMeasurableDiv = divCumFactor >= 1.005 || Math.abs(divCagrDelta) >= 0.0008;
 
   let ssRes = 0, ssTot = 0;
   const yHat = new Array(n);
@@ -2451,6 +2591,7 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
 
   const lastLogHat = yHat[n - 1];
   const lastPrice = cleanPrices[n - 1];
+  const lastRawPrice = cleanRaw[n - 1];
   const centerNow = Math.exp(lastLogHat);
   const devPct = centerNow > 0 ? (lastPrice - centerNow) / centerNow : 0;
   const zScore = sigma > 1e-9 ? residuals[n - 1] / sigma : 0;
@@ -2487,11 +2628,11 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     dn2.push(+Math.exp(logVal - 2 * sigma).toFixed(2));
   }
 
-  // Calcul de la courbe et enveloppe alternative (Brut si Avec div. activé, Adj si désactivé)
-  // -> Permet de fixer l'échelle Y sur l'UNION des deux séries : quand on active/désactive le toggle,
-  //    le repère Y ne saute plus et c'est bien la courbe & la droite qui basculent visuellement !
-  const altClean = withDiv ? cleanRaw : cleanAdj;
-  const altFit = withDiv ? rawFit : adjFit;
+  // Courbe et enveloppe alternative (Brut si Avec div. activé, TR capitalisé si désactivé)
+  // -> Échelle Y verrouillée sur l'UNION des deux séries : en activant "Avec dividendes",
+  //    la courbe et la droite s'élèvent visuellement AU-DESSUS du cours brut (effet intérêts composés) !
+  const altClean = withDiv ? cleanRaw : cleanTR;
+  const altFit = withDiv ? rawFit : trFit;
   let altSsRes = 0;
   for (let i = 0; i < n; i++) {
     const rAlt = altFit.yL[i] - (altFit.ic + altFit.sl * tYrs[i]);
@@ -2532,6 +2673,8 @@ function computeHibooRegression(series, startDateStr, opts = {}) {
     endDate: cleanDates[n - 1],
     projEndDate: allDates[endIdx],
     lastPrice: +lastPrice.toFixed(2),
+    lastRawPrice: +lastRawPrice.toFixed(2),
+    divCumFactor: +divCumFactor.toFixed(4),
     centerNow: +centerNow.toFixed(2),
     centerEnd: +centerFull[endIdx].toFixed(2),
     proj1y: +proj1y.toFixed(2),
@@ -2838,10 +2981,13 @@ function makeHibooPlugin(reg, wstpTarget = null) {
 
       // 2. Repère WSTP (Wall Street Target Price à +1 an) si activé
       if (wstpTarget && isFinite(wstpTarget) && wstpTarget > 0 && curReg.projSteps > 0 && visMax >= todayIdx) {
+        const divK = (curReg.withDiv && curReg.divCumFactor > 1.001) ? curReg.divCumFactor : 1.0;
+        const wstpPlotVal = wstpTarget * divK;
+        const refRawPrice = curReg.lastRawPrice || curReg.lastPrice;
         const xToday = scales.x.getPixelForValue(todayIdx);
         const yNow = scales.y.getPixelForValue(curReg.lastPrice);
         const xTgt = scales.x.getPixelForValue(lastIdx);
-        const yTgt = scales.y.getPixelForValue(wstpTarget);
+        const yTgt = scales.y.getPixelForValue(wstpPlotVal);
         if (xTgt <= chartArea.right + 2 && yTgt >= chartArea.top - 6 && yTgt <= chartArea.bottom + 6) {
           ctx.beginPath();
           ctx.setLineDash([4, 3]);
@@ -2866,7 +3012,7 @@ function makeHibooPlugin(reg, wstpTarget = null) {
           ctx.lineWidth = 1.1;
           ctx.stroke();
 
-          const upPct = curReg.lastPrice > 0 ? ((wstpTarget - curReg.lastPrice) / curReg.lastPrice) * 100 : 0;
+          const upPct = refRawPrice > 0 ? ((wstpTarget - refRawPrice) / refRawPrice) * 100 : 0;
           const wLbl = `WSTP ${wstpTarget.toFixed(2)} (${upPct >= 0 ? "+" : ""}${upPct.toFixed(1)}%)`;
           ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
           const wTw = ctx.measureText(wLbl).width;
@@ -2986,7 +3132,7 @@ function updateRegLiveKpis(regObj, currency) {
   if (elR2Lbl) elR2Lbl.textContent = r2Lbl;
   if (elProj) elProj.textContent = `${regObj.proj1y.toFixed(2)} ${currency || ""}`;
   if (elProjPct) {
-    elProjPct.textContent = `${fmtPct(regObj.proj1yPct)} vs cours`;
+    elProjPct.textContent = `${fmtPct(regObj.proj1yPct)} vs ${regObj.withDiv && regObj.divCumFactor > 1.005 ? 'val. cap.' : 'cours'}`;
     elProjPct.className = "text-[10px] font-semibold " + (regObj.proj1yPct >= 0 ? "text-emerald-300" : "text-rose-300");
   }
   if (elPer) {
@@ -3144,7 +3290,8 @@ function applyRegViewport(chart, reg, newMin, newMax) {
     activeRegZoom = { minIdx: Math.round(lo), maxIdx: Math.round(hi) };
   }
   const activeReg = recomputeSyncOverlayOnViewport(chart, reg, lo, hi);
-  const wstpTgt = activeRegShowWstp ? activeRegWstpRef : null;
+  const wstpRawTgt = activeRegShowWstp ? activeRegWstpRef : null;
+  const wstpTgt = (wstpRawTgt && activeReg.withDiv && activeReg.divCumFactor > 1.001) ? wstpRawTgt * activeReg.divCumFactor : wstpRawTgt;
   const { yMin, yMax } = getVisibleYBounds(activeReg, lo, hi, wstpTgt);
   chart.options.scales.x.min = Math.round(lo);
   chart.options.scales.x.max = Math.round(hi);
@@ -3431,6 +3578,8 @@ function toggleRegOption(optKey, checked) {
     activeShowPotentialInfo = !activeShowPotentialInfo;
   } else if (optKey === "fullscreen") {
     activeRegFullscreen = !activeRegFullscreen;
+  } else if (optKey === "fsSide") {
+    activeRegFsShowSide = !activeRegFsShowSide;
   }
   renderStockModal();
 }
@@ -3638,7 +3787,10 @@ function renderStockModal() {
   if (!activeModalStock) return;
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
-  if (panelEl) panelEl.classList.toggle("modal-wide", activeModalTab === "regression" || activeModalTab === "buybacks");
+  if (panelEl) {
+    panelEl.classList.toggle("modal-wide", activeModalTab === "regression" || activeModalTab === "buybacks");
+    panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
+  }
   const { source, ticker } = activeModalStock;
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return closeStockModal();
@@ -3786,10 +3938,11 @@ function renderStockModal() {
         divNoteHtml = `<span class="text-sky-300">⏳ Chargement de l'historique officiel des dividendes...</span>`;
       } else if (reg.hasMeasurableDiv) {
         const boostStr = `${reg.divCagrDelta >= 0 ? "+" : ""}${(reg.divCagrDelta * 100).toFixed(2).replace(".", ",")} %/an`;
+        const cumMultStr = `×${reg.divCumFactor.toFixed(2).replace(".", ",")}`;
         const srcStr = reg.divSources && reg.divSources.length ? ` • ${reg.divSources.join(" + ")}` : "";
         divNoteHtml = activeRegWithDiv
-          ? `<span class="text-emerald-300">💰 ${reg.divCount > 1 ? reg.divCount + " div. réinvestis" : "Div. réinvestis"} (${boostStr}${srcStr})</span>`
-          : `<span class="text-slate-400">Cours brut hors div. (impact : <b class="text-slate-200">${boostStr}</b>)</span>`;
+          ? `<span class="text-emerald-300">💰 ${reg.divCount > 1 ? reg.divCount + " div." : "Div."} réinvestis (${boostStr} • Effet composé ${cumMultStr} → <b>${reg.lastPrice.toFixed(2)}</b> vs brut ${reg.lastRawPrice.toFixed(2)}${srcStr})</span>`
+          : `<span class="text-slate-400">Cours brut hors div. (${reg.lastRawPrice.toFixed(2)} ${item.currency} • div. réinvestis : <b class="text-emerald-300">${boostStr} / ${cumMultStr}</b>)</span>`;
       } else {
         divNoteHtml = `<span class="text-slate-400">ℹ️ Aucun dividende significatif versé sur la période</span>`;
       }
@@ -3810,96 +3963,107 @@ function renderStockModal() {
     const fmtPerCell = v => (v !== null && v !== undefined && isFinite(v)) ? Math.round(Number(v)) + "x" : "—";
     const upsVal = cons.upside_pct;
     const upsCls = upsVal === null ? "text-slate-400" : upsVal >= 0.15 ? "text-emerald-300" : upsVal >= 0 ? "text-sky-300" : "text-rose-300";
+    const fsWithSplit = activeRegFullscreen && activeRegFsShowSide;
+    const fsChartOnly = activeRegFullscreen && !activeRegFsShowSide;
 
     bodyHtml = `
-      <!-- CONTRÔLE HORIZON & DATE DE DÉBUT (EFFET DE BORD) -->
-      <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-        <div class="flex items-center gap-1.5">
-          <span class="text-slate-400">📅 Début :</span>
-          <input type="date" value="${reg ? reg.startDate : (activeRegStartDate || '')}" min="${minDate}" max="${maxStartDate}" onchange="onRegStartDateChange(this.value)" class="px-2 py-1 text-[11px] font-semibold" />
-        </div>
-        <div class="flex gap-1 bg-slate-950 p-0.5 rounded-lg text-[10px]">
-          ${[["3y","3A"],["5y","5A"],["10y","10A"],["max","Max"]].map(([k, lbl]) => `
-            <button onclick="setRegHorizonPreset('${k}')" class="px-2 py-1 rounded-md font-bold ${activeRegHorizon===k?'bg-[#EF5350] text-white':'text-slate-400'}">${lbl}</button>
-          `).join("")}
-        </div>
-      </div>
-
       ${reg ? `
-        <!-- 4 KPIs DE DÉCISION -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
-          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
-            <div class="text-[10px] text-slate-400">Écart / Centrale</div>
-            <div id="kpiRegDev" class="text-sm font-extrabold ${zCol} mt-0.5">${fmtPct(reg.devPct)}</div>
-            <div id="kpiRegZ" class="text-[10px] font-bold ${zCol}">${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}</div>
-          </div>
-          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
-            <div class="text-[10px] text-slate-400">CAGR théorique</div>
-            <div id="kpiRegCagr" class="text-sm font-extrabold text-white mt-0.5">${fmtPct(reg.cagr)}/an</div>
-            <div class="text-[10px] text-slate-400">${activeRegWithDiv ? "avec div. (Adj)" : "hors div. (Brut)"}</div>
-          </div>
-          <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
-            <div class="text-[10px] text-slate-400">Fiabilité R²</div>
-            <div id="kpiRegR2" class="text-sm font-extrabold ${r2Col} mt-0.5">${r2Pct.toFixed(1).replace(".",",")} %</div>
-            <div id="kpiRegR2Lbl" class="text-[10px] text-slate-400">${r2Lbl}</div>
-          </div>
-          <div class="bg-slate-900/85 border border-rose-500/30 rounded-xl p-2">
-            <div class="text-[10px] text-slate-400">Cible +1 an</div>
-            <div id="kpiRegProj" class="text-sm font-extrabold text-rose-300 mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
-            <div id="kpiRegProjPct" class="text-[10px] font-semibold ${reg.proj1yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj1yPct)} vs cours</div>
-          </div>
-        </div>
+        <!-- ESPACE DE TRAVAIL RESPONSIVE : PORTRAIT (EMPILÉ), DESKTOP (2 COL), PAYSAGE MOBILE (GRAPHE PLEIN HAUTEUR GAUCHE + VOLET DROITE) -->
+        <div class="${fsWithSplit ? 'reg-fs-split' : 'reg-workspace-grid'}">
 
-        <!-- GRILLE RESPONSIVE HIBOO : 2 COLONNES SUR DESKTOP ET MOBILE PAYSAGE, EMPILÉ EN PORTRAIT -->
-        <div class="landscape-reg-grid">
+          <!-- 4 KPIs DE DÉCISION (AU-DESSUS EN PORTRAIT/DESKTOP, EN HAUT DU VOLET DROIT EN MODE PAYSAGE) -->
+          <div class="reg-area-kpis grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
+            <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
+              <div class="text-[10px] text-slate-400">Écart / Centrale</div>
+              <div id="kpiRegDev" class="text-sm font-extrabold ${zCol} mt-0.5">${fmtPct(reg.devPct)}</div>
+              <div id="kpiRegZ" class="text-[10px] font-bold ${zCol}">${z > 0 ? "+" : ""}${z.toFixed(2)} σ • ${zLbl}</div>
+            </div>
+            <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
+              <div class="text-[10px] text-slate-400">CAGR théorique</div>
+              <div id="kpiRegCagr" class="text-sm font-extrabold text-white mt-0.5">${fmtPct(reg.cagr)}/an</div>
+              <div class="text-[10px] text-slate-400">${activeRegWithDiv ? "div. réinvestis" : "hors div. (Brut)"}</div>
+            </div>
+            <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2">
+              <div class="text-[10px] text-slate-400">Fiabilité R²</div>
+              <div id="kpiRegR2" class="text-sm font-extrabold ${r2Col} mt-0.5">${r2Pct.toFixed(1).replace(".",",")} %</div>
+              <div id="kpiRegR2Lbl" class="text-[10px] text-slate-400">${r2Lbl}</div>
+            </div>
+            <div class="bg-slate-900/85 border border-rose-500/30 rounded-xl p-2">
+              <div class="text-[10px] text-slate-400">Cible +1 an</div>
+              <div id="kpiRegProj" class="text-sm font-extrabold text-rose-300 mt-0.5">${reg.proj1y.toFixed(2)} ${item.currency}</div>
+              <div id="kpiRegProjPct" class="text-[10px] font-semibold ${reg.proj1yPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(reg.proj1yPct)} vs ${activeRegWithDiv && reg.divCumFactor > 1.005 ? 'val. cap.' : 'cours'}</div>
+            </div>
+          </div>
 
-          <!-- COLONNE GAUCHE : GRAPHIQUE DROITE HIBOO + PROFONDEUR + SYNCHRO -->
-          <div class="${activeRegFullscreen ? 'reg-fullscreen-card' : 'glass-card p-3.5 border border-slate-700/70 shadow-lg'} space-y-2.5">
-            <!-- BARRE HORIZONTALE : TITRE À GAUCHE + 4 TOGGLES FONCTIONNELS À DROITE -->
-            <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-800/90">
-              <div class="text-sm font-bold text-white tracking-tight">Droite de régression</div>
-              <div class="flex items-center gap-2.5 flex-wrap text-[11px] font-medium text-slate-300">
-                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+          <!-- COLONNE GAUCHE : VISUEL DROITE HIBOO (AVEC 3A/5A/10A/MAX INTÉGRÉ DIRECTEMENT SUR LE VISUEL) -->
+          <div class="reg-area-chart ${fsChartOnly ? 'reg-fullscreen-card' : 'glass-card p-3.5 border border-slate-700/70 shadow-lg'} space-y-2">
+            <!-- LIGNE 1 DU VISUEL : TITRE + DURÉES 3A/5A/10A/MAX + DATE DÉBUT + ZOOM / PLEIN ÉCRAN -->
+            <div class="flex items-center justify-between gap-2 flex-wrap pb-1.5 border-b border-slate-800/90">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs sm:text-sm font-bold text-white tracking-tight">Droite de régression</span>
+                <!-- CHOIX DE DURÉE 3A / 5A / 10A / MAX DIRECTEMENT SUR LE VISUEL -->
+                <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                  ${[["3y","3A"],["5y","5A"],["10y","10A"],["max","Max"]].map(([k, lbl]) => `
+                    <button type="button" onclick="setRegHorizonPreset('${k}')" class="px-2 py-0.5 rounded-md font-bold transition ${activeRegHorizon===k?'bg-[#EF5350] text-white':'text-slate-400 hover:text-slate-200'}">${lbl}</button>
+                  `).join("")}
+                </div>
+                <div class="inline-flex items-center gap-1 text-[10px]">
+                  <span class="text-slate-400">📅</span>
+                  <input type="date" value="${reg.startDate}" min="${minDate}" max="${maxStartDate}" onchange="onRegStartDateChange(this.value)" class="px-1.5 py-0.5 text-[10px] font-semibold" />
+                </div>
+              </div>
+              <div class="flex items-center gap-1 text-[10px]">
+                <span id="regZoomStatus" class="hidden px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/30"></span>
+                <button type="button" onclick="stepRegZoom(1)" title="Zoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">＋</button>
+                <button type="button" onclick="stepRegZoom(-1)" title="Dézoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">－</button>
+                <button id="regResetZoomBtn" type="button" onclick="resetRegZoom()" class="hidden px-1.5 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold border border-rose-500/30">↺</button>
+                ${activeRegFullscreen ? `
+                  <button type="button" onclick="toggleRegOption('fsSide')" title="Afficher / masquer le volet droit" class="px-2 py-0.5 rounded-md ${activeRegFsShowSide ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'} font-bold">◧ Volet</button>
+                ` : ""}
+                <button type="button" onclick="toggleRegOption('fullscreen')" title="${activeRegFullscreen ? 'Quitter le plein écran' : 'Plein écran'}" class="px-2 py-0.5 rounded-md ${activeRegFullscreen ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'} font-bold">${activeRegFullscreen ? '✕' : '⛶'}</button>
+              </div>
+            </div>
+
+            <!-- LIGNE 2 DU VISUEL : 4 TOGGLES FONCTIONNELS + STATUT DIVIDENDES -->
+            <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-medium text-slate-300">
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none">
                   <span class="hiboo-switch">
                     <input type="checkbox" ${activeRegWithDiv ? "checked" : ""} onchange="toggleRegOption('div', this.checked)" />
                     <span class="hiboo-slider"></span>
                   </span>
-                  <span>Avec dividendes</span>
+                  <span>Avec div.</span>
                 </label>
-                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none">
                   <span class="hiboo-switch">
                     <input type="checkbox" ${activeRegShowMA ? "checked" : ""} onchange="toggleRegOption('ma', this.checked)" />
                     <span class="hiboo-slider"></span>
                   </span>
-                  <span>Moy. mobiles</span>
+                  <span>MM</span>
                 </label>
-                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none">
                   <span class="hiboo-switch">
                     <input type="checkbox" ${activeRegProj1Y ? "checked" : ""} onchange="toggleRegOption('proj', this.checked)" />
                     <span class="hiboo-slider"></span>
                   </span>
-                  <span>Proj. (+1 an)</span>
+                  <span>Proj. +1a</span>
                 </label>
-                <label class="inline-flex items-center gap-1.5 ${hasWstpTarget ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'} select-none" title="Wall Street Target Price (objectif consensus à 12 mois)">
+                <label class="inline-flex items-center gap-1 ${hasWstpTarget ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'} select-none" title="Wall Street Target Price (objectif consensus 12 mois)">
                   <span class="hiboo-switch">
                     <input type="checkbox" ${activeRegShowWstp && hasWstpTarget ? "checked" : ""} ${hasWstpTarget ? "" : "disabled"} onchange="toggleRegOption('wstp', this.checked)" />
                     <span class="hiboo-slider"></span>
                   </span>
                   <span>WSTP</span>
                 </label>
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none" title="Recalculer automatiquement la droite sur la fenêtre zoomée">
+                  <span class="hiboo-switch">
+                    <input type="checkbox" ${activeRegSyncPeriod ? "checked" : ""} onchange="toggleRegOption('sync', this.checked)" />
+                    <span class="hiboo-slider"></span>
+                  </span>
+                  <span>Sync</span>
+                </label>
               </div>
-            </div>
-
-            <!-- STATUT DIVIDENDES + CONTRÔLES ZOOM RAPIDES -->
-            <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
-              <div>${divNoteHtml}</div>
-              <div class="flex items-center gap-1">
-                <span id="regZoomStatus" class="hidden px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/30"></span>
-                <button type="button" onclick="stepRegZoom(1)" title="Zoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">＋</button>
-                <button type="button" onclick="stepRegZoom(-1)" title="Dézoomer" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold border border-slate-700">－</button>
-                <button id="regResetZoomBtn" type="button" onclick="resetRegZoom()" class="hidden px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold border border-rose-500/30">↺ Reset</button>
-                <button type="button" onclick="toggleRegOption('fullscreen')" title="${activeRegFullscreen ? 'Quitter le plein écran' : 'Afficher le graphique en plein écran (idéal en mode paysage)'}" class="px-2 py-0.5 rounded-md ${activeRegFullscreen ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'} font-bold">${activeRegFullscreen ? '✕ Quitter' : '⛶'}</button>
-              </div>
+              <div class="text-[10px]">${divNoteHtml}</div>
             </div>
 
             <!-- CANEVAS LOGARITHMIQUE INTERACTIF -->
@@ -3908,45 +4072,38 @@ function renderStockModal() {
             </div>
 
             ${(activeRegShowMA || reg.hasMeasurableDiv) ? `
-              <div class="flex items-center gap-3 flex-wrap text-[10px] text-slate-300 px-1">
-                ${reg.hasMeasurableDiv ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3.5 border-t border-dashed border-amber-400/70"></span> ${activeRegWithDiv ? "Réf. cours brut (hors div.)" : "Réf. avec div. réinvestis"}</span>` : ""}
-                ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#F59E0B]"></span> MM50 (${reg.freq === "weekly" ? "10 sem." : "50j"})</span>` : ""}
-                ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#818CF8]"></span> MM200 (${reg.freq === "weekly" ? "40 sem." : "200j"})</span>` : ""}
-              </div>
-            ` : ""}
-
-            <!-- PIED DE GRAPHIQUE + GESTES -->
-            <div class="pt-0.5 flex items-center justify-between gap-2 flex-wrap text-[10.5px]">
-              <div id="regPeriodFooter" class="font-medium text-slate-300">
-                Période : ${fmtDateLongFr(reg.startDate)} - ${fmtDateLongFr(reg.endDate)}${reg.projSteps > 0 ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
-              </div>
-              <div class="text-[10px] text-slate-400">🤏 Pincer : zoom • Glisser • Double-tap : valeurs</div>
-            </div>
-
-            <!-- BANDEAU PROFONDEUR HISTORIQUE (FAÇON HIBOO) -->
-            <div class="text-[10.5px] px-3 py-2 rounded-xl border ${depthCls} leading-snug">
-              ${depthMeta.icon} ${depthMeta.text}
-            </div>
-
-            <!-- TOGGLE SYNCHRONISER LE CALCUL AVEC LA PÉRIODE ZOOMÉE -->
-            <div class="pt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-300">
-              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
-                <span class="hiboo-switch">
-                  <input type="checkbox" ${activeRegSyncPeriod ? "checked" : ""} onchange="toggleRegOption('sync', this.checked)" />
-                  <span class="hiboo-slider"></span>
+              <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-300 px-1">
+                <div class="flex items-center gap-3 flex-wrap">
+                  ${reg.hasMeasurableDiv ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3.5 border-t border-dashed border-amber-400/75"></span> ${activeRegWithDiv ? "Réf. cours brut (hors div.)" : "Réf. avec div. réinvestis (composés)"}</span>` : ""}
+                  ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#F59E0B]"></span> MM50</span>` : ""}
+                  ${activeRegShowMA ? `<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-0.5 bg-[#818CF8]"></span> MM200</span>` : ""}
+                </div>
+                <span id="regPeriodFooter" class="text-[10px] text-slate-400">
+                  ${fmtDateLongFr(reg.startDate)} – ${fmtDateLongFr(reg.endDate)}${reg.projSteps > 0 ? ` (proj. ${fmtDateLongFr(reg.projEndDate)})` : ""}
                 </span>
-                <span>Synchroniser le calcul de la droite avec la période</span>
-              </label>
+              </div>
+            ` : `
+              <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] px-1">
+                <span id="regPeriodFooter" class="font-medium text-slate-300">
+                  Période : ${fmtDateLongFr(reg.startDate)} – ${fmtDateLongFr(reg.endDate)}${reg.projSteps > 0 ? ` <span class="text-slate-400">(proj. ${fmtDateLongFr(reg.projEndDate)})</span>` : ""}
+                </span>
+                <span class="text-slate-400">🤏 Pincer : zoom • Double-tap : valeurs</span>
+              </div>
+            `}
+
+            <!-- BANDEAU PROFONDEUR HISTORIQUE (MASQUÉ DANS LE GRAPHE EN PAYSAGE MOBILE ET DÉPORTÉ DANS LE VOLET DROIT) -->
+            <div class="reg-landscape-hide-in-chart text-[10.5px] px-3 py-2 rounded-xl border ${depthCls} leading-snug">
+              ${depthMeta.icon} ${depthMeta.text}
             </div>
           </div>
 
-          <!-- COLONNE DROITE : QUALITÉ + POTENTIEL + CONSENSUS 3 ANS + OBJECTIFS -->
-          <div class="space-y-3">
+          <!-- COLONNE DROITE : VOLET INFÉRIEUR INTÉGRÉ À DROITE (QUALITÉ + POTENTIEL + CONSENSUS 3 ANS + OBJECTIFS) -->
+          <div class="reg-area-side space-y-2.5">
 
             <!-- 1. JAUGES QUALITÉ DE L'EXPLOITATION & POTENTIEL DE L'ACTION -->
-            <div class="glass-card p-3.5 border border-slate-700/70 space-y-3.5">
+            <div class="glass-card p-3 border border-slate-700/70 space-y-3">
               <!-- Qualité de l'exploitation -->
-              <div class="space-y-1.5">
+              <div class="space-y-1">
                 <div class="flex items-center justify-between text-xs">
                   <div class="flex items-center gap-1.5 font-bold text-white">
                     <span>Qualité de l'exploitation</span>
@@ -3960,7 +4117,7 @@ function renderStockModal() {
                   </div>
                 </div>
                 ${activeShowQualityInfo ? `
-                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1 text-[10px]">
+                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2 space-y-1 text-[10px]">
                     ${qual.pillars.map(pl => `
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-slate-300">${pl.name} <span class="text-slate-500">(${pl.meas})</span></span>
@@ -3972,7 +4129,7 @@ function renderStockModal() {
               </div>
 
               <!-- Potentiel de l'action -->
-              <div class="space-y-1.5 pt-2 border-t border-slate-800/80">
+              <div class="space-y-1 pt-2 border-t border-slate-800/80">
                 <div class="flex items-center justify-between text-xs">
                   <div class="flex items-center gap-1.5 font-bold text-white">
                     <span>Potentiel de l'action</span>
@@ -3986,7 +4143,7 @@ function renderStockModal() {
                   </div>
                 </div>
                 ${activeShowPotentialInfo ? `
-                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1 text-[10px]">
+                  <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2 space-y-1 text-[10px]">
                     ${pot.pillars.map(pl => `
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-slate-300">${pl.name} <span class="text-slate-500">(${pl.meas})</span></span>
@@ -3999,36 +4156,36 @@ function renderStockModal() {
             </div>
 
             <!-- 2. TABLEAU CONSENSUS 3 ANS (BNPA / PROGRESSION / PER) -->
-            <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
+            <div class="glass-card p-3 border border-slate-700/70 space-y-2">
               <div class="flex items-center justify-between">
-                <div class="text-sm font-bold text-white">Consensus</div>
+                <div class="text-xs sm:text-sm font-bold text-white">Consensus</div>
                 <span class="text-[10px] text-slate-400">
-                  ${cons.analyst_count ? `${cons.analyst_count} analystes` : (cons.needsBotRefresh ? "⏳ MAJ bot v3.6 requise" : "Couverture limitée")}
+                  ${cons.analyst_count ? `${cons.analyst_count} analystes` : (cons.needsBotRefresh ? "⏳ MAJ bot requise" : "Couverture limitée")}
                 </span>
               </div>
 
               <div class="overflow-hidden rounded-xl border border-slate-800">
-                <table class="w-full text-center border-collapse text-[11px]">
+                <table class="w-full text-center border-collapse text-[10.5px]">
                   <thead>
                     <tr>
-                      <th class="py-2 px-2 bg-slate-900 text-slate-400 font-semibold text-left">${item.currency}</th>
+                      <th class="py-1.5 px-2 bg-slate-900 text-slate-400 font-semibold text-left">${item.currency}</th>
                       ${cons.years.map((yr, idx) => `
-                        <th class="py-2 px-2 font-bold text-white ${idx === 0 ? 'bg-sky-700/80' : 'bg-sky-600/85'}">${yr}${idx > 0 ? '<span class="text-[9px] font-normal opacity-80">e</span>' : ''}</th>
+                        <th class="py-1.5 px-2 font-bold text-white ${idx === 0 ? 'bg-sky-700/80' : 'bg-sky-600/85'}">${yr}${idx > 0 ? '<span class="text-[9px] font-normal opacity-80">e</span>' : ''}</th>
                       `).join("")}
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-800">
                     <tr>
-                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">BNPA</td>
-                      ${cons.eps.map(v => `<td class="py-2 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtEpsCell(v)}</td>`).join("")}
+                      <td class="py-1.5 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">BNPA</td>
+                      ${cons.eps.map(v => `<td class="py-1.5 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtEpsCell(v)}</td>`).join("")}
                     </tr>
                     <tr>
-                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">Progression</td>
-                      ${cons.growth_pct.map((v, idx) => `<td class="py-2 px-2 bg-slate-900/25">${idx === 0 ? '<span class="text-slate-600">—</span>' : fmtGrowthCell(v)}</td>`).join("")}
+                      <td class="py-1.5 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">Progression</td>
+                      ${cons.growth_pct.map((v, idx) => `<td class="py-1.5 px-2 bg-slate-900/25">${idx === 0 ? '<span class="text-slate-600">—</span>' : fmtGrowthCell(v)}</td>`).join("")}
                     </tr>
                     <tr>
-                      <td class="py-2 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">PER</td>
-                      ${cons.per.map(v => `<td class="py-2 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtPerCell(v)}</td>`).join("")}
+                      <td class="py-1.5 px-2 bg-slate-900/95 text-slate-200 font-bold text-left">PER</td>
+                      ${cons.per.map(v => `<td class="py-1.5 px-2 bg-slate-900/40 text-slate-100 font-semibold">${fmtPerCell(v)}</td>`).join("")}
                     </tr>
                   </tbody>
                 </table>
@@ -4036,21 +4193,26 @@ function renderStockModal() {
 
               <!-- 3. CARTES OBJECTIF DU COURS DU CONSENSUS & PERFORMANCE POTENTIELLE -->
               <div class="grid grid-cols-2 gap-2 pt-0.5">
-                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between">
-                  <div class="text-[10px] text-slate-400 leading-tight">Objectif du cours du consensus</div>
-                  <div class="text-base font-extrabold text-white mt-1.5">
-                    ${cons.target_mean ? fmtNum(cons.target_mean, 2) + ' <span class="text-[10px] font-semibold text-slate-400">' + item.currency + '</span>' : "—"}
+                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2 flex flex-col justify-between">
+                  <div class="text-[9.5px] text-slate-400 leading-tight">Objectif du cours du consensus</div>
+                  <div class="text-sm font-extrabold text-white mt-1">
+                    ${cons.target_mean ? fmtNum(cons.target_mean, 2) + ' <span class="text-[9.5px] font-semibold text-slate-400">' + item.currency + '</span>' : "—"}
                   </div>
-                  ${cons.target_low && cons.target_high ? `<div class="text-[9.5px] text-slate-500 mt-0.5">${fmtNum(cons.target_low,0)} – ${fmtNum(cons.target_high,0)}</div>` : ""}
+                  ${cons.target_low && cons.target_high ? `<div class="text-[9px] text-slate-500 mt-0.5">${fmtNum(cons.target_low,0)} – ${fmtNum(cons.target_high,0)}</div>` : ""}
                 </div>
-                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between">
-                  <div class="text-[10px] text-slate-400 leading-tight">Performance si le cours rejoint l'objectif</div>
-                  <div class="text-base font-extrabold ${upsCls} mt-1.5">
+                <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2 flex flex-col justify-between">
+                  <div class="text-[9.5px] text-slate-400 leading-tight">Performance si le cours rejoint l'objectif</div>
+                  <div class="text-sm font-extrabold ${upsCls} mt-1">
                     ${upsVal !== null ? fmtPct(upsVal) : "—"}
                   </div>
-                  <div class="text-[9.5px] text-slate-500 mt-0.5">${cons.analyst_count ? `Base ${cons.analyst_count} avis` : "Horizon 12 mois"}</div>
+                  <div class="text-[9px] text-slate-500 mt-0.5">${cons.analyst_count ? `Base ${cons.analyst_count} avis` : "Horizon 12 mois"}</div>
                 </div>
               </div>
+            </div>
+
+            <!-- BANDEAU PROFONDEUR HISTORIQUE (AFFICHE DANS LE VOLET DROIT EN PAYSAGE MOBILE) -->
+            <div class="reg-landscape-side-extras hidden text-[10px] px-2.5 py-2 rounded-xl border ${depthCls} leading-snug">
+              ${depthMeta.icon} ${depthMeta.text}
             </div>
 
           </div>
@@ -4372,13 +4534,14 @@ function renderStockModal() {
   }
 
   document.getElementById("stockModalContent").innerHTML = `
-    <div class="flex items-start justify-between gap-2">
-      <div class="flex items-center gap-3 min-w-0">
-        ${renderLogoBadge(item.ticker, item.name, "w-11 h-11")}
+    <div class="modal-landscape-topbar flex items-start justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        ${renderLogoBadge(item.ticker, item.name, "w-9 h-9 md:w-11 md:h-11")}
         <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <h2 class="text-lg font-extrabold text-white">${item.name}</h2>
-          <span class="text-xs font-mono px-2 py-0.5 rounded-lg bg-slate-800 text-emerald-300">${item.ticker}</span>
+          <h2 class="text-base md:text-lg font-extrabold text-white truncate">${item.name}</h2>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-lg bg-slate-800 text-emerald-300">${item.ticker}</span>
+          <span class="modal-landscape-price-inline hidden items-center gap-1 text-xs font-extrabold text-sky-300 bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-700">${item.price > 0 ? fmtNum(item.price) + " " + item.currency : "Non coté"}</span>
         </div>
         <p class="modal-landscape-sub text-[11px] text-slate-400 mt-0.5">${item.env} • ${item.sector} • ${item.cycle}</p>
         <p class="modal-landscape-sub text-[11px] text-slate-500">${item.profile} • ${item.lynch}</p>
@@ -4408,7 +4571,7 @@ function renderStockModal() {
         </div>
       </div>
     </div>
-    ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
+    ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
     <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-6 gap-1 bg-slate-900 p-1 rounded-xl text-[11px] font-bold">
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quantitatif</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
@@ -4447,7 +4610,8 @@ function renderStockModal() {
       const initMin = (activeRegZoom && activeRegZoom.minIdx >= 0 && activeRegZoom.minIdx < lastIdx) ? activeRegZoom.minIdx : 0;
       const initMax = (activeRegZoom && activeRegZoom.maxIdx > initMin && activeRegZoom.maxIdx <= lastIdx) ? activeRegZoom.maxIdx : lastIdx;
       const wstpActive = activeRegShowWstp ? wstpTarget : null;
-      const { yMin, yMax } = getVisibleYBounds(reg, initMin, initMax, wstpActive);
+      const wstpPlotInit = (wstpActive && reg.withDiv && reg.divCumFactor > 1.001) ? wstpActive * reg.divCumFactor : wstpActive;
+      const { yMin, yMax } = getVisibleYBounds(reg, initMin, initMax, wstpPlotInit);
 
       const datasets = [
         { _hibooKey: "up2", label: "+2σ", data: reg.up2, borderColor: "rgba(148, 163, 184, 0.50)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, pointHoverRadius: 3 },
@@ -4462,7 +4626,7 @@ function renderStockModal() {
         ] : []),
         ...(reg.hasMeasurableDiv ? [{
           _hibooKey: "altPrice",
-          label: activeRegWithDiv ? "Réf. hors div." : "Réf. avec div.",
+          label: activeRegWithDiv ? "Réf. cours brut (hors div.)" : "Réf. avec div. réinvestis",
           data: reg.altPrices,
           borderColor: "rgba(251, 191, 36, 0.36)",
           borderDash: [4, 4],
@@ -4870,15 +5034,38 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+function syncLandscapeClass() {
+  const isLand = (window.innerWidth > window.innerHeight) && (window.innerHeight <= 600) && (window.innerWidth <= 1100);
+  const changed = document.documentElement.classList.contains("mobile-landscape-mode") !== isLand;
+  document.documentElement.classList.toggle("mobile-landscape-mode", isLand);
+  return changed;
+}
+
 let _orientTimer = null;
+let _orientTimer2 = null;
 const handleViewportRotate = () => {
+  const layoutChanged = syncLandscapeClass();
   clearTimeout(_orientTimer);
+  clearTimeout(_orientTimer2);
   _orientTimer = setTimeout(() => {
+    syncLandscapeClass();
+    if (layoutChanged && activeModalStock && activeModalTab === "regression") {
+      renderStockModal();
+    } else {
+      activeCharts.forEach(c => { try { c.resize(); } catch (e) {} });
+    }
+  }, 180);
+  _orientTimer2 = setTimeout(() => {
+    syncLandscapeClass();
     activeCharts.forEach(c => { try { c.resize(); } catch (e) {} });
-  }, 160);
+  }, 420);
 };
 window.addEventListener("orientationchange", handleViewportRotate);
 window.addEventListener("resize", handleViewportRotate);
+if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
+  window.screen.orientation.addEventListener("change", handleViewportRotate);
+}
+syncLandscapeClass();
 
 loadLocalState();
 render();
