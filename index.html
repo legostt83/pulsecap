@@ -1281,8 +1281,11 @@ async function fetchLiveQuoteAndChart(yahooSym) {
 async function fetchMarketData(manual = false) {
   const badge = document.getElementById("syncBadge");
   if (manual && badge) badge.textContent = "⏳ Synchronisation en cours...";
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
   try {
-    const resp = await fetch("./market_data.json?t=" + Date.now(), { cache: "no-store" });
+    const resp = await fetch("./market_data.json?t=" + Date.now(), { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+    if (timer) clearTimeout(timer);
     if (!resp.ok) throw new Error("HTTP " + resp.status);
     const md = await resp.json();
     marketCache = md;
@@ -1309,7 +1312,8 @@ async function fetchMarketData(manual = false) {
     if (manual) showToast("✅ Cours synchronisés !");
     render();
   } catch (err) {
-    badge.innerHTML = `<span class="text-amber-300">⚡ Hors-ligne</span> • Données embarquées`;
+    if (timer) clearTimeout(timer);
+    if (badge) badge.innerHTML = `<span class="text-amber-300">⚡ Hors-ligne</span> • Données embarquées`;
     render();
   }
 }
@@ -2360,7 +2364,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               </div>
             </div>
           `;
-        }).join("") : '<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.7.</p>'}
+        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.7.</p>`}
       </div>
     </section>
 
@@ -9771,9 +9775,10 @@ window.addEventListener("keydown", (e) => {
     closeCompareModal();
     return;
   }
-  if (e.key === "Escape" && (activeQuantExpand || activeBbExpand)) {
+  if (e.key === "Escape" && (activeQuantExpand || activeBbExpand || activeValExpand)) {
     activeQuantExpand = null;
     activeBbExpand = null;
+    activeValExpand = null;
     renderStockModal();
     return;
   }
@@ -9826,9 +9831,15 @@ if (window.screen && window.screen.orientation && window.screen.orientation.addE
 }
 syncLandscapeClass();
 
-loadLocalState();
-render();
-fetchMarketData(false);
+try {
+  loadLocalState();
+  render();
+  fetchMarketData(false);
+} catch (bootErr) {
+  console.error("PulseCap boot error:", bootErr);
+  const b = document.getElementById("syncBadge");
+  if (b) b.innerHTML = `<span class="text-rose-400">⚠️ Erreur démarrage :</span> ${String(bootErr && bootErr.message || bootErr)}`;
+}
 </script>
 </body>
 </html>
