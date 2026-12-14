@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.3 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.4 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -404,6 +404,189 @@
     html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-landscape-side-extras {
       display: block !important;
     }
+    /* ======================================================================
+       PRIX JUSTE (STYLE BAGGR) — WORKSPACE 2 COLONNES, JAUGE & MODE PAYSAGE ⛶
+       ====================================================================== */
+    .fv-workspace-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+      align-items: start;
+    }
+    .fv-area-main { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+    .fv-area-side { min-width: 0; display: flex; flex-direction: column; gap: 0.65rem; }
+    @media (min-width: 768px) {
+      .fv-workspace-grid {
+        grid-template-columns: minmax(0, 7.2fr) minmax(0, 4.8fr);
+      }
+    }
+    .fv-fs-overlay {
+      position: fixed !important;
+      z-index: 80 !important;
+      background: #0B1020 !important;
+      display: grid !important;
+      grid-template-rows: auto minmax(0, 1fr) !important;
+      grid-template-columns: minmax(0, 2.25fr) minmax(0, 1.05fr) !important;
+      grid-template-areas:
+        "toolbar toolbar"
+        "main side" !important;
+      gap: 6px !important;
+      padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) !important;
+      overflow: hidden !important;
+    }
+    .fv-fs-overlay.reg-fs-no-side {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-areas:
+        "toolbar"
+        "main" !important;
+    }
+    .fv-fs-overlay.reg-fs-native {
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+    }
+    .fv-fs-overlay.reg-fs-forced-rotate {
+      top: 50% !important;
+      left: 50% !important;
+      width: 100dvh !important;
+      height: 100dvw !important;
+      transform: translate(-50%, -50%) rotate(90deg) !important;
+      transform-origin: center center !important;
+      padding: max(5px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-top)) !important;
+    }
+    .fv-fs-overlay .fv-area-main {
+      grid-area: main;
+      height: 100% !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      overflow: hidden !important;
+    }
+    .fv-fs-overlay .fv-chart-card {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      padding: 8px 10px !important;
+      gap: 5px !important;
+      overflow: hidden !important;
+    }
+    .fv-fs-overlay .fv-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    .fv-fs-overlay .fv-matrix-wrap {
+      flex: 1 1 auto !important;
+      overflow: auto !important;
+    }
+    .fv-fs-overlay .fv-area-side {
+      grid-area: side;
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+      gap: 6px !important;
+      padding-right: 2px;
+    }
+    .fv-fs-overlay .fv-area-side .glass-card {
+      padding: 9px !important;
+      border-radius: 13px !important;
+    }
+    .fv-fs-overlay .fv-mos-card {
+      padding: 8px 10px !important;
+      border-radius: 13px !important;
+      flex-shrink: 0;
+    }
+    .fv-fs-overlay .fv-mos-sentence {
+      display: none !important;
+    }
+    .fv-mos-track {
+      position: relative;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+    }
+    .fv-mos-seg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 999px;
+      transition: left 0.2s ease, width 0.2s ease;
+    }
+    .fv-mos-dot {
+      position: absolute;
+      top: 50%;
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      border: 2px solid #0F172A;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
+      transition: left 0.2s ease;
+      z-index: 2;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active {
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 0 !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active #stockModalContent {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .modal-price-banner,
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .modal-preview-banner {
+      display: none !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-workspace-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.05fr) !important;
+      gap: 6px !important;
+      align-items: stretch !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-area-main {
+      height: 100% !important;
+      min-height: 0 !important;
+      gap: 5px !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-mos-card {
+      padding: 6px 10px !important;
+      flex-shrink: 0;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-mos-sentence {
+      display: none !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-chart-card {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      padding: 6px 8px !important;
+      gap: 4px !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 110px !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-fv-active .fv-area-side {
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+      gap: 5px !important;
+      padding-right: 2px;
+    }
     .quant-card {
       background: linear-gradient(180deg, rgba(19, 25, 40, 0.96), rgba(13, 18, 32, 0.98));
       border: 1px solid rgba(148, 163, 184, 0.14);
@@ -455,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.3</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.4</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -826,6 +1009,8 @@ const liveRegCache = {};
 let activeValMetric = "pe";
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
+let activeFvFullscreen = false;
+let activeFvFsShowSide = true;
 let activeQuantInfo = null;
 let activeQuantExpand = null;
 let activeBbStacked = true;
@@ -5099,6 +5284,24 @@ function resetFvSimulation() {
   renderStockModal();
 }
 
+function toggleFvOption(optKey) {
+  if (optKey === "fullscreen") {
+    activeFvFullscreen = !activeFvFullscreen;
+    if (activeFvFullscreen) {
+      enterForcedLandscape().then(() => {
+        if (activeModalStock && activeModalTab === "fairvalue" && activeFvFullscreen) {
+          renderStockModal();
+        }
+      });
+    } else {
+      exitForcedLandscape();
+    }
+  } else if (optKey === "fsSide") {
+    activeFvFsShowSide = !activeFvFsShowSide;
+  }
+  renderStockModal();
+}
+
 function openStockModal(source, ticker) {
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return;
@@ -5108,6 +5311,7 @@ function openStockModal(source, ticker) {
   activeFvViewMode = "chart";
   activeRegZoom = null;
   activeRegFullscreen = false;
+  activeFvFullscreen = false;
   activeShowQualityInfo = false;
   activeShowPotentialInfo = false;
   activeQuantInfo = null;
@@ -5126,10 +5330,11 @@ function openStockModal(source, ticker) {
   renderStockModal();
 }
 function closeStockModal() {
-  if (activeRegFullscreen) exitForcedLandscape();
+  if (activeRegFullscreen || activeFvFullscreen) exitForcedLandscape();
   document.getElementById("stockModal").classList.add("hidden");
   activeModalStock = null;
   activeRegFullscreen = false;
+  activeFvFullscreen = false;
   destroyCharts();
   render();
 }
@@ -5139,8 +5344,9 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "buybacks");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "buybacks" || activeModalTab === "fairvalue");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
+    panelEl.classList.toggle("landscape-fv-active", activeModalTab === "fairvalue");
   }
   const { source, ticker } = activeModalStock;
   const item = state[source].find(x => x.ticker === ticker);
@@ -5787,152 +5993,277 @@ function renderStockModal() {
     const pNow = item.price > 0 ? item.price : 100;
     const res = calcFairValueCore(pNow, metric0, sim.growth, sim.multiple, sim.targetReturn, sim.horizon, sim.includeDiv, base.divYield);
     const endYear = new Date().getFullYear() + sim.horizon;
-    const mosCol = res.marginOfSafety >= 0.15 ? "text-emerald-400" : res.marginOfSafety >= 0 ? "text-sky-300" : "text-rose-400";
-    const retCol = res.estCagr * 100 >= sim.targetReturn ? "text-emerald-400" : res.estCagr > 0 ? "text-amber-300" : "text-rose-400";
     const refGrowth = isEps ? base.histEpsCagr : base.histFcfCagr;
     const refMult = isEps ? base.peMed : base.pfcfMed;
+    const valMeta = analytics.valuation || {};
+    const curMult = isEps ? valMeta.pe_current : valMeta.pfcf_current;
+    const fwdMult = isEps ? valMeta.forward_pe : null;
+    const consGrowth = base.analystGrowth;
 
-    let mainVizHtml = "";
+    // Statut & palette Baggr selon la marge de sécurité
+    const mosPct = res.marginOfSafety * 100;
+    const isUnder = mosPct >= 10;
+    const isFair = mosPct >= -5 && mosPct < 10;
+    const statusLabel = isUnder ? "Sous-valorisée" : isFair ? "Correctement valorisée" : "Sur-valorisée";
+    const statusBadgeCls = isUnder
+      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+      : isFair
+      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+      : "bg-rose-500/20 text-rose-300 border border-rose-500/40";
+    const fvAccentHex = isUnder ? "#10B981" : isFair ? "#F59E0B" : "#EF4444";
+    const fvTextCls = isUnder ? "text-emerald-400" : isFair ? "text-amber-400" : "text-rose-400";
+    const retCol = res.estCagr * 100 >= sim.targetReturn ? "text-emerald-400" : res.estCagr > 0 ? "text-amber-300" : "text-rose-400";
+
+    // Calcul géométrique de la jauge horizontale (fourchette Cours actuel <-> Prix juste)
+    const fvVal = Math.max(0.01, res.fairValue);
+    const minP = Math.min(pNow, fvVal);
+    const maxP = Math.max(pNow, fvVal);
+    const ratioDiff = maxP > 0 ? (maxP - minP) / maxP : 0;
+    const visualSpan = Math.max(16, Math.min(64, 18 + ratioDiff * 95));
+    const leftPos = +(50 - visualSpan / 2).toFixed(1);
+    const rightPos = +(50 + visualSpan / 2).toFixed(1);
+    const curIsLeft = pNow <= fvVal;
+    const curPos = curIsLeft ? leftPos : rightPos;
+    const fvPos = curIsLeft ? rightPos : leftPos;
+    const leftItem = curIsLeft
+      ? { val: pNow, lbl: "COURS ACTUEL", cls: "text-sky-400" }
+      : { val: fvVal, lbl: "PRIX JUSTE", cls: fvTextCls };
+    const rightItem = curIsLeft
+      ? { val: fvVal, lbl: "PRIX JUSTE", cls: fvTextCls }
+      : { val: pNow, lbl: "COURS ACTUEL", cls: "text-sky-400" };
+
+    // Carte Jauge "Marge de sécurité" (style Baggr)
+    const mosGaugeCardHtml = `
+      <div class="fv-mos-card glass-card p-3.5 border border-slate-700/70 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs sm:text-sm font-extrabold text-white tracking-tight">Marge de sécurité</span>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadgeCls}">${statusLabel}</span>
+        </div>
+
+        <div class="pt-5 pb-1 px-2">
+          <div class="fv-mos-track">
+            <div class="fv-mos-seg" style="left:${leftPos}%;width:${visualSpan}%;background:${fvAccentHex};"></div>
+            <div class="absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap border shadow-sm" style="left:50%;background:rgba(15,23,42,0.95);border-color:${fvAccentHex};color:${fvAccentHex};">
+              Marge de sécurité ${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".", ",")}%
+            </div>
+            <div class="fv-mos-dot" style="left:${curPos}%;background:#3B82F6;" title="Cours actuel"></div>
+            <div class="fv-mos-dot" style="left:${fvPos}%;background:${fvAccentHex};" title="Prix juste"></div>
+          </div>
+          <div class="flex items-start justify-between gap-3 pt-2.5">
+            <div class="text-left">
+              <div class="text-sm sm:text-lg font-extrabold ${leftItem.cls} leading-tight">${fmtNum(leftItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
+              <div class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${leftItem.lbl}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-sm sm:text-lg font-extrabold ${rightItem.cls} leading-tight">${fmtNum(rightItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
+              <div class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${rightItem.lbl}</div>
+            </div>
+          </div>
+        </div>
+
+        <p class="fv-mos-sentence text-[10.5px] text-slate-300 leading-relaxed pt-2 border-t border-slate-800/80">
+          Avec un <b class="text-white">${isEps ? "EPS" : "FCF/act."}</b> de <b class="text-white">${fmtNum(metric0)} ${item.currency}</b> qui croît de <b class="text-white">${sim.growth}%/an</b> et un multiple de <b class="text-white">${sim.multiple}x</b> dans <b class="text-white">${sim.horizon} ans</b>, l'action vaudrait <b class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b>. Achetée au cours actuel de <b class="text-white">${fmtNum(pNow)} ${item.currency}</b>, elle rapporterait <b class="${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</b>${sim.includeDiv ? ", dividendes compris" : " (hors dividendes)"}. Pour viser <b class="text-white">${sim.targetReturn}%/an</b>, il faudrait la payer <b class="${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</b> au plus : c'est son prix juste.
+        </p>
+      </div>
+    `;
+
+    // Graphique "Croissance projetée" ou "Matrice de rendement"
+    let vizInnerHtml = "";
     if (activeFvViewMode === "chart") {
-      mainVizHtml = `
-        <div class="bg-slate-900/75 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between text-[11px]">
-            <span class="text-slate-400">Projection ${endYear} (${sim.horizon} ans)</span>
-            <span class="font-bold text-sky-300">Cible ${endYear} : ${fmtNum(res.targetPriceN)} ${item.currency}</span>
-          </div>
-          <div class="h-60"><canvas id="modalFvChart"></canvas></div>
-          <div class="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
-            <span>🟡 ${isEps ? "EPS" : "FCF/act."} actuel : <b class="text-amber-300">${fmtNum(metric0)} ${item.currency}</b> (hist. ${refGrowth > 0 ? "+" : ""}${refGrowth}%)</span>
-            <span>🔵 Cours : <b class="text-sky-300">${fmtNum(pNow)} ${item.currency}</b></span>
-          </div>
+      vizInnerHtml = `
+        <div class="fv-canvas-wrap h-64"><canvas id="modalFvChart"></canvas></div>
+        <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-400 pt-1 border-t border-slate-800/80 shrink-0">
+          <span>🟡 ${isEps ? "EPS" : "FCF/act."} : <b class="text-amber-300">${fmtNum(metric0)} ${item.currency}</b></span>
+          <span>🎯 Cible ${endYear} : <b class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b></span>
+          <span class="hidden sm:inline text-slate-500">Double-tap : valeurs</span>
         </div>
       `;
     } else {
-      // 5x5 Sensitivity Matrix (Croissance x Multiple final)
-      const gSteps = [-4, -2, 0, 2, 4].map(d => +(sim.growth + d).toFixed(1));
-      const mStepSize = sim.multiple >= 25 ? 4 : sim.multiple >= 14 ? 2 : 1;
-      const mSteps = [-2, -1, 0, 1, 2].map(k => Math.max(3, +(sim.multiple + k * mStepSize).toFixed(1)));
-      mainVizHtml = `
-        <div class="bg-slate-900/75 rounded-2xl p-3 space-y-2 overflow-x-auto">
-          <div class="text-[11px] text-slate-400 flex justify-between">
-            <span>Matrice de sensibilité (Croissance ↓ × Multiple →)</span>
-            <span class="text-emerald-300 font-semibold">Cible ≥ ${sim.targetReturn}%/an</span>
-          </div>
+      const gSteps = [-4, -2, -1, 0, 1, 2, 4].map(d => +(sim.growth + d).toFixed(1));
+      const mStepSize = sim.multiple >= 25 ? 3 : sim.multiple >= 14 ? 2 : 1;
+      const mSteps = [-3, -2, -1, 0, 1, 2, 3].map(k => Math.max(3, +(sim.multiple + k * mStepSize).toFixed(1)));
+      vizInnerHtml = `
+        <div class="fv-matrix-wrap overflow-x-auto">
           <table class="w-full text-center border-collapse text-[10px]">
             <thead>
               <tr class="text-slate-400">
-                <th class="p-1.5 text-left">Croiss. \\ Mult.</th>
-                ${mSteps.map(m => `<th class="p-1.5 font-bold ${m===sim.multiple?'text-sky-300':''}">${m}x</th>`).join("")}
+                <th class="p-1.5 text-left whitespace-nowrap">Croiss. \\ Mult.</th>
+                ${mSteps.map(m => `<th class="p-1.5 font-bold ${Math.abs(m - sim.multiple) < 0.01 ? 'bg-sky-500/25 text-sky-300 rounded-t' : ''}">${m}x</th>`).join("")}
               </tr>
             </thead>
             <tbody>
               ${gSteps.map(g => `
                 <tr>
-                  <td class="p-1.5 text-left font-bold ${g===sim.growth?'text-sky-300':'text-slate-300'}">${g > 0 ? "+" : ""}${g}%</td>
+                  <td class="p-1.5 text-left font-bold whitespace-nowrap ${Math.abs(g - sim.growth) < 0.01 ? 'bg-sky-500/25 text-sky-300 rounded-l' : 'text-slate-300'}">${g > 0 ? "+" : ""}${g}%</td>
                   ${mSteps.map(m => {
                     const cell = calcFairValueCore(pNow, metric0, g, m, sim.targetReturn, sim.horizon, sim.includeDiv, base.divYield);
-                    const isCenter = (g === sim.growth && m === sim.multiple);
-                    const cellBg = cell.marginOfSafety >= 0.20 ? "bg-emerald-500/25 text-emerald-200"
-                      : cell.marginOfSafety >= 0 ? "bg-teal-500/15 text-teal-200"
-                      : cell.marginOfSafety >= -0.15 ? "bg-amber-500/15 text-amber-200"
+                    const isCenter = (Math.abs(g - sim.growth) < 0.01 && Math.abs(m - sim.multiple) < 0.01);
+                    const cagrP = cell.estCagr * 100;
+                    const cellBg = cagrP >= sim.targetReturn + 3 ? "bg-emerald-500/25 text-emerald-200"
+                      : cagrP >= sim.targetReturn ? "bg-teal-500/20 text-teal-200"
+                      : cagrP >= sim.targetReturn - 3 ? "bg-amber-500/15 text-amber-200"
                       : "bg-rose-500/20 text-rose-200";
-                    return `<td onclick="activeFvDraft.growth=${g};activeFvDraft.multiple=${m};renderStockModal()" class="p-1.5 rounded cursor-pointer border ${isCenter?'border-sky-400 ring-1 ring-sky-400':'border-slate-800'} ${cellBg}">
-                      <div class="font-extrabold">${fmtNum(cell.fairValue, cell.fairValue >= 100 ? 0 : 1)}</div>
-                      <div class="text-[9px] opacity-85">${(cell.estCagr*100).toFixed(1)}%/an</div>
+                    return `<td onclick="activeFvDraft.growth=${g};activeFvDraft.multiple=${m};renderStockModal()" class="p-1.5 cursor-pointer border ${isCenter ? 'border-sky-400 ring-1 ring-sky-400 bg-sky-500/30 text-white' : 'border-slate-800/90 ' + cellBg}">
+                      <div class="font-extrabold">${cagrP.toFixed(1).replace(".",",")}%</div>
+                      <div class="text-[8.5px] opacity-80">${fmtNum(cell.fairValue, cell.fairValue >= 100 ? 0 : 1)}</div>
                     </td>`;
                   }).join("")}
                 </tr>
               `).join("")}
             </tbody>
           </table>
-          <p class="text-[10px] text-slate-500 text-center">Touchez une case de la matrice pour appliquer ce scénario.</p>
         </div>
+        <p class="text-[9.5px] text-slate-400 text-center shrink-0">Rendement annualisé estimé (et Prix Juste en dessous) — touchez une case pour appliquer.</p>
       `;
     }
 
-    bodyHtml = `
-      <!-- TOP 3 BAGGR KPIs -->
-      <div class="grid grid-cols-3 gap-2 text-center">
-        <div class="bg-slate-900/90 border border-sky-500/30 rounded-xl p-2.5">
-          <div class="text-[10px] uppercase tracking-wider text-slate-400">Prix Juste</div>
-          <div class="text-base font-extrabold text-sky-400 mt-0.5">${fmtNum(res.fairValue)} ${item.currency}</div>
+    const chartCardHtml = `
+      <div class="fv-chart-card glass-card p-3.5 border border-slate-700/70 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap shrink-0">
+          <span class="text-xs sm:text-sm font-extrabold text-white tracking-tight">${activeFvViewMode === "chart" ? "Croissance projetée" : "Matrice de rendement"}</span>
+          <div class="flex items-center gap-1.5 text-[10px]">
+            <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              <button type="button" onclick="activeFvViewMode='chart';renderStockModal()" class="px-2 py-0.5 rounded-md font-bold ${activeFvViewMode==='chart'?'bg-sky-500 text-slate-950':'text-slate-400'}">📈 Graph</button>
+              <button type="button" onclick="activeFvViewMode='matrix';renderStockModal()" class="px-2 py-0.5 rounded-md font-bold ${activeFvViewMode==='matrix'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧮 Matrice</button>
+            </div>
+            ${!activeFvFullscreen ? `<button type="button" onclick="toggleFvOption('fullscreen')" title="Agrandir en mode paysage forcé" class="px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/40 font-bold">⛶ Paysage</button>` : ""}
+          </div>
         </div>
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-          <div class="text-[10px] uppercase tracking-wider text-slate-400">Rendement est.</div>
-          <div class="text-base font-extrabold ${retCol} mt-0.5">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</div>
-        </div>
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
-          <div class="text-[10px] uppercase tracking-wider text-slate-400">Marge sécurité</div>
-          <div class="text-base font-extrabold ${mosCol} mt-0.5">${(res.marginOfSafety*100).toFixed(1).replace(".",",")} %</div>
-        </div>
+        ${vizInnerHtml}
       </div>
+    `;
 
-      <!-- GRAPH / MATRIX TOGGLE -->
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-bold text-white">Calculateur de prix juste</span>
-        <div class="flex gap-1 bg-slate-900 p-0.5 rounded-lg text-[11px]">
-          <button onclick="activeFvViewMode='chart';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${activeFvViewMode==='chart'?'bg-sky-500 text-slate-950':'text-slate-400'}">📈 Graphique</button>
-          <button onclick="activeFvViewMode='matrix';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${activeFvViewMode==='matrix'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧮 Matrice</button>
-        </div>
-      </div>
-
-      ${mainVizHtml}
-
-      <!-- PARAMÈTRES PANEL (BAGGR-STYLE) -->
-      <div class="glass-card p-3.5 space-y-3 text-xs">
+    // Volet droit : Résultat + Hypothèses (style Baggr)
+    const multMax = Math.max(50, Math.ceil(Math.max(sim.multiple, refMult || 25, curMult || 25) * 1.4));
+    const sidePanelHtml = `
+      <!-- RÉSULTAT (COMPACT) -->
+      <div class="glass-card p-3 border border-slate-700/70 space-y-1.5 text-xs">
+        <div class="text-[11px] font-extrabold text-white border-b border-slate-800 pb-1">Résultat</div>
         <div class="flex items-center justify-between">
-          <span class="font-bold text-white">Paramètres de simulation</span>
+          <span class="text-slate-400">Prix juste</span>
+          <span class="font-extrabold ${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Rendement estimé</span>
+          <span class="font-extrabold ${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Marge de sécurité</span>
+          <span class="font-extrabold ${fvTextCls}">${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".",",")}%</span>
+        </div>
+      </div>
+
+      <!-- HYPOTHÈSES & SLIDERS MULTIPLES (STYLE BAGGR) -->
+      <div class="glass-card p-3 border border-slate-700/70 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-extrabold text-white">Hypothèses</span>
           <div class="flex items-center gap-1">
-            ${[3, 5, 7, 10].map(h => `<button type="button" onclick="updateFvField('horizon',${h})" class="px-2 py-0.5 rounded text-[10px] font-bold ${sim.horizon===h?'bg-sky-500 text-slate-950':'bg-slate-800 text-slate-400'}">${h}a</button>`).join("")}
+            ${[3, 5, 7, 10].map(h => `<button type="button" onclick="updateFvField('horizon',${h})" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${sim.horizon===h?'bg-sky-500 text-slate-950':'bg-slate-800 text-slate-400'}">${h}a</button>`).join("")}
           </div>
         </div>
 
         <div>
-          <label class="text-[11px] text-slate-400">Données utilisées</label>
-          <select onchange="onFvMetricChange(this.value)" class="w-full p-2 mt-1 text-xs font-semibold">
-            <option value="eps" ${isEps?'selected':''}>Bénéfices / Action (EPS = ${fmtNum(base.eps0)} ${item.currency})</option>
-            <option value="fcf" ${!isEps?'selected':''}>Free Cash-Flow / Action (FCF = ${fmtNum(base.fcf0)} ${item.currency})</option>
+          <label class="text-[10px] text-slate-400">Données utilisées</label>
+          <select onchange="onFvMetricChange(this.value)" class="w-full p-1.5 mt-0.5 text-[11px] font-semibold">
+            <option value="eps" ${isEps?'selected':''}>EPS (${fmtNum(base.eps0)} ${item.currency})</option>
+            <option value="fcf" ${!isEps?'selected':''}>FCF / Action (${fmtNum(base.fcf0)} ${item.currency})</option>
           </select>
         </div>
 
-        <div class="grid grid-cols-3 gap-2">
-          <div>
-            <label class="text-[10px] text-slate-400 block">Croissance (%/an)</label>
-            <input type="number" step="0.5" value="${sim.growth}" onchange="updateFvField('growth',+this.value)" class="w-full p-2 mt-1 font-bold text-white" />
-            <div class="text-[10px] text-slate-400 mt-1 flex justify-between">
-              <span>Hist. :</span>
-              <button type="button" onclick="updateFvField('growth',${refGrowth})" class="text-emerald-400 font-semibold underline">${refGrowth}%</button>
-            </div>
+        <!-- Croissance estimée + slider + raccourcis -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between">
+            <label class="text-[10px] text-slate-400">Croissance estimée (%) / an</label>
+            <input type="number" step="0.5" value="${sim.growth}" onchange="updateFvField('growth',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
           </div>
-          <div>
-            <label class="text-[10px] text-slate-400 block">Multiple final (x)</label>
-            <input type="number" step="0.5" min="1" value="${sim.multiple}" onchange="updateFvField('multiple',+this.value)" class="w-full p-2 mt-1 font-bold text-white" />
-            <div class="text-[10px] text-slate-400 mt-1 flex justify-between">
-              <span>Méd. :</span>
-              <button type="button" onclick="updateFvField('multiple',${refMult})" class="text-sky-300 font-semibold underline">${refMult}x</button>
-            </div>
-          </div>
-          <div>
-            <label class="text-[10px] text-slate-400 block">Rend. cible (%/an)</label>
-            <input type="number" step="0.5" min="1" value="${sim.targetReturn}" onchange="updateFvField('targetReturn',+this.value)" class="w-full p-2 mt-1 font-bold text-white" />
-            <div class="text-[10px] text-slate-400 mt-1 text-right">Cible perso</div>
+          <input type="range" min="-5" max="40" step="0.5" value="${Math.max(-5, Math.min(40, sim.growth))}" onchange="updateFvField('growth',+this.value)" class="w-full accent-sky-400 h-1.5" />
+          <div class="flex items-center justify-between gap-1 text-[9.5px] flex-wrap">
+            <button type="button" onclick="updateFvField('growth',${refGrowth})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700/80 font-semibold">Hist. ${refGrowth}%</button>
+            ${consGrowth !== null ? `<button type="button" onclick="updateFvField('growth',${consGrowth})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700/80 font-semibold">Cons. ${consGrowth}%</button>` : ""}
           </div>
         </div>
 
-        <label class="flex items-center justify-between bg-slate-900/60 px-3 py-2 rounded-xl cursor-pointer">
-          <span class="flex items-center gap-2 text-slate-200 font-medium">
-            <input type="checkbox" ${sim.includeDiv?'checked':''} onchange="updateFvField('includeDiv',this.checked)" class="w-4 h-4 accent-sky-500" />
-            Inclure les dividendes
+        <!-- Multiple final estimé + slider + raccourcis -->
+        <div class="space-y-1 pt-1 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <label class="text-[10px] text-slate-400">Multiple final estimé (${isEps ? "PER" : "P/FCF"})</label>
+            <input type="number" step="0.5" min="1" value="${sim.multiple}" onchange="updateFvField('multiple',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
+          </div>
+          <input type="range" min="4" max="${multMax}" step="0.5" value="${Math.max(4, Math.min(multMax, sim.multiple))}" onchange="updateFvField('multiple',+this.value)" class="w-full accent-amber-400 h-1.5" />
+          <div class="flex items-center justify-between gap-1 text-[9.5px] flex-wrap">
+            <button type="button" onclick="updateFvField('multiple',${refMult})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700/80 font-semibold">Méd. ${refMult}x</button>
+            ${curMult ? `<button type="button" onclick="updateFvField('multiple',${curMult})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700/80 font-semibold">Actuel ${curMult}x</button>` : ""}
+            ${fwdMult ? `<button type="button" onclick="updateFvField('multiple',${fwdMult})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700/80 font-semibold">Fwd ${fwdMult}x</button>` : ""}
+          </div>
+        </div>
+
+        <!-- Rendement cible + slider -->
+        <div class="space-y-1 pt-1 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <label class="text-[10px] text-slate-400">Rendement cible (%) / an</label>
+            <input type="number" step="0.5" min="1" value="${sim.targetReturn}" onchange="updateFvField('targetReturn',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
+          </div>
+          <input type="range" min="5" max="25" step="0.5" value="${Math.max(5, Math.min(25, sim.targetReturn))}" onchange="updateFvField('targetReturn',+this.value)" class="w-full accent-emerald-400 h-1.5" />
+        </div>
+
+        <!-- Inclure dividendes -->
+        <label class="flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 rounded-xl cursor-pointer select-none">
+          <span class="inline-flex items-center gap-1.5 text-[10.5px] text-slate-200 font-semibold">
+            <span class="hiboo-switch"><input type="checkbox" ${sim.includeDiv?'checked':''} onchange="updateFvField('includeDiv',this.checked)" /><span class="hiboo-slider"></span></span>
+            Inclure dividendes
           </span>
-          <span class="text-[11px] font-bold ${base.divYield>0?'text-emerald-300':'text-slate-500'}">Rend. ${fmtNum(base.divYield,2)} %</span>
+          <span class="text-[10px] font-bold ${base.divYield>0?'text-emerald-300':'text-slate-500'}">${fmtNum(base.divYield,2)}%</span>
         </label>
 
-        <div class="grid grid-cols-2 gap-2 pt-1">
-          <button type="button" onclick="saveFvSimulation()" class="py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs">💾 Enregistrer Prix Juste</button>
-          <button type="button" onclick="resetFvSimulation()" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700">🗑️ Réinitialiser</button>
+        <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+          <button type="button" onclick="saveFvSimulation()" class="py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-[11px]">💾 Enregistrer</button>
+          <button type="button" onclick="resetFvSimulation()" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] border border-slate-700">🔄 Réinit.</button>
         </div>
       </div>
     `;
+
+    if (activeFvFullscreen) {
+      const rotCls = (window.innerHeight > window.innerWidth) ? "reg-fs-forced-rotate" : "reg-fs-native";
+      const sideCls = activeFvFsShowSide ? "" : "reg-fs-no-side";
+      bodyHtml = `
+        <div id="fvFsOverlay" class="fv-fs-overlay ${rotCls} ${sideCls}">
+          <div class="reg-fs-toolbar text-[10px] text-slate-200">
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="font-extrabold text-white truncate max-w-[120px]">${item.name}</span>
+              <span class="font-mono font-bold text-sky-300">${fmtNum(pNow)} ${item.currency}</span>
+              <span class="px-2 py-0.5 rounded-full text-[9.5px] font-bold ${statusBadgeCls}">Prix juste : ${fmtNum(fvVal)} ${item.currency}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                <button type="button" onclick="activeFvViewMode='chart';renderStockModal()" class="px-2 py-0.5 rounded font-bold ${activeFvViewMode==='chart'?'bg-sky-500 text-slate-950':'text-slate-400'}">📈 Graph</button>
+                <button type="button" onclick="activeFvViewMode='matrix';renderStockModal()" class="px-2 py-0.5 rounded font-bold ${activeFvViewMode==='matrix'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧮 Matrice</button>
+              </div>
+              <button type="button" onclick="toggleFvOption('fsSide')" title="Afficher/masquer le volet Hypothèses" class="px-2 py-0.5 rounded font-bold ${activeFvFsShowSide ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">◧</button>
+              <button type="button" onclick="toggleFvOption('fullscreen')" title="Quitter le mode paysage agrandi" class="px-2 py-0.5 rounded bg-sky-500 text-slate-950 font-extrabold">✕</button>
+            </div>
+          </div>
+
+          <div class="fv-area-main">
+            ${mosGaugeCardHtml}
+            ${chartCardHtml}
+          </div>
+
+          ${activeFvFsShowSide ? `<div class="fv-area-side">${sidePanelHtml}</div>` : ""}
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="fv-workspace-grid">
+          <div class="fv-area-main">
+            ${mosGaugeCardHtml}
+            ${chartCardHtml}
+          </div>
+          <div class="fv-area-side">
+            ${sidePanelHtml}
+          </div>
+        </div>
+      `;
+    }
   } else if (activeModalTab === "buybacks") {
     if (item.yahoo && !analytics.hasDividendsHistory) {
       hydrateLiveRegressionSeries(item);
@@ -6504,27 +6835,56 @@ function renderStockModal() {
 
     const ctx = document.getElementById("modalFvChart");
     if (ctx) {
+      const fvTargetBadgePlugin = {
+        id: "fvTargetBadge",
+        afterDatasetsDraw(chart) {
+          const { ctx: c2, chartArea, scales } = chart;
+          if (!chartArea || !scales.x || !scales.y) return;
+          const lastIdx = allLabels.length - 1;
+          const xT = scales.x.getPixelForValue(lastIdx);
+          const yT = scales.y.getPixelForValue(res.targetPriceN);
+          if (!isFinite(xT) || !isFinite(yT)) return;
+          const lbl = res.targetPriceN.toFixed(res.targetPriceN >= 100 ? 1 : 2).replace(".", ",");
+          c2.save();
+          c2.font = "700 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+          const tw = c2.measureText(lbl).width;
+          const bx = Math.min(chartArea.right - tw - 10, xT - tw - 10);
+          const by = Math.max(chartArea.top + 10, Math.min(chartArea.bottom - 10, yT));
+          c2.fillStyle = "#2563EB";
+          c2.beginPath();
+          c2.roundRect ? c2.roundRect(bx - 5, by - 9, tw + 10, 18, 5) : c2.rect(bx - 5, by - 9, tw + 10, 18);
+          c2.fill();
+          c2.fillStyle = "#F8FAFC";
+          c2.textAlign = "left";
+          c2.textBaseline = "middle";
+          c2.fillText(lbl, bx, by);
+          c2.restore();
+        }
+      };
+
       activeCharts.push(new Chart(ctx, {
         type: "line",
         data: {
           labels: allLabels,
           datasets: [
-            { label: "Cours historique", data: priceHistData, borderColor: "#3B82F6", backgroundColor: "rgba(59,130,246,0.10)", fill: true, borderWidth: 2.5, pointRadius: 2.5, tension: 0.25 },
-            { label: `Trajectoire cible (${fmtNum(res.targetPriceN)})`, data: priceProjData, borderColor: "#60A5FA", borderDash: [5, 5], borderWidth: 2, pointRadius: (c) => c.dataIndex === allLabels.length - 1 ? 4 : 0, pointBackgroundColor: "#60A5FA", tension: 0.2 },
+            { label: "Cours historique", data: priceHistData, borderColor: "#3B82F6", backgroundColor: "rgba(59,130,246,0.10)", fill: true, borderWidth: 2.4, pointRadius: 2.5, tension: 0.25 },
+            { label: `Trajectoire cible (${fmtNum(res.targetPriceN)})`, data: priceProjData, borderColor: "#60A5FA", borderDash: [5, 4], borderWidth: 2, pointRadius: (c) => c.dataIndex === allLabels.length - 1 ? 4.5 : 0, pointBackgroundColor: "#60A5FA", tension: 0.2 },
             { label: `${isEps ? "EPS" : "FCF/act."} × ${m}x`, data: fundHistData, borderColor: "#FBBF24", borderWidth: 2.2, pointRadius: 2.5, tension: 0.25 },
-            { label: `Projection ${isEps ? "EPS" : "FCF"}`, data: fundProjData, borderColor: "#F59E0B", borderDash: [4, 4], borderWidth: 2, pointRadius: (c) => c.dataIndex === allLabels.length - 1 ? 4 : 0, pointBackgroundColor: "#F59E0B", tension: 0.2 },
+            { label: `Projection ${isEps ? "EPS" : "FCF"}`, data: fundProjData, borderColor: "#F59E0B", backgroundColor: "rgba(245,158,11,0.14)", fill: true, borderDash: [4, 4], borderWidth: 2, pointRadius: (c) => c.dataIndex === allLabels.length - 1 ? 4.5 : 0, pointBackgroundColor: "#F59E0B", tension: 0.2 },
           ]
         },
+        plugins: [fvTargetBadgePlugin],
         options: {
           responsive: true, maintainAspectRatio: false,
+          layout: { padding: { top: 8, right: 8, left: 2, bottom: 0 } },
           interaction: { mode: "index", intersect: false },
           plugins: {
-            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } },
-            tooltip: { callbacks: { label: ctx => ctx.dataset.label + " : " + fmtNum(ctx.raw) + " " + item.currency } }
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+            tooltip: { callbacks: { label: c => c.dataset.label + " : " + fmtNum(c.raw) + " " + item.currency } }
           },
           scales: {
-            x: { ticks: { color: "#94A3B8", font: { size: 10 } }, grid: { display: false } },
-            y: { ticks: { color: "#94A3B8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } }
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { position: "right", ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { color: "rgba(148,163,184,0.09)" } }
           }
         }
       }));
@@ -7627,17 +7987,19 @@ window.addEventListener("keydown", (e) => {
     renderStockModal();
     return;
   }
-  if (e.key === "Escape" && activeRegFullscreen) {
+  if (e.key === "Escape" && (activeRegFullscreen || activeFvFullscreen)) {
     activeRegFullscreen = false;
+    activeFvFullscreen = false;
     exitForcedLandscape();
     renderStockModal();
   }
 });
 document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement && activeRegFullscreen && window.innerWidth > window.innerHeight) {
+  if (!document.fullscreenElement && (activeRegFullscreen || activeFvFullscreen) && window.innerWidth > window.innerHeight) {
     activeRegFullscreen = false;
+    activeFvFullscreen = false;
     exitForcedLandscape();
-    if (activeModalStock && activeModalTab === "regression") renderStockModal();
+    if (activeModalStock && (activeModalTab === "regression" || activeModalTab === "fairvalue")) renderStockModal();
   }
 });
 
@@ -7656,7 +8018,7 @@ const handleViewportRotate = () => {
   clearTimeout(_orientTimer2);
   _orientTimer = setTimeout(() => {
     syncLandscapeClass();
-    if ((layoutChanged || activeRegFullscreen) && activeModalStock && activeModalTab === "regression") {
+    if ((layoutChanged || activeRegFullscreen || activeFvFullscreen) && activeModalStock && (activeModalTab === "regression" || activeModalTab === "fairvalue")) {
       renderStockModal();
     } else {
       activeCharts.forEach(c => { try { c.resize(); } catch (e) {} }); compareCharts.forEach(c => { try { c.resize(); } catch (e) {} });
