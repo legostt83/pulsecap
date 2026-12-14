@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.1 — Moteur multi-sources profond (Quantitatif 10 ans SEC XBRL US-GAAP/IFRS + WACC/ROCE/ROE/CAPEX/SBC/Employés + Buybacks 13 zones + Dividendes + Consensus 3 ans)
+PulseCap v4.2 — Moteur multi-sources profond (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -907,7 +907,32 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "Purchase Of Treasury Stock",
         "Payments For Repurchase Of Common Stock",
         "Treasury Stock",
+    ])
+    issuance_row = find_row(cf, [
+        "Issuance Of Capital Stock",
+        "Common Stock Issuance",
+        "Proceeds From Stock Option Exercised",
+    ])
+    net_stock_row = find_row(cf, [
         "Net Common Stock Issuance",
+        "Net Issuance Payments Of Common Stock",
+    ])
+    div_paid_row = find_row(cf, [
+        "Cash Dividends Paid",
+        "Common Stock Dividend Paid",
+        "Payment Of Dividends",
+    ])
+    net_debt_iss_row = find_row(cf, [
+        "Net Issuance Payments Of Debt",
+        "Net Long Term Debt Issuance",
+    ])
+    debt_repay_row = find_row(cf, [
+        "Repayment Of Debt",
+        "Long Term Debt Payments",
+    ])
+    debt_iss_row = find_row(cf, [
+        "Issuance Of Debt",
+        "Long Term Debt Issuance",
     ])
 
     # Balance sheet rows
@@ -1006,6 +1031,31 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         tot_assets = get_col_val(tot_assets_row, col)
         curr_liab = get_col_val(curr_liab_row, col)
 
+        rep_v = get_col_val(repurchase_row, col)
+        iss_v = get_col_val(issuance_row, col)
+        net_st_v = get_col_val(net_stock_row, col)
+        gross_bb = abs(rep_v) if (rep_v is not None and rep_v != 0) else (abs(net_st_v) if (net_st_v is not None and net_st_v < 0) else None)
+        gross_iss = abs(iss_v) if (iss_v is not None and iss_v > 0) else (abs(net_st_v) if (net_st_v is not None and net_st_v > 0) else None)
+        if net_st_v is not None:
+            net_bb = -net_st_v  # négatif sur Yahoo CashFlow = rachat net -> positif en retour actionnaire
+        elif gross_bb is not None or gross_iss is not None:
+            net_bb = (gross_bb or 0.0) - (gross_iss or 0.0)
+        else:
+            net_bb = None
+
+        div_p_v = get_col_val(div_paid_row, col)
+        div_paid_pos = abs(div_p_v) if div_p_v is not None else None
+
+        net_d_v = get_col_val(net_debt_iss_row, col)
+        d_rep_v = get_col_val(debt_repay_row, col)
+        d_iss_v = get_col_val(debt_iss_row, col)
+        if net_d_v is not None:
+            debt_repay_pos = -net_d_v  # négatif sur Yahoo CashFlow = remboursement net de dette -> positif
+        elif d_rep_v is not None or d_iss_v is not None:
+            debt_repay_pos = abs(d_rep_v or 0.0) - abs(d_iss_v or 0.0)
+        else:
+            debt_repay_pos = None
+
         if any(v is not None for v in (rev, ni, fcf, equity, tot_debt, cash)):
             yf_annual_records[yr_label] = {
                 "rev": rev,
@@ -1032,6 +1082,11 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
                 "shares": sh,
                 "yr_price": yr_price,
                 "employees": None,
+                "div_paid": div_paid_pos,
+                "buyback": gross_bb,
+                "issuance": gross_iss,
+                "net_buyback": net_bb,
+                "debt_repay": debt_repay_pos,
             }
 
         fcf_ps = (fcf / sh) if (fcf is not None and sh and sh > 0) else None
@@ -1876,6 +1931,27 @@ def fetch_sec_edgar_deep_quant(ysym, fin_currency="USD"):
     if not sh_s:
         sh_s = _extract_sec_annual_series(facts, ("dei", "us-gaap"), ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"], ["shares"], False)
     emp_s = _extract_sec_annual_series(facts, ("dei", "us-gaap", "ifrs-full"), ["EntityNumberOfEmployees", "NumberOfEmployees"], ["pure", "employees", "persons"], False)
+    div_paid_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends",
+        "DividendsPaid", "DividendsPaidClassifiedAsFinancingActivities"
+    ], money_units, True)
+    bb_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "PaymentsForRepurchaseOfCommonStock", "StockRepurchasedDuringPeriodValue",
+        "PaymentsForRepurchaseOfEquity", "TreasuryStockValueAcquiredCostMethod",
+        "PaymentsToAcquireOrRedeemEntitysShares"
+    ], money_units, True)
+    iss_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "ProceedsFromIssuanceOfCommonStock", "ProceedsFromStockOptionsExercised",
+        "ProceedsFromIssuanceOfSharesUnderIncentiveAndShareBasedCompensationPlansIncludingStockOptions",
+        "ProceedsFromIssuingShares"
+    ], money_units, True)
+    d_rep_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "RepaymentsOfLongTermDebt", "RepaymentsOfDebt", "RepaymentsOfBorrowingsClassifiedAsFinancingActivities"
+    ], money_units, True)
+    d_iss_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "ProceedsFromIssuanceOfLongTermDebt", "ProceedsFromDebtNetOfIssuanceCosts",
+        "ProceedsFromBorrowingsClassifiedAsFinancingActivities"
+    ], money_units, True)
 
     all_yrs = sorted(set(rev_s.keys()) | set(ni_s.keys()) | set(ocf_s.keys()) | set(sh_s.keys()))[-11:]
     if not all_yrs:
@@ -1915,6 +1991,11 @@ def fetch_sec_edgar_deep_quant(ysym, fin_currency="USD"):
             "assets": assets_s.get(yr), "curr_liab": cur_liab_s.get(yr),
             "shares": sh, "yr_price": None,
             "employees": emp_s.get(yr),
+            "div_paid": abs(div_paid_s[yr]) if div_paid_s.get(yr) is not None else None,
+            "buyback": abs(bb_s[yr]) if bb_s.get(yr) is not None else None,
+            "issuance": abs(iss_s[yr]) if iss_s.get(yr) is not None else None,
+            "net_buyback": (abs(bb_s.get(yr) or 0.0) - abs(iss_s.get(yr) or 0.0)) if (bb_s.get(yr) is not None or iss_s.get(yr) is not None) else None,
+            "debt_repay": (abs(d_rep_s.get(yr) or 0.0) - abs(d_iss_s.get(yr) or 0.0)) if (d_rep_s.get(yr) is not None or d_iss_s.get(yr) is not None) else None,
         }
     return records, f"SEC EDGAR (CIK {cik})"
 
@@ -1970,6 +2051,11 @@ def fetch_fmp_deep_quant(ysym):
                 "shares": safe_float(r.get("weightedAverageShsOutDil")) or safe_float(r.get("weightedAverageShsOut")),
                 "yr_price": None,
                 "employees": None,
+                "div_paid": abs(safe_float(c.get("dividendsPaid"))) if safe_float(c.get("dividendsPaid")) is not None else None,
+                "buyback": abs(safe_float(c.get("commonStockRepurchased"))) if safe_float(c.get("commonStockRepurchased")) is not None else None,
+                "issuance": abs(safe_float(c.get("commonStockIssued"))) if safe_float(c.get("commonStockIssued")) is not None else None,
+                "net_buyback": (abs(safe_float(c.get("commonStockRepurchased")) or 0.0) - abs(safe_float(c.get("commonStockIssued")) or 0.0)) if (safe_float(c.get("commonStockRepurchased")) is not None or safe_float(c.get("commonStockIssued")) is not None) else None,
+                "debt_repay": (-safe_float(c.get("debtRepayment"))) if safe_float(c.get("debtRepayment")) is not None else None,
             }
         return records if records else None
     except Exception:
@@ -2503,92 +2589,372 @@ def fetch_akshare_hk_buybacks(ysym):
     return None
 
 
-def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks):
-    """Fusionne les buybacks Yahoo Finance (annuel) avec la meilleure source gratuite de la zone (13 zones)."""
+def _extract_quarterly_mcap_and_buybacks(tk, ysym, hist_close, info, fin_curr="USD", is_pence=False):
+    """
+    Extrait l'historique trimestriel (jusqu'à 20 trimestres) Capitalisation vs Rachats nets d'actions
+    (style graphique Adobe Capitalisation & Buybacks).
+    Sources : SEC EDGAR XBRL 10-Q/10-K (US & 20-F) puis Yahoo Finance quarterly_cashflow en complément.
+    """
+    q_map = {}  # key: (year, quarter) -> {"mcap_m": ..., "net_bb_m": ..., "end": "YYYY-MM-DD"}
+    up = (ysym or "").strip().upper()
+    mcap_now = safe_float(info.get("marketCap"))
+    shares_now = safe_float(info.get("sharesOutstanding"))
+    trade_curr = str(info.get("currency") or fin_curr or "USD").strip()
+    if trade_curr in ("GBp", "GBX"):
+        trade_curr = "GBP"
+    # Ratio éventuel fin_curr / trade_curr déduit du ratio mcap/price si devises différentes
+    fx_fin_per_trade = 1.0
+
+    def price_near(date_str):
+        if hist_close is None or hist_close.empty or not date_str:
+            return None
+        try:
+            ts = pd.Timestamp(date_str).tz_localize(None)
+            idx_n = hist_close.index.tz_localize(None) if hist_close.index.tz is not None else hist_close.index
+            mask = idx_n <= ts + pd.Timedelta(days=10)
+            if mask.any():
+                return safe_float(hist_close.iloc[np.where(mask)[0][-1]])
+        except Exception:
+            pass
+        return None
+
+    # 1. SEC EDGAR XBRL trimestriel (75-105 jours -> jusqu'à 20 trimestres!)
+    cik, facts = _get_sec_companyfacts(ysym)
+    if facts and isinstance(facts, dict):
+        f_root = facts.get("facts") or {}
+        money_units = [fin_curr.upper(), "USD", "EUR", "GBP", "CAD", "CHF", "DKK"]
+
+        def extract_sec_quarterly(namespaces, tags, units_pref, is_dur=True):
+            out = {}
+            for ns in namespaces:
+                ns_d = f_root.get(ns) or {}
+                for tg in tags:
+                    node = ns_d.get(tg)
+                    if not node:
+                        continue
+                    ud = node.get("units") or {}
+                    entries = None
+                    for uk in units_pref:
+                        if uk in ud and ud[uk]:
+                            entries = ud[uk]
+                            break
+                    if not entries:
+                        continue
+                    for e in entries:
+                        form = str(e.get("form") or "")
+                        if form not in ("10-Q", "10-Q/A", "10-K", "10-K/A"):
+                            continue
+                        val = safe_float(e.get("val"))
+                        end_s = str(e.get("end") or "")
+                        if val is None or len(end_s) != 10:
+                            continue
+                        if is_dur:
+                            start_s = str(e.get("start") or "")
+                            if len(start_s) != 10:
+                                continue
+                            try:
+                                days = (datetime.strptime(end_s, "%Y-%m-%d") - datetime.strptime(start_s, "%Y-%m-%d")).days
+                                if days < 70 or days > 110:
+                                    continue
+                            except Exception:
+                                continue
+                        try:
+                            dt = datetime.strptime(end_s, "%Y-%m-%d")
+                            qk = (dt.year, (dt.month - 1) // 3 + 1)
+                            filed = str(e.get("filed") or "")
+                            prev = out.get(qk)
+                            if prev is None or filed >= prev[2]:
+                                out[qk] = (val, end_s, filed)
+                        except Exception:
+                            continue
+                    if len(out) >= 4:
+                        break
+                if len(out) >= 4:
+                    break
+            return out
+
+        q_bb = extract_sec_quarterly(("us-gaap", "ifrs-full"), [
+            "PaymentsForRepurchaseOfCommonStock", "StockRepurchasedDuringPeriodValue",
+            "PaymentsForRepurchaseOfEquity", "TreasuryStockValueAcquiredCostMethod"
+        ], money_units, True)
+        q_iss = extract_sec_quarterly(("us-gaap", "ifrs-full"), [
+            "ProceedsFromIssuanceOfCommonStock", "ProceedsFromStockOptionsExercised"
+        ], money_units, True)
+        q_sh = extract_sec_quarterly(("us-gaap", "dei", "ifrs-full"), [
+            "WeightedAverageNumberOfDilutedSharesOutstanding", "CommonStockSharesOutstanding",
+            "EntityCommonStockSharesOutstanding"
+        ], ["shares"], False)
+
+        for qk in sorted(set(q_bb.keys()) | set(q_iss.keys()))[-20:]:
+            bb_v = abs(q_bb[qk][0]) if qk in q_bb else 0.0
+            iss_v = abs(q_iss[qk][0]) if qk in q_iss else 0.0
+            end_s = q_bb[qk][1] if qk in q_bb else q_iss[qk][1]
+            p_q = price_near(end_s)
+            sh_q = q_sh[qk][0] if qk in q_sh else shares_now
+            mcap_q = (p_q * sh_q * fx_fin_per_trade / 1e6) if (p_q and sh_q and sh_q > 0) else None
+            q_map[qk] = {
+                "mcap_m": round(mcap_q, 1) if mcap_q else None,
+                "net_bb_m": round((bb_v - iss_v) / 1e6, 2),
+            }
+
+    # 2. Yahoo Finance quarterly_cashflow (complément mondial, sauf .SW/.AX qui sont semestriels)
+    if tk is not None and not up.endswith((".SW", ".AX")):
+        try:
+            qcf = tk.quarterly_cashflow
+            if qcf is not None and not qcf.empty:
+                rep_r = find_row(qcf, ["Repurchase Of Capital Stock", "Common Stock Payments", "Repurchase Of Common Stock", "Purchase Of Treasury Stock"])
+                iss_r = find_row(qcf, ["Issuance Of Capital Stock", "Common Stock Issuance"])
+                net_r = find_row(qcf, ["Net Common Stock Issuance"])
+                for col in sorted(list(qcf.columns)):
+                    if not hasattr(col, "year"):
+                        continue
+                    qk = (col.year, (col.month - 1) // 3 + 1)
+                    end_s = col.strftime("%Y-%m-%d")
+                    rv = safe_float(rep_r.get(col)) if (rep_r is not None and col in rep_r.index) else None
+                    iv = safe_float(iss_r.get(col)) if (iss_r is not None and col in iss_r.index) else None
+                    nv = safe_float(net_r.get(col)) if (net_r is not None and col in net_r.index) else None
+                    if nv is not None:
+                        n_bb = -nv
+                    elif rv is not None or iv is not None:
+                        n_bb = abs(rv or 0.0) - abs(iv or 0.0)
+                    else:
+                        continue
+                    p_q = price_near(end_s)
+                    mcap_q = (p_q * shares_now / 1e6) if (p_q and shares_now and shares_now > 0) else None
+                    if qk not in q_map:
+                        q_map[qk] = {
+                            "mcap_m": round(mcap_q, 1) if mcap_q else None,
+                            "net_bb_m": round(n_bb / 1e6, 2),
+                        }
+        except Exception:
+            pass
+
+    if not q_map:
+        return None
+    keys_sorted = sorted(q_map.keys())[-20:]
+    return {
+        "labels": [f"Q{q}{str(y)[-2:]}" for (y, q) in keys_sorted],
+        "mcap_m": [q_map[k]["mcap_m"] for k in keys_sorted],
+        "net_buyback_m": [q_map[k]["net_bb_m"] for k in keys_sorted],
+    }
+
+
+def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info=None, yf_records=None, hist_close=None, is_pence=False):
+    """
+    Moteur complet Shareholder Returns & Yields (jusqu'à 11 exercices annuels + trimestriel) :
+    Compile silencieusement SEC EDGAR XBRL (US + 20-F), Yahoo Finance annuel (.SW/.AX/global),
+    FMP IFRS (optionnel) et EODHD (optionnel) pour produire des visuels de qualité institutionnelle.
+    """
+    info = info or {}
     zmeta = classify_buyback_zone(mic_ticker, ysym, name)
     zcode = zmeta["zone_code"]
+    fin_curr = str(info.get("financialCurrency") or info.get("currency") or "USD").strip()
+    if fin_curr in ("GBp", "GBX"):
+        fin_curr = "GBP"
 
-    bb = dict(buybacks or {})
-    years = list(bb.get("years") or [])
-    shares_m = list(bb.get("shares_m") or [])
-    buyback_m = list(bb.get("buyback_m") or [])
-
-    yr_map = {}
-    for i, yr in enumerate(years):
-        yr_map[str(yr)] = {
-            "sh": shares_m[i] if i < len(shares_m) else None,
-            "rep": buyback_m[i] if i < len(buyback_m) else 0.0,
-        }
-
-    active_sources = ["Yahoo Finance (Annuel)"] if years else []
+    merged = {}
+    active_sources = []
     remaining_auth_m = None
-    links = list(zmeta["links"])
 
-    extra = None
+    # 1. Source profonde SEC EDGAR XBRL (US + 20-F européens : 10-11 ans)
+    sec_recs, sec_src = fetch_sec_edgar_deep_quant(ysym, fin_curr)
+    if sec_recs:
+        active_sources.append("SEC EDGAR (XBRL)")
+        for yr, rec in sec_recs.items():
+            merged[yr] = dict(rec)
+
     if zcode == "US":
-        extra = fetch_sec_edgar_buybacks(ysym)
-        if extra and extra.get("edgar_url"):
-            # Remplace le lien de recherche générique par la page CIK directe officielle !
-            links[0] = {"label": f"SEC EDGAR (CIK {extra['cik']})", "url": extra["edgar_url"]}
-            remaining_auth_m = extra.get("remaining_auth_m")
-    elif zcode in ("EU", "FR", "DE", "IT", "CH", "GB"):
-        if not buyback_m or all((v or 0) == 0 for v in buyback_m):
-            extra = fetch_fmp_buybacks(ysym)
-    elif zcode == "CN":
-        extra = fetch_akshare_hk_buybacks(ysym)
-    elif zcode == "EM":
-        if not buyback_m or all((v or 0) == 0 for v in buyback_m):
-            extra = fetch_eodhd_buybacks(ysym)
+        sec_bb = fetch_sec_edgar_buybacks(ysym)
+        if sec_bb:
+            remaining_auth_m = sec_bb.get("remaining_auth_m")
+            if "SEC EDGAR (XBRL)" not in active_sources:
+                active_sources.append("SEC EDGAR (XBRL)")
+            for yr, rep_m in (sec_bb.get("rep_by_yr_m") or {}).items():
+                cur = merged.setdefault(yr, {})
+                if cur.get("buyback") is None:
+                    cur["buyback"] = rep_m * 1e6
+                if cur.get("net_buyback") is None:
+                    cur["net_buyback"] = rep_m * 1e6 - abs(cur.get("issuance") or 0.0)
 
-    if extra:
-        active_sources.insert(0, extra["source"])
-        rep_ext = extra.get("rep_by_yr_m") or {}
-        sh_ext = extra.get("shares_by_yr_m") or {}
-        all_ext_yrs = sorted(set(rep_ext.keys()) | set(sh_ext.keys()))[-6:]
-        for yr in all_ext_yrs:
-            cur = yr_map.get(yr)
-            if cur is None:
-                if sh_ext.get(yr) is not None or rep_ext.get(yr) is not None:
-                    yr_map[yr] = {"sh": sh_ext.get(yr), "rep": rep_ext.get(yr) or 0.0}
+    # 2. FMP optionnel pour Europe hors SEC (jusqu'à 10 ans IFRS)
+    if not sec_recs and zcode in ("EU", "FR", "DE", "IT", "CH", "GB"):
+        fmp_recs = fetch_fmp_deep_quant(ysym)
+        if fmp_recs:
+            active_sources.append("FMP (IFRS)")
+            for yr, rec in fmp_recs.items():
+                merged[yr] = dict(rec)
+
+    # 3. EODHD optionnel pour marchés émergents
+    if not sec_recs and zcode == "EM":
+        eod = fetch_eodhd_buybacks(ysym)
+        if eod:
+            active_sources.append("EODHD")
+            for yr, rep_m in (eod.get("rep_by_yr_m") or {}).items():
+                cur = merged.setdefault(yr, {})
+                cur["buyback"] = rep_m * 1e6
+                cur["net_buyback"] = rep_m * 1e6
+
+    # 4. Yahoo Finance annuel (socle universel 13 zones ; prioritaire sur les années récentes)
+    if yf_records:
+        active_sources.append("Yahoo Finance")
+        for yr, rec in yf_records.items():
+            if yr not in merged:
+                merged[yr] = dict(rec)
             else:
-                if (cur["rep"] is None or cur["rep"] == 0) and rep_ext.get(yr):
-                    cur["rep"] = rep_ext[yr]
-                if cur["sh"] is None and sh_ext.get(yr):
-                    cur["sh"] = sh_ext[yr]
+                for k, v in rec.items():
+                    if v is not None:
+                        merged[yr][k] = v
 
-    # Reconstruit les séries chronologiques (jusqu'à 6 exercices max)
-    sorted_yrs = sorted(yr_map.keys())[-6:]
-    out_years, out_shares, out_buybacks = [], [], []
-    for yr in sorted_yrs:
-        out_years.append(yr)
-        out_shares.append(yr_map[yr]["sh"])
-        out_buybacks.append(round(yr_map[yr]["rep"] or 0.0, 2))
+    sorted_yrs = sorted([y for y in merged.keys() if str(y).isdigit()])[-11:]
+    mcap_now = safe_float(info.get("marketCap"))
+    shares_now = safe_float(info.get("sharesOutstanding"))
 
-    valid_sh = [s for s in out_shares if s is not None and s > 0]
-    total_change_pct = bb.get("total_change_pct")
-    annual_rate_pct = bb.get("annual_rate_pct")
+    out_fy = []
+    out_shares_m = []
+    out_buyback_m = []
+    out_net_bb_m = []
+    out_div_paid_m = []
+    out_debt_repay_m = []
+    out_tot_ret_m = []
+    out_tot_ret_debt_m = []
+    out_mcap_m = []
+    out_dy_pct = []
+    out_bby_pct = []
+    out_debty_pct = []
+    out_sy_pct = []
+    out_sy_debt_pct = []
+
+    prev_debt = None
+    for idx_y, yr in enumerate(sorted_yrs):
+        r = merged[yr]
+        fy_lbl = f"FY{yr[-2:]}"
+        sh = r.get("shares") or shares_now
+        sh_m = round(sh / 1e6, 2) if (sh and sh > 0) else None
+
+        div_p = abs(r.get("div_paid") or 0.0)
+        bb_g = abs(r.get("buyback") or 0.0)
+        net_bb = r.get("net_buyback")
+        if net_bb is None:
+            net_bb = bb_g - abs(r.get("issuance") or 0.0)
+
+        debt_rep = r.get("debt_repay")
+        cur_debt = r.get("debt")
+        if debt_rep is None and prev_debt is not None and cur_debt is not None:
+            debt_rep = prev_debt - cur_debt
+        if cur_debt is not None:
+            prev_debt = cur_debt
+        debt_rep = debt_rep or 0.0
+
+        div_m = round(div_p / 1e6, 2)
+        bb_m = round(bb_g / 1e6, 2)
+        nbb_m = round(net_bb / 1e6, 2)
+        drep_m = round(debt_rep / 1e6, 2)
+        tot_m = round(div_m + nbb_m, 2)
+        tot_d_m = round(div_m + nbb_m + drep_m, 2)
+
+        # Capitalisation historique fin d'exercice
+        yr_price = r.get("yr_price")
+        if yr_price is None and hist_close is not None and not hist_close.empty:
+            try:
+                yr_sl = hist_close[hist_close.index.year == int(yr)]
+                if not yr_sl.empty:
+                    yr_price = float(yr_sl.iloc[-1])
+            except Exception:
+                pass
+        mcap_yr_m = None
+        if yr_price and yr_price > 0 and sh and sh > 0:
+            mcap_yr_m = round((yr_price * sh) / 1e6, 1)
+        elif idx_y == len(sorted_yrs) - 1 and mcap_now and mcap_now > 0:
+            mcap_yr_m = round(mcap_now / 1e6, 1)
+
+        # Shareholder Yields (%)
+        dy_p = bby_p = debty_p = sy_p = syd_p = None
+        if mcap_yr_m and mcap_yr_m > 0:
+            dy_raw = (div_m / mcap_yr_m) * 100.0
+            bby_raw = (nbb_m / mcap_yr_m) * 100.0
+            dby_raw = (drep_m / mcap_yr_m) * 100.0
+            if 0.0 <= dy_raw <= 30.0:
+                dy_p = round(dy_raw, 2)
+            if -35.0 <= bby_raw <= 35.0:
+                bby_p = round(bby_raw, 2)
+            if -35.0 <= dby_raw <= 35.0:
+                debty_p = round(dby_raw, 2)
+            if dy_p is not None or bby_p is not None:
+                sy_p = round((dy_p or 0.0) + (bby_p or 0.0), 2)
+                syd_p = round(sy_p + (debty_p or 0.0), 2)
+
+        out_fy.append(fy_lbl)
+        out_shares_m.append(sh_m)
+        out_buyback_m.append(bb_m)
+        out_net_bb_m.append(nbb_m)
+        out_div_paid_m.append(div_m)
+        out_debt_repay_m.append(drep_m)
+        out_tot_ret_m.append(tot_m)
+        out_tot_ret_debt_m.append(tot_d_m)
+        out_mcap_m.append(mcap_yr_m)
+        out_dy_pct.append(dy_p)
+        out_bby_pct.append(bby_p)
+        out_debty_pct.append(debty_p)
+        out_sy_pct.append(sy_p)
+        out_sy_debt_pct.append(syd_p)
+
+    def calc_pc_series(arr):
+        pos = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
+        if len(pos) < 2:
+            return None, None
+        i0, v0 = pos[0]
+        i1, v1 = pos[-1]
+        n = max(i1 - i0, 1)
+        return round(((v1 - v0) / v0) * 100.0, 2), round((((v1 / v0) ** (1.0 / n)) - 1.0) * 100.0, 2)
+
+    valid_sh = [s for s in out_shares_m if s is not None and s > 0]
+    total_change_pct = (buybacks or {}).get("total_change_pct")
+    annual_rate_pct = (buybacks or {}).get("annual_rate_pct")
     if len(valid_sh) >= 2:
         total_change_pct = round(((valid_sh[-1] - valid_sh[0]) / valid_sh[0]) * 100.0, 2)
         n_yrs = max(len(valid_sh) - 1, 1)
         annual_rate_pct = round((((valid_sh[-1] / valid_sh[0]) ** (1.0 / n_yrs)) - 1.0) * 100.0, 2)
 
-    bb.update({
-        "years": out_years,
-        "shares_m": out_shares,
-        "buyback_m": out_buybacks,
+    div_perf, div_cagr = calc_pc_series(out_div_paid_m)
+    bb_perf, bb_cagr = calc_pc_series(out_net_bb_m)
+    tot_perf, tot_cagr = calc_pc_series(out_tot_ret_m)
+    mcap_perf, mcap_cagr = calc_pc_series(out_mcap_m)
+
+    quarterly = _extract_quarterly_mcap_and_buybacks(tk, ysym, hist_close, info, fin_curr, is_pence)
+
+    bb_out = dict(buybacks or {})
+    bb_out.update({
+        "years": out_fy,
+        "fin_currency": fin_curr,
+        "shares_m": out_shares_m,
+        "buyback_m": out_buyback_m,
+        "net_buyback_m": out_net_bb_m,
+        "div_paid_m": out_div_paid_m,
+        "debt_repay_m": out_debt_repay_m,
+        "total_return_m": out_tot_ret_m,
+        "total_return_with_debt_m": out_tot_ret_debt_m,
+        "mcap_m": out_mcap_m,
+        "div_yield_hist_pct": out_dy_pct,
+        "bb_yield_hist_pct": out_bby_pct,
+        "debt_yield_hist_pct": out_debty_pct,
+        "shareholder_yield_pct": out_sy_pct,
+        "shareholder_yield_with_debt_pct": out_sy_debt_pct,
+        "quarterly": quarterly,
+        "div_paid_perf": div_perf, "div_paid_cagr": div_cagr,
+        "net_bb_perf": bb_perf, "net_bb_cagr": bb_cagr,
+        "total_return_perf": tot_perf, "total_return_cagr": tot_cagr,
+        "mcap_perf": mcap_perf, "mcap_cagr": mcap_cagr,
         "total_change_pct": total_change_pct,
         "annual_rate_pct": annual_rate_pct,
-        "last_buyback_m": out_buybacks[-1] if out_buybacks else None,
+        "last_buyback_m": out_net_bb_m[-1] if out_net_bb_m else None,
+        "remaining_auth_m": remaining_auth_m,
         "zone_code": zcode,
         "zone": zmeta["zone"],
         "flag": zmeta["flag"],
         "reliability": zmeta["reliability"],
         "sources": active_sources or [zmeta["primary_source"]],
-        "remaining_auth_m": remaining_auth_m,
-        "note": zmeta["note"],
-        "links": links,
     })
-    return bb
+    return bb_out
 
 
 def fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence):
@@ -2887,7 +3253,12 @@ def fetch_stock_data(mic_ticker, meta):
         raw_clean if not raw_clean.empty else adj_clean,
         consensus_data, is_pence=is_pence
     )
-    buybacks = enrich_buybacks_multi_source(mic_ticker, ysym, meta.get("name", ""), buybacks)
+    buybacks = enrich_buybacks_multi_source(
+        mic_ticker, ysym, meta.get("name", ""), buybacks,
+        tk=tk, info=info, yf_records=yf_annual_records,
+        hist_close=raw_clean if not raw_clean.empty else adj_clean,
+        is_pence=is_pence
+    )
     dividends = compute_dividend_history(
         div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")
     )

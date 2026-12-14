@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.1 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.2 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -455,7 +455,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.1</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.2</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -705,6 +705,14 @@ let activeFvViewMode = "chart";
 let activeFvDraft = null;
 let activeQuantInfo = null;
 let activeQuantExpand = null;
+let activeBbStacked = true;
+let activeBbIncludeDebt = false;
+let activeSyShowDiv = true;
+let activeSyShowBb = true;
+let activeSyShowDebt = false;
+let activeCapBbFreq = "annual";
+let activeBbInfo = null;
+let activeBbExpand = null;
 let activeCharts = [];
 
 // ============================================================================
@@ -2055,7 +2063,41 @@ function buildPreviewAnalytics(item) {
   return {
     isPreview: true, reg_5y: mkReg(), reg_3y: mkReg(), reg_series: previewSeries,
     valuation: { years: peYears, pe: peArr, pfcf: pfcfArr, pe_median: med(peArr), pfcf_median: med(pfcfArr), pe_current: peArr[4], pfcf_current: pfcfArr[4], forward_pe: +(peArr[4]*0.88).toFixed(1), ev_ebitda: +(basePe*0.68).toFixed(1) },
-    buybacks: { years: bbYears, shares_m, buyback_m, total_change_pct: +(((shares_m[3]-shares_m[0])/shares_m[0])*100).toFixed(2), annual_rate_pct: annualRate, last_buyback_m: buyback_m[3] },
+    buybacks: (() => {
+      const estY = item.profile.includes("Rendement") ? 0.040 : item.profile.includes("Défensif") ? 0.024 : item.profile.includes("Polyvalent") ? 0.015 : 0.004;
+      const bbMcap = qYears.map((_, i) => +(Math.max(500, qRev[i] * (item.profile.includes("Offensif") ? 6.5 : 3.8))).toFixed(1));
+      const bbDivPaid = qYears.map((_, i) => +(bbMcap[i] * estY * (0.88 + rng() * 0.24)).toFixed(1));
+      const bbNet = qYears.map((_, i) => isDilutive ? +(-(bbMcap[i] * (0.006 + rng() * 0.01))).toFixed(1) : +(bbMcap[i] * (0.015 + rng() * 0.025)).toFixed(1));
+      const bbGross = bbNet.map(v => v > 0 ? +(v * 1.12).toFixed(1) : +(rng() * 15).toFixed(1));
+      const bbDebtRep = qYears.map((_, i) => +((rng() - 0.42) * bbMcap[i] * 0.018).toFixed(1));
+      const bbTot = qYears.map((_, i) => +(bbDivPaid[i] + bbNet[i]).toFixed(1));
+      const bbTotDebt = qYears.map((_, i) => +(bbDivPaid[i] + bbNet[i] + bbDebtRep[i]).toFixed(1));
+      const bbDy = qYears.map((_, i) => +((bbDivPaid[i] / bbMcap[i]) * 100).toFixed(2));
+      const bbBby = qYears.map((_, i) => +((bbNet[i] / bbMcap[i]) * 100).toFixed(2));
+      const bbDebty = qYears.map((_, i) => +((bbDebtRep[i] / bbMcap[i]) * 100).toFixed(2));
+      const bbSy = qYears.map((_, i) => +(bbDy[i] + bbBby[i]).toFixed(2));
+      const bbSyDebt = qYears.map((_, i) => +(bbSy[i] + bbDebty[i]).toFixed(2));
+      const [dpP, dpC] = calcPC(bbDivPaid);
+      const [nbP, nbC] = calcPC(bbNet);
+      const [trP, trC] = calcPC(bbTot);
+      const [mcP, mcC] = calcPC(bbMcap);
+      const qLabels = ["Q123","Q223","Q323","Q423","Q124","Q224","Q324","Q424","Q125","Q225","Q325","Q425"];
+      const lastMc = bbMcap[bbMcap.length - 1];
+      const qMc = qLabels.map((_, i) => +(lastMc * (0.78 + i * 0.022 + Math.sin(i * 0.7) * 0.09)).toFixed(1));
+      const qNbb = qLabels.map((_, i) => isDilutive ? +(-(qMc[i] * 0.002)).toFixed(1) : +(qMc[i] * (0.005 + rng() * 0.007)).toFixed(1));
+      return {
+        years: qYears, fin_currency: item.currency, shares_m: qShares, buyback_m: bbGross,
+        net_buyback_m: bbNet, div_paid_m: bbDivPaid, debt_repay_m: bbDebtRep,
+        total_return_m: bbTot, total_return_with_debt_m: bbTotDebt, mcap_m: bbMcap,
+        div_yield_hist_pct: bbDy, bb_yield_hist_pct: bbBby, debt_yield_hist_pct: bbDebty,
+        shareholder_yield_pct: bbSy, shareholder_yield_with_debt_pct: bbSyDebt,
+        quarterly: { labels: qLabels, mcap_m: qMc, net_buyback_m: qNbb },
+        div_paid_perf: dpP, div_paid_cagr: dpC, net_bb_perf: nbP, net_bb_cagr: nbC,
+        total_return_perf: trP, total_return_cagr: trC, mcap_perf: mcP, mcap_cagr: mcC,
+        total_change_pct: shPerf, annual_rate_pct: shCagr, last_buyback_m: bbNet[bbNet.length - 1],
+        sources: ["Aperçu estimatif"]
+      };
+    })(),
     dividends: (() => {
       const estY = item.profile.includes("Rendement") ? 4.2 : item.profile.includes("Défensif") ? 2.4 : item.profile.includes("Polyvalent") ? 1.5 : 0.0;
       if (estY <= 0) {
@@ -2579,6 +2621,485 @@ function normalizeQuantForDisplay(item, analytics) {
       roce_5y: km.roce_5y ?? avg5(q.roce)
     }
   };
+}
+
+const BB_HELP_TEXTS = {
+  sr: "Shareholder Returns (Retour total aux actionnaires) : cumule les dividendes versés (or), les rachats d'actions nets (corail) et, en option, le remboursement net de la dette (bleu). Utilisez Empilé/Groupé pour analyser la répartition.",
+  sy: "Shareholder Yield (%) : mesure le rendement global rendu aux actionnaires rapporté à la capitalisation boursière de chaque exercice (Dividend Yield + Buyback Yield + optionnellement Debt Paydown Yield), avec repères Max / Médiane / Min.",
+  cap_bb: "Capitalisation & Buybacks : compare la capitalisation boursière (barres bleues vers le haut) aux rachats nets d'actions (barres or vers le bas, convention négative = sortie de cash relutive). Idéal pour vérifier si la direction rachète massivement quand le titre est décoté.",
+  div_vs_bb: "Flux Actionnaires (style Cash Flow) : compare directement les sorties de trésorerie en Dividendes versés (bleu) et en Émission / Rachat net d'actions (or). Les barres négatives indiquent un retour de cash aux actionnaires.",
+  dps: "Historique des Dividendes par action (DPS annuel en barres vertes) et du Rendement annuel sur cours de clôture (courbe dorée)."
+};
+
+function toggleBbInfo(cardId) {
+  activeBbInfo = (activeBbInfo === cardId) ? null : cardId;
+  renderStockModal();
+}
+
+function toggleBbExpand(cardId) {
+  activeBbExpand = (activeBbExpand === cardId) ? null : cardId;
+  renderStockModal();
+}
+
+function normalizeBuybacksForDisplay(item, analytics) {
+  const bb = (analytics && analytics.buybacks) || {};
+  const q = (analytics && analytics.quant) || {};
+  const div = (analytics && analytics.dividends) || {};
+  const bbMeta = getBuybackZoneMeta(item, bb);
+
+  const rawYrs = Array.isArray(bb.years) ? bb.years : [];
+  const years = rawYrs.map(y => String(y).startsWith("FY") ? String(y) : "FY" + String(y).slice(-2));
+  const n = years.length;
+  const hasRichV42 = Array.isArray(bb.div_paid_m) || Array.isArray(bb.net_buyback_m) || Array.isArray(bb.shareholder_yield_pct);
+
+  const sharesM = Array.isArray(bb.shares_m) ? bb.shares_m : [];
+  const buybackM = Array.isArray(bb.buyback_m) ? bb.buyback_m : [];
+  const netBbM = Array.isArray(bb.net_buyback_m) ? bb.net_buyback_m : buybackM;
+
+  // Fallback propre avant le 1er run update_data.py v4.2 : estime div_paid_m depuis annual_dps * shares_m si dispo
+  let divPaidM = Array.isArray(bb.div_paid_m) ? bb.div_paid_m : null;
+  if (!divPaidM) {
+    const dpsMap = {};
+    if (Array.isArray(div.years) && Array.isArray(div.annual_dps)) {
+      div.years.forEach((y, i) => { dpsMap[String(y).replace("*", "").slice(-2)] = div.annual_dps[i] || 0; });
+    }
+    divPaidM = years.map((fy, i) => {
+      const sh = sharesM[i] || 0;
+      const dps = dpsMap[fy.slice(-2)] || 0;
+      return +(sh * dps).toFixed(1);
+    });
+  }
+
+  const debtRepayM = Array.isArray(bb.debt_repay_m) ? bb.debt_repay_m : years.map(() => 0);
+  const totRetM = Array.isArray(bb.total_return_m) ? bb.total_return_m : years.map((_, i) => +((divPaidM[i] || 0) + (netBbM[i] || 0)).toFixed(1));
+  const totRetDebtM = Array.isArray(bb.total_return_with_debt_m) ? bb.total_return_with_debt_m : years.map((_, i) => +((divPaidM[i] || 0) + (netBbM[i] || 0) + (debtRepayM[i] || 0)).toFixed(1));
+
+  // Fallback market cap historique depuis fair_value_data.prices * shares_m si pre-v4.2
+  let mcapM = Array.isArray(bb.mcap_m) ? bb.mcap_m : null;
+  if (!mcapM) {
+    const fvd = (analytics && analytics.fair_value_data) || {};
+    const pMap = {};
+    if (Array.isArray(fvd.years) && Array.isArray(fvd.prices)) {
+      fvd.years.forEach((y, i) => { pMap[String(y).slice(-2)] = fvd.prices[i]; });
+    }
+    const curMcapM = (analytics && analytics.market_cap) ? +(analytics.market_cap / 1e6).toFixed(1) : null;
+    mcapM = years.map((fy, i) => {
+      const p = pMap[fy.slice(-2)];
+      const sh = sharesM[i];
+      if (p && sh) return +(p * sh).toFixed(1);
+      if (i === n - 1 && curMcapM) return curMcapM;
+      return null;
+    });
+  }
+
+  const calcYields = (arr) => years.map((_, i) => {
+    const mc = mcapM[i];
+    if (!mc || mc <= 0 || arr[i] === null || arr[i] === undefined) return null;
+    const y = (arr[i] / mc) * 100;
+    return (y >= -35 && y <= 35) ? +y.toFixed(2) : null;
+  });
+
+  const dyHist = Array.isArray(bb.div_yield_hist_pct) ? bb.div_yield_hist_pct : calcYields(divPaidM);
+  const bbyHist = Array.isArray(bb.bb_yield_hist_pct) ? bb.bb_yield_hist_pct : calcYields(netBbM);
+  const debtyHist = Array.isArray(bb.debt_yield_hist_pct) ? bb.debt_yield_hist_pct : calcYields(debtRepayM);
+  const syHist = Array.isArray(bb.shareholder_yield_pct) ? bb.shareholder_yield_pct : years.map((_, i) => (dyHist[i] !== null || bbyHist[i] !== null) ? +((dyHist[i] || 0) + (bbyHist[i] || 0)).toFixed(2) : null);
+  const syDebtHist = Array.isArray(bb.shareholder_yield_with_debt_pct) ? bb.shareholder_yield_with_debt_pct : years.map((_, i) => syHist[i] !== null ? +(syHist[i] + (debtyHist[i] || 0)).toFixed(2) : null);
+
+  const calcPC = (arr) => {
+    const pos = (arr || []).map((v, i) => [i, v]).filter(([, v]) => v !== null && v > 0);
+    if (pos.length < 2) return [null, null];
+    const [i0, v0] = pos[0], [i1, v1] = pos[pos.length - 1];
+    const sp = Math.max(1, i1 - i0);
+    return [+(((v1 - v0) / v0) * 100).toFixed(1), +((Math.pow(v1 / v0, 1 / sp) - 1) * 100).toFixed(1)];
+  };
+  const [dpP, dpC] = bb.div_paid_perf !== undefined ? [bb.div_paid_perf, bb.div_paid_cagr] : calcPC(divPaidM);
+  const [nbP, nbC] = bb.net_bb_perf !== undefined ? [bb.net_bb_perf, bb.net_bb_cagr] : calcPC(netBbM);
+  const [trP, trC] = bb.total_return_perf !== undefined ? [bb.total_return_perf, bb.total_return_cagr] : calcPC(totRetM);
+  const [mcP, mcC] = bb.mcap_perf !== undefined ? [bb.mcap_perf, bb.mcap_cagr] : calcPC(mcapM);
+
+  return {
+    ...bb,
+    years,
+    fin_currency: bb.fin_currency || q.fin_currency || item.currency,
+    shares_m: sharesM,
+    buyback_m: buybackM,
+    net_buyback_m: netBbM,
+    div_paid_m: divPaidM,
+    debt_repay_m: debtRepayM,
+    total_return_m: totRetM,
+    total_return_with_debt_m: totRetDebtM,
+    mcap_m: mcapM,
+    div_yield_hist_pct: dyHist,
+    bb_yield_hist_pct: bbyHist,
+    debt_yield_hist_pct: debtyHist,
+    shareholder_yield_pct: syHist,
+    shareholder_yield_with_debt_pct: syDebtHist,
+    quarterly: bb.quarterly || null,
+    div_paid_perf: dpP, div_paid_cagr: dpC,
+    net_bb_perf: nbP, net_bb_cagr: nbC,
+    total_return_perf: trP, total_return_cagr: trC,
+    mcap_perf: mcP, mcap_cagr: mcC,
+    hasRichV42,
+    zone: bbMeta.zone,
+    flag: bbMeta.flag,
+    reliability: bbMeta.reliability,
+    sources: bbMeta.sources,
+    remaining_auth_m: bbMeta.remaining_auth_m
+  };
+}
+
+function renderShareholderReturnsChart(canvasId, bb, stacked = true, includeDebt = false) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !bb.years.length) return;
+  const datasets = [
+    {
+      label: "Dividendes",
+      data: bb.div_paid_m,
+      backgroundColor: "#EAB308",
+      borderRadius: 4,
+      maxBarThickness: stacked ? 28 : 14,
+      stack: stacked ? "sr" : undefined,
+      order: 2
+    },
+    {
+      label: "Rachats d'actions nets",
+      data: bb.net_buyback_m,
+      backgroundColor: "#F97316",
+      borderRadius: 4,
+      maxBarThickness: stacked ? 28 : 14,
+      stack: stacked ? "sr" : undefined,
+      order: 2
+    },
+    ...(includeDebt ? [{
+      label: "Remboursement dette",
+      data: bb.debt_repay_m,
+      backgroundColor: "#60A5FA",
+      borderRadius: 4,
+      maxBarThickness: stacked ? 28 : 14,
+      stack: stacked ? "sr" : undefined,
+      order: 2
+    }] : []),
+    {
+      type: "line",
+      label: "Retour actionnaire total",
+      data: includeDebt ? bb.total_return_with_debt_m : bb.total_return_m,
+      borderColor: "#38BDF8",
+      backgroundColor: "#38BDF8",
+      borderWidth: 2.2,
+      pointRadius: 2.8,
+      pointHoverRadius: 4.5,
+      tension: 0.28,
+      order: 1
+    }
+  ];
+
+  activeCharts.push(new Chart(canvas, {
+    type: "bar",
+    data: { labels: bb.years, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+        tooltip: {
+          callbacks: {
+            label: c => `${c.dataset.label} : ${fmtCompactMoneyM(c.raw)} ${bb.fin_currency}`
+          }
+        }
+      },
+      scales: {
+        x: { stacked, ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        y: {
+          stacked,
+          ticks: { color: "#64748B", font: { size: 9 }, maxTicksLimit: 5, callback: v => fmtCompactMoneyM(v) },
+          grid: { color: "rgba(148,163,184,0.10)" },
+          border: { display: false }
+        }
+      }
+    }
+  }));
+}
+
+function renderShareholderYieldChart(canvasId, bb, showDiv = true, showBb = true, showDebt = false) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !bb.years.length) return;
+  const mainSeries = showDebt ? bb.shareholder_yield_with_debt_pct : bb.shareholder_yield_pct;
+  const validMain = mainSeries.filter(v => v !== null && v !== undefined && isFinite(v));
+  if (!validMain.length) return;
+
+  const hiV = Math.max(...validMain);
+  const loV = Math.min(...validMain);
+  const sortedM = [...validMain].sort((a, b) => a - b);
+  const medV = sortedM[Math.floor(sortedM.length / 2)];
+
+  const refLinesPlugin = {
+    id: "syRefLines",
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.y) return;
+      ctx.save();
+      const refs = [
+        { val: hiV, label: `Haut: ${hiV.toFixed(2).replace(".", ",")}%`, color: "rgba(52,211,153,0.65)", txt: "#6EE7B7" },
+        { val: medV, label: `Médiane: ${medV.toFixed(2).replace(".", ",")}%`, color: "rgba(251,191,36,0.65)", txt: "#FDE68A" },
+        { val: loV, label: `Bas: ${loV.toFixed(2).replace(".", ",")}%`, color: "rgba(251,113,133,0.65)", txt: "#FDA4AF" }
+      ];
+      refs.forEach(rf => {
+        const y = scales.y.getPixelForValue(rf.val);
+        if (y < chartArea.top - 4 || y > chartArea.bottom + 4) return;
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = rf.color;
+        ctx.lineWidth = 1;
+        ctx.moveTo(chartArea.left, y);
+        ctx.lineTo(chartArea.right, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+        ctx.fillStyle = rf.txt;
+        ctx.textAlign = "right";
+        ctx.fillText(rf.label, chartArea.right - 3, y - 4);
+      });
+      ctx.restore();
+    }
+  };
+
+  const datasets = [
+    {
+      label: "Shareholder Yield",
+      data: mainSeries,
+      borderColor: "#3B82F6",
+      backgroundColor: "rgba(59,130,246,0.12)",
+      fill: true,
+      borderWidth: 2.5,
+      pointRadius: 2.8,
+      tension: 0.25,
+      spanGaps: true
+    },
+    ...(showDiv ? [{
+      label: "Dividend Yield",
+      data: bb.div_yield_hist_pct,
+      borderColor: "#10B981",
+      backgroundColor: "#10B981",
+      borderWidth: 1.7,
+      pointRadius: 2,
+      tension: 0.25,
+      spanGaps: true
+    }] : []),
+    ...(showBb ? [{
+      label: "Buyback Yield",
+      data: bb.bb_yield_hist_pct,
+      borderColor: "#F97316",
+      backgroundColor: "#F97316",
+      borderWidth: 1.7,
+      pointRadius: 2,
+      tension: 0.25,
+      spanGaps: true
+    }] : []),
+    ...(showDebt ? [{
+      label: "Debt Paydown Yield",
+      data: bb.debt_yield_hist_pct,
+      borderColor: "#A78BFA",
+      backgroundColor: "#A78BFA",
+      borderDash: [3, 3],
+      borderWidth: 1.5,
+      pointRadius: 1.8,
+      tension: 0.25,
+      spanGaps: true
+    }] : [])
+  ];
+
+  activeCharts.push(new Chart(canvas, {
+    type: "line",
+    data: { labels: bb.years, datasets },
+    plugins: [refLinesPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 14, right: 4, left: 2, bottom: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+        tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(2).replace(".", ",")}%` } }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        y: {
+          ticks: { color: "#64748B", font: { size: 9 }, maxTicksLimit: 5, callback: v => v + "%" },
+          grid: { color: "rgba(148,163,184,0.08)" },
+          border: { display: false }
+        }
+      }
+    }
+  }));
+}
+
+function renderCapVsBuybacksChart(canvasId, bb, freq = "annual") {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const useQ = (freq === "quarterly" && bb.quarterly && Array.isArray(bb.quarterly.labels) && bb.quarterly.labels.length >= 2);
+  const labels = useQ ? bb.quarterly.labels : bb.years;
+  const mcapArr = useQ ? bb.quarterly.mcap_m : bb.mcap_m;
+  const netBbPos = useQ ? bb.quarterly.net_buyback_m : bb.net_buyback_m;
+  // Convention Baggr / Adobe : rachat net d'actions affiché en négatif (sortie de cash vers l'actionnaire = barre or vers le bas)
+  const netIssArr = (netBbPos || []).map(v => (v !== null && v !== undefined && isFinite(v)) ? +(-v).toFixed(2) : null);
+
+  const validMc = (mcapArr || []).filter(v => v !== null && isFinite(v));
+  const validNi = netIssArr.filter(v => v !== null && isFinite(v));
+  if (!validMc.length && !validNi.length) return;
+
+  const isBnMc = validMc.length && Math.max(...validMc.map(Math.abs)) >= 1000;
+  const fmtVal = v => {
+    const a = Math.abs(v);
+    if (a >= 1000) return (v / 1000).toFixed(a >= 100000 ? 0 : 1).replace(".", ",");
+    return Number(v).toFixed(a >= 100 ? 0 : 1).replace(".", ",");
+  };
+
+  const capBbPlugin = {
+    id: "capBbLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      const nL = labels.length;
+      const step = nL > 12 ? 2 : 1;
+      const m0 = chart.getDatasetMeta(0);
+      if (m0 && m0.data) {
+        ctx.fillStyle = "#E2E8F0";
+        m0.data.forEach((b, i) => {
+          if (step > 1 && i !== 0 && i !== nL - 1 && i % step !== 0) return;
+          const v = mcapArr[i];
+          if (v !== null && v !== undefined && isFinite(v)) ctx.fillText(fmtVal(v), b.x, b.y - 5);
+        });
+      }
+      const m1 = chart.getDatasetMeta(1);
+      if (m1 && m1.data) {
+        ctx.fillStyle = "#FDE68A";
+        m1.data.forEach((b, i) => {
+          if (step > 1 && i !== 0 && i !== nL - 1 && i % step !== 0) return;
+          const v = netIssArr[i];
+          if (v !== null && v !== undefined && isFinite(v) && Math.abs(v) > 0.1) {
+            ctx.fillText(fmtVal(v), b.x, v <= 0 ? b.y + 10 : b.y - 4);
+          }
+        });
+      }
+      ctx.restore();
+    }
+  };
+
+  const maxMc = Math.max(...validMc, 10);
+  const minNi = Math.min(...validNi, 0);
+
+  activeCharts.push(new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        { label: "Capitalisation", data: mcapArr, backgroundColor: "#5B8DEF", borderRadius: 4, maxBarThickness: useQ ? 16 : 22 },
+        { label: "Émission nette d'actions", data: netIssArr, backgroundColor: "#F5D07A", borderRadius: 4, maxBarThickness: useQ ? 16 : 22 }
+      ]
+    },
+    plugins: [capBbPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 18, bottom: 10, left: 2, right: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+        tooltip: {
+          callbacks: {
+            label: c => `${c.dataset.label} : ${fmtCompactMoneyM(c.raw)} ${bb.fin_currency}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9, weight: "600" }, maxRotation: useQ ? 45 : 0 }, grid: { display: false }, border: { display: false } },
+        y: {
+          suggestedMax: maxMc * 1.16,
+          suggestedMin: minNi < 0 ? Math.min(minNi * 1.6, -maxMc * 0.14) : 0,
+          ticks: { color: "#64748B", font: { size: 9 }, maxTicksLimit: 5, callback: v => fmtCompactMoneyM(v) },
+          grid: { color: "rgba(148,163,184,0.08)" },
+          border: { display: false }
+        }
+      }
+    }
+  }));
+}
+
+function renderDivVsBuybacksOutflowChart(canvasId, bb) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !bb.years.length) return;
+  // Convention Cash Flow (style capture Visa) : sorties de cash vers les actionnaires orientées vers le bas (négatif)
+  const divNeg = bb.div_paid_m.map(v => (v !== null && isFinite(v)) ? +(-Math.abs(v)).toFixed(2) : null);
+  const netIss = bb.net_buyback_m.map(v => (v !== null && isFinite(v)) ? +(-v).toFixed(2) : null);
+  const allV = [...divNeg, ...netIss].filter(v => v !== null && isFinite(v));
+  if (!allV.length) return;
+
+  const isBn = Math.max(...allV.map(Math.abs)) >= 1000;
+  const fmtOut = v => isBn ? (v / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1).replace(".", ",") : Number(v).toFixed(Math.abs(v) >= 100 ? 0 : 1).replace(".", ",");
+
+  const outflowPlugin = {
+    id: "outflowBarLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      chart.data.datasets.forEach((ds, dsIdx) => {
+        const meta = chart.getDatasetMeta(dsIdx);
+        if (!meta || !meta.data) return;
+        ctx.fillStyle = dsIdx === 0 ? "#DBEAFE" : "#FEF3C7";
+        meta.data.forEach((b, i) => {
+          const v = ds.data[i];
+          if (v === null || v === undefined || !isFinite(v) || Math.abs(v) < 0.05) return;
+          const yPos = v < 0 ? b.y + 10 : b.y - 5;
+          ctx.fillText(fmtOut(v), b.x, yPos);
+        });
+      });
+      ctx.restore();
+    }
+  };
+
+  const minV = Math.min(...allV, 0);
+  const maxV = Math.max(...allV, 0);
+
+  activeCharts.push(new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: bb.years,
+      datasets: [
+        { label: "Total des dividendes versés", data: divNeg, backgroundColor: "#5B8DEF", borderRadius: 4, maxBarThickness: 20 },
+        { label: "Émission nette d'actions", data: netIss, backgroundColor: "#F5D07A", borderRadius: 4, maxBarThickness: 20 }
+      ]
+    },
+    plugins: [outflowPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 12, bottom: 14, left: 2, right: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+        tooltip: {
+          callbacks: {
+            label: c => `${c.dataset.label} : ${fmtCompactMoneyM(c.raw)} ${bb.fin_currency}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        y: {
+          suggestedMin: minV * 1.18,
+          suggestedMax: maxV > 0 ? maxV * 1.18 : 0,
+          ticks: { color: "#64748B", font: { size: 9 }, maxTicksLimit: 5, callback: v => fmtCompactMoneyM(v) },
+          grid: { color: "rgba(148,163,184,0.08)" },
+          border: { display: false }
+        }
+      }
+    }
+  }));
 }
 
 // ============================================================================
@@ -4455,6 +4976,8 @@ function openStockModal(source, ticker) {
   activeShowPotentialInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
+  activeBbInfo = null;
+  activeBbExpand = null;
   const savedStart = (state.regStarts || {})[ticker];
   if (savedStart) {
     activeRegHorizon = "custom";
@@ -5279,136 +5802,246 @@ function renderStockModal() {
     if (item.yahoo && !analytics.hasDividendsHistory) {
       hydrateLiveRegressionSeries(item);
     }
-    const bb = analytics.buybacks || {};
+    const bb = normalizeBuybacksForDisplay(item, analytics);
     const div = analytics.dividends || {};
-    const bbMeta = getBuybackZoneMeta(item, bb);
-    const bbRelCls = bbMeta.reliability.includes("Excellente") || bbMeta.reliability.includes("Très bonne")
-      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-      : bbMeta.reliability.includes("Bonne")
-      ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-      : "bg-amber-500/15 text-amber-300 border-amber-500/30";
     const liveLoading = !!(liveRegCache[item.ticker] && liveRegCache[item.ticker].loading);
-    const rate = bb.annual_rate_pct, tot = bb.total_change_pct;
-    const verdict = rate === null || rate === undefined ? "Données indisponibles" : rate <= -0.5 ? "✅ Relutif (Rachats nets)" : rate <= 0.5 ? "⚖️ Stable" : "⚠️ Dilutif (Émissions / SBC)";
+    const rate = bb.annual_rate_pct;
+    const verdict = rate === null || rate === undefined ? "—" : rate <= -0.5 ? "✅ Relutif" : rate <= 0.5 ? "⚖️ Stable" : "⚠️ Dilutif";
     const vCol = rate <= -0.5 ? "text-emerald-400" : rate <= 0.5 ? "text-sky-300" : "text-rose-400";
 
     const curYield = (div.current_yield_pct !== null && div.current_yield_pct !== undefined && isFinite(div.current_yield_pct)) ? div.current_yield_pct : 0;
-    const buybackYield = (rate !== null && rate !== undefined && isFinite(rate)) ? -rate : 0;
-    const totalShareholderYield = +(curYield + buybackYield).toFixed(2);
+    const lastSySeries = activeSyShowDebt ? bb.shareholder_yield_with_debt_pct : bb.shareholder_yield_pct;
+    const validSy = (lastSySeries || []).filter(v => v !== null && isFinite(v));
+    const syHigh = validSy.length ? Math.max(...validSy) : null;
+    const syLow = validSy.length ? Math.min(...validSy) : null;
+    const syMed = validSy.length ? [...validSy].sort((a, b) => a - b)[Math.floor(validSy.length / 2)] : null;
+    const syLast = validSy.length ? validSy[validSy.length - 1] : null;
+    const buybackYieldNow = lastValid(bb.bb_yield_hist_pct) ?? ((rate !== null && rate !== undefined && isFinite(rate)) ? -rate : 0);
+    const totalShareholderYield = syLast !== null ? syLast : +(curYield + buybackYieldNow).toFixed(2);
     const tsyCol = totalShareholderYield >= 3.0 ? "text-emerald-300" : totalShareholderYield >= 0.5 ? "text-sky-300" : "text-rose-300";
+
     const hasDivBars = Array.isArray(div.years) && div.years.length > 0 && Array.isArray(div.annual_dps) && div.annual_dps.some(v => v > 0);
     const cagrDiv = div.cagr_5y_pct;
     const cagrDivCol = cagrDiv === null || cagrDiv === undefined ? "text-slate-400" : cagrDiv >= 5 ? "text-emerald-300" : cagrDiv >= 0 ? "text-sky-300" : "text-rose-300";
+    const hasQuarterly = !!(bb.quarterly && Array.isArray(bb.quarterly.labels) && bb.quarterly.labels.length >= 2);
+    const lastDivM = lastValid(bb.div_paid_m);
+    const lastNetBbM = lastValid(bb.net_buyback_m);
+    const lastTotRetM = lastValid(activeBbIncludeDebt ? bb.total_return_with_debt_m : bb.total_return_m);
 
-    bodyHtml = `
-      <!-- BANDEAU SYNTHÈSE : RETOUR ACTIONNAIRE TOTAL (DIVIDENDES + BUYBACKS NETS) -->
-      <div class="bg-slate-900/85 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs">
-        <div>
-          <div class="font-bold text-white">🤝 Retour Actionnaire Total (Dividendes + Rachats nets)</div>
-          <div class="text-[10.5px] text-slate-400 mt-0.5">
-            Dividende <b class="text-emerald-300">${curYield.toFixed(2).replace(".", ",")}%</b> + Impact Buybacks <b class="${buybackYield >= 0 ? 'text-sky-300' : 'text-rose-300'}">${buybackYield >= 0 ? "+" : ""}${buybackYield.toFixed(2).replace(".", ",")}%</b>/an
-          </div>
+    const bbCardHead = (id, title, sub = "") => `
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-sm font-extrabold text-white tracking-tight truncate">${title}</span>
+          <button type="button" onclick="toggleBbInfo('${id}')" title="Explication" class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[9.5px] font-bold flex items-center justify-center border border-slate-700 shrink-0">?</button>
+          ${sub ? `<span class="text-[9.5px] text-slate-500 font-mono shrink-0">${sub}</span>` : ""}
         </div>
-        <div class="text-right">
-          <div class="text-base font-extrabold ${tsyCol}">${totalShareholderYield >= 0 ? "+" : ""}${totalShareholderYield.toFixed(2).replace(".", ",")}% / an</div>
-        </div>
+        <button type="button" onclick="toggleBbExpand('${id}')" title="${activeBbExpand === id ? 'Réduire' : 'Agrandir'}" class="w-6 h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white text-xs flex items-center justify-center border border-slate-700/70 shrink-0">${activeBbExpand === id ? '✕' : '⤢'}</button>
       </div>
+      ${activeBbInfo === id ? `<div class="text-[10px] text-slate-300 bg-slate-900/95 border border-slate-700/80 rounded-xl px-2.5 py-1.5 leading-snug">${BB_HELP_TEXTS[id] || ""}</div>` : ""}
+    `;
 
-      <!-- GRILLE 2 COLONNES (DESKTOP & PAYSAGE) : DIVIDENDES | BUYBACKS -->
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+    const buildBbCard = (id, isExpanded = false) => {
+      const hCls = isExpanded ? "h-[46vh] min-h-[260px]" : "h-56";
+      const cid = (base) => isExpanded ? `${base}Exp` : base;
 
-        <!-- BLOC 1 : HISTORIQUE DES DIVIDENDES -->
-        <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-bold text-white">💰 Historique des Dividendes</span>
-            <span class="text-[10px] text-slate-400">
-              ${liveLoading ? "⏳ Chargement officiel..." : (div.sources && div.sources.length ? div.sources.join(" + ") : "Multi-sources")}
-            </span>
+      if (id === "sr") {
+        const last4Idx = bb.years.slice(-4).map((_, k) => bb.years.length - Math.min(4, bb.years.length) + k);
+        const mkRow = (lbl, colCls, arr, perf, cagr) => `
+          <tr class="border-t border-slate-800/80">
+            <td class="py-1 px-1.5 text-left font-bold ${colCls} whitespace-nowrap">${lbl}</td>
+            ${last4Idx.map(ix => `<td class="py-1 px-1 text-slate-200 font-mono">${arr[ix] !== null && arr[ix] !== undefined ? fmtCompactMoneyM(arr[ix]) : "—"}</td>`).join("")}
+            <td class="py-1 px-1 font-bold ${perf != null && perf >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${perf != null ? (perf > 0 ? "+" : "") + perf.toFixed(0) + "%" : "—"}</td>
+            <td class="py-1 px-1 font-bold ${cagr != null && cagr >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${cagr != null ? (cagr > 0 ? "+" : "") + cagr.toFixed(1).replace(".", ",") + "%" : "—"}</td>
+          </tr>
+        `;
+        return `
+          ${bbCardHead("sr", "Shareholder Returns", bb.fin_currency)}
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
+            <div class="flex gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              <button type="button" onclick="activeBbStacked=true;renderStockModal()" class="px-2 py-0.5 rounded-md font-bold ${activeBbStacked ? 'bg-sky-500 text-slate-950' : 'text-slate-400'}">Empilé</button>
+              <button type="button" onclick="activeBbStacked=false;renderStockModal()" class="px-2 py-0.5 rounded-md font-bold ${!activeBbStacked ? 'bg-sky-500 text-slate-950' : 'text-slate-400'}">Groupé</button>
+            </div>
+            <label class="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer select-none">
+              <span class="hiboo-switch"><input type="checkbox" ${activeBbIncludeDebt ? "checked" : ""} onchange="activeBbIncludeDebt=this.checked;renderStockModal()" /><span class="hiboo-slider"></span></span>
+              <span>Inclure dette</span>
+            </label>
           </div>
+          <div class="${hCls} bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="${cid('bbChartSR')}"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill("Dividendes", lastDivM !== null ? fmtCompactMoneyM(lastDivM) : "—", "gold")}
+            ${quantColorPill("Rachats nets", lastNetBbM !== null ? fmtCompactMoneyM(lastNetBbM) : "—", "coral")}
+            ${quantColorPill("Retour total", lastTotRetM !== null ? fmtCompactMoneyM(lastTotRetM) : "—", "blue")}
+          </div>
+          ${bb.remaining_auth_m !== null ? `
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[10px]">
+              <span class="text-emerald-200 font-semibold">💳 Budget rachat restant autorisé (SEC)</span>
+              <span class="font-extrabold text-emerald-300">${fmtCompactMoneyM(bb.remaining_auth_m)} ${bb.fin_currency}</span>
+            </div>
+          ` : ""}
+          ${bb.years.length ? `
+            <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/50">
+              <table class="w-full text-center border-collapse text-[9.5px]">
+                <thead>
+                  <tr class="text-slate-400 bg-slate-900/90">
+                    <th class="py-1 px-1.5 text-left">Série</th>
+                    ${last4Idx.map(ix => `<th class="py-1 px-1">${bb.years[ix]}</th>`).join("")}
+                    <th class="py-1 px-1">Perf</th>
+                    <th class="py-1 px-1">CAGR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${mkRow("Dividendes", "text-amber-300", bb.div_paid_m, bb.div_paid_perf, bb.div_paid_cagr)}
+                  ${mkRow("Rachats nets", "text-orange-300", bb.net_buyback_m, bb.net_bb_perf, bb.net_bb_cagr)}
+                  ${activeBbIncludeDebt ? mkRow("Remb. dette", "text-blue-300", bb.debt_repay_m, null, null) : ""}
+                  ${mkRow("Retour total", "text-sky-300", activeBbIncludeDebt ? bb.total_return_with_debt_m : bb.total_return_m, bb.total_return_perf, bb.total_return_cagr)}
+                </tbody>
+              </table>
+            </div>
+          ` : ""}
+        `;
+      }
 
-          <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-2 gap-2 text-center">
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">Dividende / an (TTM)</div>
-              <div class="text-sm font-extrabold text-white mt-0.5">${div.ttm_dps > 0 ? fmtNum(div.ttm_dps, 2) + " " + item.currency : "0,00 " + item.currency}</div>
-            </div>
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">Rendement actuel</div>
-              <div class="text-sm font-extrabold ${curYield > 0 ? 'text-emerald-300' : 'text-slate-400'} mt-0.5">${curYield.toFixed(2).replace(".", ",")} %</div>
-            </div>
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">Croissance (CAGR)</div>
-              <div class="text-sm font-extrabold ${cagrDivCol} mt-0.5">${cagrDiv !== null && cagrDiv !== undefined ? (cagrDiv > 0 ? "+" : "") + cagrDiv.toFixed(1).replace(".", ",") + " %/an" : "—"}</div>
-            </div>
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">Série / Payout</div>
-              <div class="text-sm font-extrabold text-sky-300 mt-0.5">${div.streak_years > 0 ? div.streak_years + " ans" : "—"}${div.payout_ratio_pct != null ? ` • ${Math.round(div.payout_ratio_pct)}%` : ""}</div>
+      if (id === "sy") {
+        const fmtY = v => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(2).replace(".", ",") + "%" : "—";
+        return `
+          ${bbCardHead("sy", "Shareholder Yield", "% / Cap.")}
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-300">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <label class="inline-flex items-center gap-1 cursor-pointer select-none">
+                <input type="checkbox" ${activeSyShowDiv ? "checked" : ""} onchange="activeSyShowDiv=this.checked;renderStockModal()" class="accent-emerald-400" />
+                <span class="text-emerald-300 font-semibold">Div. Yield</span>
+              </label>
+              <label class="inline-flex items-center gap-1 cursor-pointer select-none">
+                <input type="checkbox" ${activeSyShowBb ? "checked" : ""} onchange="activeSyShowBb=this.checked;renderStockModal()" class="accent-orange-400" />
+                <span class="text-orange-300 font-semibold">Buyback Yield</span>
+              </label>
+              <label class="inline-flex items-center gap-1 cursor-pointer select-none">
+                <input type="checkbox" ${activeSyShowDebt ? "checked" : ""} onchange="activeSyShowDebt=this.checked;renderStockModal()" class="accent-violet-400" />
+                <span class="text-violet-300 font-semibold">+ Dette</span>
+              </label>
             </div>
           </div>
+          ${validSy.length ? `
+            <div class="${hCls} bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="${cid('bbChartSY')}"></canvas></div>
+            <div class="flex items-center justify-center gap-1.5 flex-wrap">
+              ${quantColorPill("Haut", fmtY(syHigh), "green")}
+              ${quantColorPill("Médiane", fmtY(syMed), "gold")}
+              ${quantColorPill("Bas", fmtY(syLow), "coral")}
+              ${quantColorPill("Actuel", fmtY(syLast), "blue")}
+            </div>
+          ` : `<div class="h-44 flex items-center justify-center text-xs text-slate-500">Historique Shareholder Yield calculé au prochain run v4.2</div>`}
+        `;
+      }
 
+      if (id === "cap_bb") {
+        const useQ = (activeCapBbFreq === "quarterly" && hasQuarterly);
+        const hasCapData = (useQ ? bb.quarterly.mcap_m : bb.mcap_m).some(v => v !== null && v > 0);
+        return `
+          ${bbCardHead("cap_bb", "Capitalisation & Buybacks", bb.fin_currency)}
+          <div class="flex items-center justify-between gap-2 text-[10px]">
+            <div class="flex gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              <button type="button" onclick="activeCapBbFreq='annual';renderStockModal()" class="px-2 py-0.5 rounded-md font-bold ${!useQ ? 'bg-sky-500 text-slate-950' : 'text-slate-400'}">Annuel (${bb.years.length}A)</button>
+              <button type="button" ${hasQuarterly ? "onclick=\"activeCapBbFreq='quarterly';renderStockModal()\"" : "disabled"} class="px-2 py-0.5 rounded-md font-bold ${useQ ? 'bg-sky-500 text-slate-950' : hasQuarterly ? 'text-slate-400' : 'text-slate-600 cursor-not-allowed'}">Trimestriel${hasQuarterly ? ` (${bb.quarterly.labels.length}T)` : ""}</button>
+            </div>
+            <span class="text-[10px] font-bold ${vCol}">${verdict}</span>
+          </div>
+          ${hasCapData ? `
+            <div class="${hCls} bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="${cid('bbChartCapBb')}"></canvas></div>
+            <div class="flex items-center justify-center gap-1.5 flex-wrap">
+              ${quantColorPill("Capitalisation", bb.mcap_cagr != null ? `${bb.mcap_cagr > 0 ? "+" : ""}${bb.mcap_cagr.toFixed(1).replace(".", ",")}%/an` : fmtCompactMoneyM(lastValid(bb.mcap_m)), "blue")}
+              ${quantColorPill("Évol. rachats", bb.net_bb_perf != null ? `${bb.net_bb_perf > 0 ? "+" : ""}${bb.net_bb_perf.toFixed(0)}%` : "—", "gold")}
+            </div>
+          ` : `<div class="h-44 flex items-center justify-center text-xs text-slate-500">Capitalisation historique disponible au prochain run v4.2</div>`}
+        `;
+      }
+
+      if (id === "div_vs_bb") {
+        return `
+          ${bbCardHead("div_vs_bb", "Dividendes vs Rachats nets", bb.fin_currency)}
+          <div class="${hCls} bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="${cid('bbChartOutflow')}"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill("Dividendes versés", bb.div_paid_perf != null ? `${bb.div_paid_perf > 0 ? "+" : ""}${bb.div_paid_perf.toFixed(0)}%` : fmtCompactMoneyM(lastDivM), "blue")}
+            ${quantColorPill("Émission nette", bb.net_bb_perf != null ? `${bb.net_bb_perf > 0 ? "+" : ""}${bb.net_bb_perf.toFixed(0)}%` : fmtCompactMoneyM(lastNetBbM), "gold")}
+          </div>
+        `;
+      }
+
+      if (id === "dps") {
+        return `
+          ${bbCardHead("dps", "Dividendes par action (DPS)", item.currency)}
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[9.5px] text-slate-400">Dividende TTM</div>
+              <div class="text-xs font-extrabold text-white mt-0.5">${div.ttm_dps > 0 ? fmtNum(div.ttm_dps, 2) + " " + item.currency : "0,00"}</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[9.5px] text-slate-400">Rendement</div>
+              <div class="text-xs font-extrabold ${curYield > 0 ? 'text-emerald-300' : 'text-slate-400'} mt-0.5">${curYield.toFixed(2).replace(".", ",")} %</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[9.5px] text-slate-400">CAGR 5A</div>
+              <div class="text-xs font-extrabold ${cagrDivCol} mt-0.5">${cagrDiv !== null && cagrDiv !== undefined ? (cagrDiv > 0 ? "+" : "") + cagrDiv.toFixed(1).replace(".", ",") + " %" : "—"}</div>
+            </div>
+            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800">
+              <div class="text-[9.5px] text-slate-400">Série / Payout</div>
+              <div class="text-xs font-extrabold text-sky-300 mt-0.5">${div.streak_years > 0 ? div.streak_years + "a" : "—"}${div.payout_ratio_pct != null ? ` • ${Math.round(div.payout_ratio_pct)}%` : ""}</div>
+            </div>
+          </div>
           ${hasDivBars ? `
-            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 h-56">
-              <canvas id="modalDivChart"></canvas>
-            </div>
+            <div class="${hCls} bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="${cid('modalDivChart')}"></canvas></div>
             <div class="flex items-center justify-between text-[10px] text-slate-400 flex-wrap gap-1">
               <span>${div.last_ex_date ? `Dernier détachement : <b class="text-slate-200">${fmtDateLongFr(div.last_ex_date)}</b> (${fmtNum(div.last_amount || 0, 2)} ${item.currency})` : "Historique annuel"}</span>
               ${div.years.some(y => String(y).endsWith("*")) ? `<span class="text-slate-500">* année en cours</span>` : ""}
             </div>
           ` : `
-            <div class="bg-slate-950/50 border border-slate-800 rounded-xl p-6 text-center space-y-1.5">
-              <div class="text-lg">🚀</div>
-              <div class="text-xs font-bold text-slate-200">${liveLoading ? "Récupération des dividendes officiels en cours..." : "Aucun dividende versé"}</div>
-              <p class="text-[11px] text-slate-400">Cette entreprise réinvestit l'intégralité de ses flux de trésorerie dans sa croissance organique ou ses rachats d'actions.</p>
+            <div class="bg-slate-950/50 border border-slate-800 rounded-xl p-5 text-center space-y-1">
+              <div class="text-base">🚀</div>
+              <div class="text-xs font-bold text-slate-200">${liveLoading ? "Récupération des dividendes officiels..." : "Aucun dividende versé"}</div>
+              <p class="text-[10.5px] text-slate-400">L'entreprise réinvestit son cash dans sa croissance ou ses rachats d'actions.</p>
             </div>
           `}
-        </div>
+        `;
+      }
+      return "";
+    };
 
-        <!-- BLOC 2 : RACHATS D'ACTIONS (BUYBACKS & DILUTION — 13 ZONES) -->
-        <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-sm font-bold text-white">🔄 Rachats d'actions (Buybacks)</span>
-            <span class="text-[10px] font-bold ${vCol}">${verdict}</span>
-          </div>
-
-          <div class="flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700/80 text-slate-200 font-semibold">
-              <span>${bbMeta.flag}</span><span>${bbMeta.zone}</span>
-            </span>
-            <span class="px-2 py-0.5 rounded-lg font-semibold border ${bbRelCls}">Fiabilité : ${bbMeta.reliability}</span>
-          </div>
-
-          <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Évol. actions</div><div class="text-sm font-extrabold ${vCol} mt-0.5">${tot!=null?(tot>0?"+":"")+tot+" %":"N/A"}</div><div class="text-[9.5px] text-slate-500">cumulé</div></div>
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Rythme / an</div><div class="text-sm font-extrabold ${vCol} mt-0.5">${rate!=null?(rate>0?"+":"")+rate+" %":"N/A"}</div><div class="text-[9.5px] text-slate-500">CAGR titres</div></div>
-            <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Dernier rachat</div><div class="text-sm font-extrabold text-white mt-0.5">${bb.last_buyback_m?fmtNum(bb.last_buyback_m,0)+" M":"0 M"}</div><div class="text-[9.5px] text-slate-500">${item.currency}</div></div>
-          </div>
-
-          ${bbMeta.remaining_auth_m !== null ? `
-            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[10.5px]">
-              <span class="text-emerald-200 font-semibold">💳 Budget rachat restant autorisé (SEC)</span>
-              <span class="font-extrabold text-emerald-300">${fmtNum(bbMeta.remaining_auth_m, 0)} M ${item.currency}</span>
-            </div>
-          ` : ""}
-
-          <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 h-56"><canvas id="modalBbChart"></canvas></div>
-
-          <!-- LIENS OFFICIELS BUYBACKS PAR ZONE & SOURCES ACTIVES -->
-          <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
-            <div class="flex items-center justify-between gap-2 text-[10px]">
-              <span class="font-bold text-slate-200">🔗 Sources officielles Buybacks</span>
-              <span class="text-slate-400 truncate">${bbMeta.sources.join(" + ")}</span>
-            </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${bbMeta.links.map(lk => `
-                <a href="${lk.url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[10px] font-bold transition">
-                  <span>↗</span><span>${lk.label}</span>
-                </a>
-              `).join("")}
-            </div>
-            <p class="text-[10px] text-slate-400 leading-snug pt-0.5">${bbMeta.note}</p>
+    bodyHtml = `
+      <!-- BANDEAU SYNTHÈSE : RETOUR ACTIONNAIRE TOTAL + SOURCES SILENCIEUSES -->
+      <div class="bg-slate-900/85 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs">
+        <div>
+          <div class="font-bold text-white">🤝 Retour Actionnaire Total (Shareholder Yield)</div>
+          <div class="text-[10.5px] text-slate-400 mt-0.5">
+            Dividende <b class="text-emerald-300">${curYield.toFixed(2).replace(".", ",")}%</b> + Buyback Yield <b class="${buybackYieldNow >= 0 ? 'text-orange-300' : 'text-rose-300'}">${buybackYieldNow >= 0 ? "+" : ""}${Number(buybackYieldNow).toFixed(2).replace(".", ",")}%</b> • ${bb.flag} ${bb.zone} (<span class="text-slate-300">${bb.sources.join(" + ")}</span>)
           </div>
         </div>
-
+        <div class="text-right">
+          <div class="text-base font-extrabold ${tsyCol}">${totalShareholderYield >= 0 ? "+" : ""}${Number(totalShareholderYield).toFixed(2).replace(".", ",")}% / an</div>
+          <div class="text-[10px] font-bold ${vCol}">${verdict}${rate != null ? ` (${rate > 0 ? "+" : ""}${rate}%/an titres)` : ""}</div>
+        </div>
       </div>
+
+      ${(!bb.hasRichV42 && !analytics.isPreview) ? `
+        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
+          ⏳ <b>MAJ bot v4.2 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v4.2</code> pour alimenter les 10 exercices complets (Shareholder Returns, Shareholder Yield, Capitalisation &amp; Buybacks trimestriel).
+        </div>
+      ` : ""}
+
+      <!-- GRILLE VISUELS STYLE BAGGR (5 CARTES INTERACTIVES) -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+        <div class="quant-card md:col-span-2">${buildBbCard("sr", false)}</div>
+        <div class="quant-card">${buildBbCard("sy", false)}</div>
+        <div class="quant-card">${buildBbCard("cap_bb", false)}</div>
+        <div class="quant-card">${buildBbCard("div_vs_bb", false)}</div>
+        <div class="quant-card">${buildBbCard("dps", false)}</div>
+      </div>
+
+      ${activeBbExpand ? `
+        <div class="quant-expand-overlay" onclick="if(event.target===this) toggleBbExpand(null)">
+          <div class="quant-expand-panel">
+            ${buildBbCard(activeBbExpand, true)}
+          </div>
+        </div>
+      ` : ""}
     `;
   } else {
     const isPort = source === "portfolio";
@@ -5762,96 +6395,90 @@ function renderStockModal() {
       }));
     }
   } else if (activeModalTab === "buybacks") {
-    const bb = analytics.buybacks || {};
+    const bb = normalizeBuybacksForDisplay(item, analytics);
     const div = analytics.dividends || {};
 
-    // 1. Diagramme Historique des Dividendes (Barres DPS + Courbe Rendement %)
-    const divCanvas = document.getElementById("modalDivChart");
-    if (divCanvas && Array.isArray(div.years) && div.years.length > 0) {
-      const ctxD = divCanvas.getContext("2d");
-      const dpsGrad = makeBarGradient(ctxD, "#34D399", "#059669");
-      const hasYields = Array.isArray(div.annual_yield_pct) && div.annual_yield_pct.some(v => v !== null && v > 0);
-      const maxDps = Math.max(...(div.annual_dps || [1]).map(v => v || 0), 0.1);
-      activeCharts.push(new Chart(divCanvas, {
-        type: "bar",
-        data: {
-          labels: div.years,
-          datasets: [
-            {
-              label: `Dividende (${item.currency}/act.)`,
-              data: div.annual_dps || [],
-              backgroundColor: dpsGrad,
-              borderRadius: 6,
-              borderSkipped: false,
-              maxBarThickness: 32,
-              yAxisID: "y"
-            },
-            ...(hasYields ? [{
-              type: "line",
-              label: "Rendement (%)",
-              data: div.annual_yield_pct,
-              borderColor: "#FBBF24",
-              backgroundColor: "#FBBF24",
-              borderDash: [4, 3],
-              borderWidth: 2,
-              pointRadius: 2.5,
-              tension: 0.25,
-              yAxisID: "y1"
-            }] : [])
-          ]
-        },
-        plugins: [makeBarValuePlugin(v => Number(v) >= 10 ? Number(v).toFixed(1).replace(".", ",") : Number(v).toFixed(2).replace(".", ","))],
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          layout: { padding: { top: 18, right: 2, left: 2, bottom: 0 } },
-          plugins: {
-            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } },
-            tooltip: {
-              callbacks: {
-                label: c => c.dataset.yAxisID === "y1"
-                  ? `${c.dataset.label} : ${Number(c.raw).toFixed(2)} %`
-                  : `${c.dataset.label} : ${Number(c.raw).toFixed(2)} ${item.currency}`
-              }
-            }
-          },
-          scales: {
-            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
-            y: {
-              position: "left",
-              beginAtZero: true,
-              suggestedMax: maxDps * 1.18,
-              ticks: { color: "#34D399", font: { size: 9.5 }, maxTicksLimit: 5 },
-              grid: { color: "rgba(148,163,184,0.1)" }
-            },
-            ...(hasYields ? {
-              y1: {
-                position: "right",
-                beginAtZero: true,
-                ticks: { color: "#FBBF24", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "%" },
-                grid: { display: false }
-              }
-            } : {})
-          }
-        }
-      }));
-    }
+    const drawBbChartsWithSuffix = (sfx = "") => {
+      renderShareholderReturnsChart("bbChartSR" + sfx, bb, activeBbStacked, activeBbIncludeDebt);
+      renderShareholderYieldChart("bbChartSY" + sfx, bb, activeSyShowDiv, activeSyShowBb, activeSyShowDebt);
+      renderCapVsBuybacksChart("bbChartCapBb" + sfx, bb, activeCapBbFreq);
+      renderDivVsBuybacksOutflowChart("bbChartOutflow" + sfx, bb);
 
-    // 2. Diagramme Rachats d'actions (Actions diluées + Montant des rachats)
-    const bbCanvas = document.getElementById("modalBbChart");
-    if (bbCanvas) {
-      activeCharts.push(new Chart(bbCanvas, {
-        type: "bar",
-        data: {
-          labels: bb.years || [],
-          datasets: [
-            { label: "Actions diluées (M)", data: bb.shares_m || [], backgroundColor: "rgba(56,189,248,0.65)", borderRadius: 6, yAxisID: "y" },
-            { type: "line", label: `Rachats (M ${item.currency})`, data: bb.buyback_m || [], borderColor: "#34D399", backgroundColor: "#34D399", borderWidth: 2.5, tension: 0.25, yAxisID: "y1" }
-          ]
-        },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { y: { position: "left", ticks: { color: "#38BDF8", font: { size: 10 } }, grid: { color: "rgba(148,163,184,0.1)" } }, y1: { position: "right", ticks: { color: "#34D399", font: { size: 10 } }, grid: { display: false } }, x: { ticks: { color: "#CBD5E1" }, grid: { display: false } } } }
-      }));
-    }
+      // Historique Dividendes par action (DPS + Rendement %)
+      const divCanvas = document.getElementById("modalDivChart" + sfx);
+      if (divCanvas && Array.isArray(div.years) && div.years.length > 0) {
+        const ctxD = divCanvas.getContext("2d");
+        const dpsGrad = makeBarGradient(ctxD, "#34D399", "#059669");
+        const hasYields = Array.isArray(div.annual_yield_pct) && div.annual_yield_pct.some(v => v !== null && v > 0);
+        const maxDps = Math.max(...(div.annual_dps || [1]).map(v => v || 0), 0.1);
+        activeCharts.push(new Chart(divCanvas, {
+          type: "bar",
+          data: {
+            labels: div.years,
+            datasets: [
+              {
+                label: `Dividende (${item.currency}/act.)`,
+                data: div.annual_dps || [],
+                backgroundColor: dpsGrad,
+                borderRadius: 6,
+                borderSkipped: false,
+                maxBarThickness: 30,
+                yAxisID: "y"
+              },
+              ...(hasYields ? [{
+                type: "line",
+                label: "Rendement (%)",
+                data: div.annual_yield_pct,
+                borderColor: "#FBBF24",
+                backgroundColor: "#FBBF24",
+                borderDash: [4, 3],
+                borderWidth: 2,
+                pointRadius: 2.5,
+                tension: 0.25,
+                yAxisID: "y1"
+              }] : [])
+            ]
+          },
+          plugins: [makeBarValuePlugin(v => Number(v) >= 10 ? Number(v).toFixed(1).replace(".", ",") : Number(v).toFixed(2).replace(".", ","))],
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: { top: 18, right: 2, left: 2, bottom: 0 } },
+            plugins: {
+              legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+              tooltip: {
+                callbacks: {
+                  label: c => c.dataset.yAxisID === "y1"
+                    ? `${c.dataset.label} : ${Number(c.raw).toFixed(2)} %`
+                    : `${c.dataset.label} : ${Number(c.raw).toFixed(2)} ${item.currency}`
+                }
+              }
+            },
+            scales: {
+              x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+              y: {
+                position: "left",
+                beginAtZero: true,
+                suggestedMax: maxDps * 1.18,
+                ticks: { color: "#34D399", font: { size: 9.5 }, maxTicksLimit: 5 },
+                grid: { color: "rgba(148,163,184,0.1)" }
+              },
+              ...(hasYields ? {
+                y1: {
+                  position: "right",
+                  beginAtZero: true,
+                  ticks: { color: "#FBBF24", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "%" },
+                  grid: { display: false }
+                }
+              } : {})
+            }
+          }
+        }));
+      }
+    };
+
+    drawBbChartsWithSuffix("");
+    if (activeBbExpand) drawBbChartsWithSuffix("Exp");
   }
 }
 
@@ -5979,8 +6606,9 @@ function resetAllData() {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && activeQuantExpand) {
+  if (e.key === "Escape" && (activeQuantExpand || activeBbExpand)) {
     activeQuantExpand = null;
+    activeBbExpand = null;
     renderStockModal();
     return;
   }
