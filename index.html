@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.7 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.8 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -638,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.7</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.8</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1016,6 +1016,8 @@ let activeValInfo = null;
 let activeValExpand = null;
 let activeNewsFilter = "ALL";
 let activeNewsFormOpen = false;
+let activeNewsDetailId = null;
+let activeNewsHelpOpen = false;
 const liveNewsCache = {};
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
@@ -2364,7 +2366,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               </div>
             </div>
           `;
-        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.7.</p>`}
+        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.8.</p>`}
       </div>
     </section>
 
@@ -6319,7 +6321,7 @@ function renderValMultipleLineChart(canvasId, dates, values, medianVal, sectorVa
 }
 
 // ============================================================================
-// MOTEUR NEWS FLOW & CATALYSEURS v4.7 (JS CLIENT + OVERRIDES + NOTES PERSO)
+// CENTRE DE GESTION DES NEWS v4.8 (Recommandations + Earnings + Presse + Pas 0,10 + Encart Unique)
 // ============================================================================
 const NEWS_CAT_WEIGHTS_JS = {
   "Résultats & Guidance": 1.5,
@@ -6327,54 +6329,176 @@ const NEWS_CAT_WEIGHTS_JS = {
   "FDA / Réglem.": 1.5,
   "M&A & Stratégie": 1.4,
   "Gouvernance": 1.1,
+  "Recommandations": 1.0,
   "Analystes": 1.0,
   "Marché & Secteur": 0.45
 };
 
 const NEWS_CAT_LIST = [
-  "Résultats & Guidance", "Contrats & Carnet", "FDA / Réglem.",
-  "M&A & Stratégie", "Gouvernance", "Analystes", "Marché & Secteur"
+  "Recommandations", "Résultats & Guidance", "Contrats & Carnet",
+  "FDA / Réglem.", "M&A & Stratégie", "Gouvernance", "Marché & Secteur"
 ];
 
-function scoreNewsRuleJS(title, summary = "") {
+const TIER1_FIRMS_JS = [
+  "goldman sachs", "morgan stanley", "jpmorgan", "jp morgan", "j.p. morgan",
+  "bank of america", "bofa", "citigroup", "citi", "ubs", "barclays", "jefferies",
+  "bernstein", "evercore", "bnp paribas", "exane", "oddo", "kepler",
+  "deutsche bank", "hsbc", "morningstar", "wells fargo", "rbc", "stifel",
+  "needham", "raymond james", "piper sandler", "wolfe", "td cowen", "berenberg",
+  "societe generale", "cic", "bryan garnier", "redburn", "cantor", "wedbush",
+  "mizuho", "macquarie", "nomura", "bmo", "truist", "keybanc", "oppenheimer"
+];
+
+function fmtNewsScore(v) {
+  const n = Number(v || 0);
+  const rounded = Math.round(n * 100) / 100;
+  return (rounded > 0 ? "+" : "") + rounded.toFixed(2).replace(".", ",");
+}
+
+function gradePolarityJS(g) {
+  const s = String(g || "").toLowerCase();
+  if (!s) return 0;
+  if (/(strong buy|top pick|conviction|buy|outperform|overweight|accumulate|add|achat|surperform|surpondér|positive)/.test(s)) return 1;
+  if (/(strong sell|sell|underperform|underweight|reduce|vendre|alléger|sous-perform|sous-pondér|negative)/.test(s)) return -1;
+  return 0;
+}
+
+function translateGradeFrJS(g) {
+  const s = String(g || "").trim();
+  if (!s) return "";
+  const map = {
+    "strong buy": "Achat Fort", "buy": "Achat", "outperform": "Surperformance",
+    "overweight": "Surpondérer", "market outperform": "Surperformance", "sector outperform": "Surperformance sect.",
+    "accumulate": "Accumuler", "add": "Renforcer", "hold": "Conserver", "neutral": "Neutre",
+    "equal-weight": "Pondération neutre", "equal weight": "Pondération neutre",
+    "market perform": "Perf. en ligne", "sector perform": "Perf. en ligne", "in-line": "En ligne",
+    "underperform": "Sous-performance", "underweight": "Sous-pondérer",
+    "sell": "Vendre", "reduce": "Alléger", "strong sell": "Vente Forte"
+  };
+  return map[s.toLowerCase()] || s;
+}
+
+function scoreAnalystRecJS(firm, actionRaw, fromGrade, toGrade, fromTarget, toTarget, priceNow) {
+  const act = String(actionRaw || "").trim().toLowerCase();
+  const toPol = gradePolarityJS(toGrade);
+  const fromPol = gradePolarityJS(fromGrade);
+  const parts = [];
+  let score = 0;
+  let actionLabel = "Révision";
+
+  if (act === "up" || act.startsWith("upgrade")) {
+    actionLabel = "Relèvement";
+    const base = toPol > 0 ? 1.50 : 0.75;
+    score += base;
+    parts.push(`Relèvement vers ${translateGradeFrJS(toGrade) || "positif"} (+${base.toFixed(2).replace(".", ",")})`);
+  } else if (act === "down" || act.startsWith("downgrade")) {
+    actionLabel = "Dégradation";
+    const base = toPol < 0 ? -2.00 : -1.25;
+    score += base;
+    parts.push(`Dégradation vers ${translateGradeFrJS(toGrade) || "prudent"} (${base.toFixed(2).replace(".", ",")})`);
+  } else if (act.startsWith("init")) {
+    actionLabel = "Initiation";
+    const base = toPol > 0 ? 0.75 : toPol < 0 ? -0.75 : 0.10;
+    score += base;
+    parts.push(`Initiation à ${translateGradeFrJS(toGrade) || "Neutre"} (${fmtNewsScore(base)})`);
+  } else if (act.startsWith("reit") || act.startsWith("main")) {
+    actionLabel = act.startsWith("reit") ? "Réitéré" : "Maintenu";
+    const base = toPol > 0 ? 0.25 : toPol < 0 ? -0.25 : 0.00;
+    score += base;
+    parts.push(toPol > 0 ? "Opinion positive maintenue (+0,25)" : toPol < 0 ? "Opinion prudente maintenue (-0,25)" : "Opinion neutre maintenue (0,00)");
+  } else {
+    const base = toPol > fromPol ? 0.75 : toPol < fromPol ? -0.75 : toPol > 0 ? 0.25 : toPol < 0 ? -0.25 : 0.00;
+    score += base;
+    if (base !== 0) parts.push(`Suivi analyste (${fmtNewsScore(base)})`);
+  }
+
+  let tpChg = null, upPct = null;
+  if (toTarget > 0 && priceNow > 0) upPct = +(((toTarget - priceNow) / priceNow) * 100).toFixed(1);
+  if (fromTarget > 0 && toTarget > 0) {
+    tpChg = +(((toTarget - fromTarget) / fromTarget) * 100).toFixed(1);
+    if (tpChg > 0.5) {
+      const tp = tpChg >= 25 ? 1.50 : tpChg >= 12 ? 1.00 : tpChg >= 5 ? 0.50 : 0.25;
+      score += tp;
+      parts.push(`Objectif relevé +${tpChg.toFixed(1).replace(".", ",")}% (+${tp.toFixed(2).replace(".", ",")})`);
+    } else if (tpChg < -0.5) {
+      const tp = tpChg <= -25 ? -1.50 : tpChg <= -12 ? -1.00 : tpChg <= -5 ? -0.50 : -0.25;
+      score += tp;
+      parts.push(`Objectif abaissé ${tpChg.toFixed(1).replace(".", ",")}% (${tp.toFixed(2).replace(".", ",")})`);
+    }
+  } else if (upPct !== null) {
+    if (upPct >= 25) { score += 0.50; parts.push(`Potentiel cible +${upPct.toFixed(1).replace(".", ",")}% (+0,50)`); }
+    else if (upPct >= 10) { score += 0.25; parts.push(`Potentiel cible +${upPct.toFixed(1).replace(".", ",")}% (+0,25)`); }
+    else if (upPct <= -10) { score -= 0.50; parts.push(`Cible sous le cours ${upPct.toFixed(1).replace(".", ",")}% (-0,50)`); }
+  }
+
+  const tier1 = TIER1_FIRMS_JS.some(f => String(firm || "").toLowerCase().includes(f));
+  if (tier1 && Math.abs(score) >= 0.20) {
+    const tPts = score > 0 ? 0.25 : -0.25;
+    score += tPts;
+    parts.push(`Maison Tier-1 (${fmtNewsScore(tPts)})`);
+  }
+
+  score = Math.max(-4.50, Math.min(4.50, Math.round(score * 100) / 100));
+  return { actionLabel, score, rationale: parts.join(" • ") || "Révision analyste sans variation chiffrée.", tpChg, upPct, tier1 };
+}
+
+function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   const txt = `${title || ""} ${summary || ""}`.toLowerCase();
   const catRules = [
     ["FDA / Réglem.", ["fda", "ema ", "phase 3", "phase iii", "clinical trial", "essai clinique", "approval", "approved", "homologation", "brevet", "patent", "antitrust", "régulateur", "amende", "lawsuit", "procès", "litige", "investigation", "enquête", "sanction", "tariff", "tarif douanier", "export ban", "recall"]],
     ["Contrats & Carnet", ["contract", "contrat", "order", "commande", "backlog", "carnet", "deal", "partenariat", "partnership", "wins ", "remporte", "signed ", "agreement", "accord", "awarded", "lost customer", "perte client", "client clé", "walmart", "nato", "otan", "hyperscaler"]],
-    ["Résultats & Guidance", ["earnings", "résultats", "chiffre d'affaires", "revenue", "guidance", "outlook", "prévisions", "objectifs", "profit warning", "avertissement", "q1 ", "q2 ", "q3 ", "q4 ", "s1 ", "s2 ", "eps", "bnpa", "margin", "marge", "ebitda", "beats ", "misses ", "dépasse", "déçoit", "relevé", "abaisse", "quarterly", "trimestriel"]],
+    ["Recommandations", ["upgrade", "downgrade", "price target", "objectif de cours", "recommandation", "overweight", "underweight", "outperform", "underperform", "buy rating", "sell rating", "surpondérer", "sous-pondérer", "relève son objectif", "abaisse son objectif", "initie le suivi", "initiates coverage", "raises target", "cuts target", "maintains buy", "reiterates", "goldman sachs", "morgan stanley", "jpmorgan", "ubs ", "jefferies", "bernstein", "oddo", "kepler", "morningstar"]],
+    ["Résultats & Guidance", ["earnings", "résultats", "chiffre d'affaires", "revenue", "guidance", "outlook", "prévisions", "objectifs", "profit warning", "avertissement", "q1 ", "q2 ", "q3 ", "q4 ", "s1 ", "s2 ", "eps", "bnpa", "margin", "marge", "ebitda", "beats ", "misses ", "dépasse", "déçoit", "quarterly", "trimestriel"]],
     ["M&A & Stratégie", ["acquisition", "acquire", "rachat de", "rachète", "merger", "fusion", "takeover", "opa ", "spinoff", "cession", "divest", "restructuring", "restructuration", "layoff", "licenciement", "buyback", "rachat d'actions", "share repurchase", "dividend", "dividende", "capital raise", "augmentation de capital", "dilution"]],
-    ["Gouvernance", ["ceo", "cfo", "pdg", "directeur général", "board", "resigns", "démission", "steps down", "départ", "appoints", "nomme", "insider", "activist", "fraud", "fraude"]],
-    ["Analystes", ["upgrade", "downgrade", "price target", "objectif de cours", "analyst", "analyste", "overweight", "underweight", "outperform", "underperform", "buy rating", "sell rating", "goldman", "morgan stanley", "jpmorgan", "ubs", "jefferies", "bernstein", "oddo", "kepler", "morningstar"]]
+    ["Gouvernance", ["ceo", "cfo", "pdg", "directeur général", "board", "resigns", "démission", "steps down", "départ", "appoints", "nomme", "insider", "activist", "fraud", "fraude"]]
   ];
-  let cat = "Marché & Secteur";
-  for (const [cname, kws] of catRules) {
-    if (kws.some(kw => txt.includes(kw))) { cat = cname; break; }
+  let cat = hintCat || "Marché & Secteur";
+  if (!hintCat) {
+    for (const [cname, kws] of catRules) {
+      if (kws.some(kw => txt.includes(kw))) { cat = cname; break; }
+    }
   }
   const posPats = [
     [6.5, ["fda approval", "fda approves", "approbation fda", "mega contract", "contrat majeur", "contrat record", "raises guidance", "relève ses objectifs", "relève sa guidance", "record backlog", "carnet record", "breakthrough"]],
-    [4.5, ["beats estimates", "beats expectations", "tops estimates", "dépasse les attentes", "meilleur qu'attendu", "strong growth", "forte croissance", "wins contract", "remporte un contrat", "major partnership", "partenariat stratégique", "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende", "upgraded to buy", "relevé à achat"]],
-    [3.0, ["upgrade", "raises target", "target raised", "objectif relevé", "outperform", "overweight", "surperformance", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "positive trial", "résultats positifs"]],
-    [1.8, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "bullish", "optimiste", "strong demand", "forte demande"]]
+    [4.5, ["beats estimates", "beats expectations", "tops estimates", "dépasse les attentes", "meilleur qu'attendu", "strong growth", "forte croissance", "wins contract", "wins major", "remporte un contrat", "major contract", "major partnership", "partenariat stratégique", "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende", "upgraded to buy", "relevé à achat"]],
+    [2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "positive trial", "résultats positifs"]],
+    [1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "bullish", "optimiste", "strong demand", "forte demande"]]
   ];
   const negPats = [
     [-7.5, ["profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance", "abaisse ses objectifs", "abaisse sa guidance", "fda rejects", "complete response letter", "clinical failure", "échec clinique", "fraud", "fraude", "sec probe", "enquête sec", "lost major customer", "perte d'un client clé", "bankruptcy", "faillite", "halted trial"]],
     [-5.0, ["misses estimates", "misses expectations", "déçoit", "inférieur aux attentes", "downgraded to sell", "dégradé à vendre", "antitrust lawsuit", "poursuite antitrust", "export ban", "interdiction d'export", "major fine", "lourde amende", "ceo resigns", "démission du pdg", "dilutive offering", "augmentation de capital", "pricing pressure", "guerre des prix", "margin squeeze"]],
-    [-3.2, ["downgrade", "cuts target", "target cut", "objectif abaissé", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints"]],
-    [-1.8, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "bearish", "warning", "alerte", "delay", "retard"]]
+    [-2.8, ["downgrade", "cuts target", "lowers target", "target cut", "objectif abaissé", "abaisse son objectif", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints"]],
+    [-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "bearish", "warning", "alerte", "delay", "retard"]]
   ];
   let posS = 0, negS = 0;
+  const mPos = [], mNeg = [];
   for (const [pts, kws] of posPats) {
-    const hits = kws.filter(kw => txt.includes(kw)).length;
-    if (hits) posS = Math.max(posS, pts) + Math.min(1.5, (hits - 1) * 0.6);
+    const hits = kws.filter(kw => txt.includes(kw));
+    if (hits.length) { posS = Math.max(posS, pts) + Math.min(1.5, (hits.length - 1) * 0.6); mPos.push(...hits.slice(0, 2)); }
   }
   for (const [pts, kws] of negPats) {
-    const hits = kws.filter(kw => txt.includes(kw)).length;
-    if (hits) negS = Math.min(negS, pts) - Math.min(1.5, (hits - 1) * 0.6);
+    const hits = kws.filter(kw => txt.includes(kw));
+    if (hits.length) { negS = Math.min(negS, pts) - Math.min(1.5, (hits.length - 1) * 0.6); mNeg.push(...hits.slice(0, 2)); }
   }
   let raw = posS + negS;
-  if (cat === "Résultats & Guidance" || cat === "Contrats & Carnet" || cat === "FDA / Réglem.") raw *= 1.15;
-  else if (cat === "Marché & Secteur") raw *= 0.72;
-  return { category: cat, score: Math.max(-10, Math.min(10, +raw.toFixed(1))) };
+  let mult = 1.0;
+  if (cat === "Résultats & Guidance" || cat === "Contrats & Carnet" || cat === "FDA / Réglem.") mult = 1.15;
+  else if (cat === "Marché & Secteur") mult = 0.72;
+  else if (cat === "Recommandations") {
+    mult = 0.85;
+    if (Math.abs(raw) < 0.25) {
+      if (/(buy|achat|outperform|overweight|surperformance|surpondérer)/.test(txt)) { raw = 0.50; mPos.push("opinion positive"); }
+      else if (/(sell|vendre|underperform|underweight|sous-performance)/.test(txt)) { raw = -0.50; mNeg.push("opinion négative"); }
+    }
+  }
+  raw *= mult;
+  const score = Math.max(-10, Math.min(10, Math.round(raw * 100) / 100));
+  const rParts = [];
+  if (mPos.length) rParts.push(`Signaux positifs : ${Array.from(new Set(mPos)).join(", ")}`);
+  if (mNeg.length) rParts.push(`Signaux négatifs : ${Array.from(new Set(mNeg)).join(", ")}`);
+  if (!rParts.length) rParts.push("Information factuelle / suivi courant sans catalyseur directionnel fort (0,00)");
+  if (mult !== 1.0 && Math.abs(score) > 0) rParts.push(`Coeff. ${cat} (×${mult.toFixed(2).replace(".", ",")})`);
+  return { category: cat, score, rationale: rParts.join(" • ") };
 }
 
 function getStockNewsFlow(item, analytics) {
@@ -6383,20 +6507,42 @@ function getStockNewsFlow(item, analytics) {
   const baseItems = (liveN && Array.isArray(liveN.items) && liveN.items.length)
     ? liveN.items
     : (mdNews && mdNews.items.length ? mdNews.items : []);
-  const customList = ((state.customNews || {})[item.ticker] || []).map(c => ({ ...c, isCustom: true, source: c.source || "Note perso" }));
+  const customList = ((state.customNews || {})[item.ticker] || []).map(c => ({
+    ...c,
+    category: c.category === "Analystes" ? "Recommandations" : c.category,
+    content: c.content || c.summary || "",
+    impact_rationale: c.impact_rationale || "Note / catalyseur saisi manuellement.",
+    highlights: Array.isArray(c.highlights) ? c.highlights : [],
+    isCustom: true,
+    source: c.source || "Note perso"
+  }));
   const overrides = (state.newsOverrides || {})[item.ticker] || {};
 
   const combined = [
     ...customList,
     ...baseItems.map(it => {
       const ov = overrides[it.id];
-      const sc = (ov !== undefined && ov !== null && isFinite(ov)) ? Number(ov) : Number(it.score || 0);
-      return { ...it, score: +Math.max(-10, Math.min(10, sc)).toFixed(1), isOverridden: ov !== undefined && ov !== null, isCustom: false };
+      const normCat = it.category === "Analystes" ? "Recommandations" : (it.category || "Marché & Secteur");
+      const rawSc = Number(it.score || 0);
+      const sc = (ov !== undefined && ov !== null && isFinite(ov)) ? Number(ov) : rawSc;
+      const cleanSc = Math.max(-10, Math.min(10, Math.round(sc * 100) / 100));
+      const fallbackRat = it.impact_rationale || scoreNewsRuleJS(it.title, it.summary || "", normCat).rationale;
+      return {
+        ...it,
+        category: normCat,
+        origScore: Math.round(rawSc * 100) / 100,
+        score: cleanSc,
+        content: it.content || it.summary || `Dépêche ${it.source || "Presse"} du ${it.date || ""} : « ${it.title || ""} ».`,
+        highlights: Array.isArray(it.highlights) ? it.highlights : [],
+        impact_rationale: fallbackRat,
+        isOverridden: ov !== undefined && ov !== null,
+        isCustom: false
+      };
     })
   ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
 
   const nowMs = Date.now();
-  let wSum = 0, wTot = 0, pos = 0, neu = 0, neg = 0;
+  let wSum = 0, wTot = 0, pos = 0, neu = 0, neg = 0, rec = 0, earnings = 0, crit = 0;
   const sourcesSet = new Set();
   combined.forEach(it => {
     const sc = Number(it.score || 0);
@@ -6410,6 +6556,9 @@ function getStockNewsFlow(item, analytics) {
     if (sc >= 1.5) pos++;
     else if (sc <= -1.5) neg++;
     else neu++;
+    if (Math.abs(sc) >= 4.0) crit++;
+    if (it.category === "Recommandations") rec++;
+    if (it.item_type === "earnings" || it.category === "Résultats & Guidance") earnings++;
     if (it.source) sourcesSet.add(it.source);
   });
 
@@ -6419,7 +6568,7 @@ function getStockNewsFlow(item, analytics) {
     items: combined,
     avgScore,
     score10,
-    counts: { pos, neu, neg, total: combined.length },
+    counts: { pos, neu, neg, rec, earnings, crit, total: combined.length },
     sources: Array.from(sourcesSet).slice(0, 6),
     hasCustom: customList.length > 0,
     aiMode: !!(mdNews && mdNews.ai_mode),
@@ -6438,22 +6587,163 @@ async function fetchLiveNewsForStock(item, force = false) {
 
   const cleanName = (item.name || "").replace(/\s*\([^)]*\)/g, "").trim();
   const baseSym = (item.yahoo || "").split(".")[0].trim();
-  const rssUrls = [
-    ["fr", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" (bourse OR action OR résultats OR contrat OR investing)`)}&hl=fr&gl=FR&ceid=FR:fr`],
-    ["en", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${baseSym && baseSym.length >= 2 && !/^\d+$/.test(baseSym) ? ` OR "${baseSym}"` : ""}) (stock OR earnings OR contract OR guidance OR investing)`)}&hl=en-US&gl=US&ceid=US:en`]
-  ];
+  const symQ = baseSym && baseSym.length >= 2 && !/^\d+$/.test(baseSym) ? ` OR "${baseSym}"` : "";
+  const curr = item.currency || "USD";
+  const pNow = item.price > 0 ? item.price : null;
 
+  const structuredItems = [];
   const rawItems = [];
-  for (const [lang, url] of rssUrls) {
+
+  // 1) Tentative récupération structurée Yahoo v10 (Recommandations analystes + Historique Earnings)
+  if (item.yahoo) {
+    try {
+      const qsUrl = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(item.yahoo)}?modules=upgradeDowngradeHistory,earningsHistory,incomeStatementHistoryQuarterly`;
+      const qsData = await fetchJsonWithProxy(qsUrl, 6000);
+      const qRes = qsData && qsData.quoteSummary && qsData.quoteSummary.result && qsData.quoteSummary.result[0];
+      if (qRes) {
+        // 1a. Recommandations analystes
+        const udHist = (qRes.upgradeDowngradeHistory && qRes.upgradeDowngradeHistory.history) || [];
+        const seenRec = new Set();
+        udHist.slice(0, 12).forEach(r => {
+          const firm = (r.firm || "").trim();
+          const dtIso = r.epochGradeDate ? new Date(r.epochGradeDate * 1000).toISOString().slice(0, 10) : "";
+          if (!firm || !dtIso || seenRec.has(dtIso + firm.toLowerCase())) return;
+          seenRec.add(dtIso + firm.toLowerCase());
+          const toG = r.toGrade || "", fromG = r.fromGrade || "", actRaw = r.action || "";
+          const toTp = r.currentPriceTarget > 0 ? Number(r.currentPriceTarget) : null;
+          const fromTp = r.priorPriceTarget > 0 ? Number(r.priorPriceTarget) : null;
+          const scObj = scoreAnalystRecJS(firm, actRaw, fromG, toG, fromTp, toTp, pNow);
+          const toFr = translateGradeFrJS(toG), fromFr = translateGradeFrJS(fromG);
+          const gradeTxt = (fromFr && toFr && fromFr !== toFr) ? `${fromFr} → ${toFr}` : (toFr || "Suivi");
+          const tpTxt = (fromTp && toTp && Math.abs(toTp - fromTp) > 0.01)
+            ? ` • Objectif ${fromTp.toFixed(2)} → ${toTp.toFixed(2)} ${curr}`
+            : (toTp ? ` • Objectif ${toTp.toFixed(2)} ${curr}` : "");
+          const bullets = [
+            `Maison d'analyse : ${firm}${scObj.tier1 ? " (Tier-1)" : ""}`,
+            `Action / Opinion : ${scObj.actionLabel} — ${gradeTxt}`
+          ];
+          if (fromTp && toTp) bullets.push(`Objectif de cours révisé : ${fromTp.toFixed(2)} → ${toTp.toFixed(2)} ${curr}${scObj.tpChg !== null ? ` (${scObj.tpChg > 0 ? "+" : ""}${scObj.tpChg.toFixed(1).replace(".", ",")}%)` : ""}`);
+          else if (toTp) bullets.push(`Objectif de cours fixé : ${toTp.toFixed(2)} ${curr}`);
+          if (scObj.upPct !== null && pNow) bullets.push(`Écart vs cours actuel (${pNow.toFixed(2)} ${curr}) : ${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}%`);
+
+          const content = `Le ${dtIso}, le bureau d'analyse ${firm} a publié une note « ${scObj.actionLabel} » sur ${item.name} (${gradeTxt}).`
+            + (fromTp && toTp && scObj.tpChg !== null ? ` L'objectif de cours passe de ${fromTp.toFixed(2)} à ${toTp.toFixed(2)} ${curr} (${scObj.tpChg > 0 ? "+" : ""}${scObj.tpChg.toFixed(1).replace(".", ",")}%).` : toTp ? ` L'objectif de cours est fixé à ${toTp.toFixed(2)} ${curr}.` : "")
+            + (scObj.upPct !== null ? ` Cela représente un potentiel de ${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}% par rapport au cours actuel.` : "");
+          const slug = `${firm}_${scObj.actionLabel}_${toG}`.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+          structuredItems.push({
+            id: `rec_${dtIso}_${slug}`,
+            item_type: "recommendation",
+            title: `${firm} : ${scObj.actionLabel} (${gradeTxt})${tpTxt}`,
+            summary: `${scObj.actionLabel} : ${gradeTxt}${tpTxt}${scObj.upPct !== null ? ` (${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}% vs cours)` : ""}`,
+            content,
+            highlights: bullets,
+            impact_rationale: scObj.rationale,
+            source: firm,
+            url: `https://finance.yahoo.com/quote/${encodeURIComponent(item.yahoo)}/analysis/`,
+            date: dtIso,
+            category: "Recommandations",
+            score: scObj.score,
+            sources_count: 1,
+            rec_meta: {
+              firm, action: actRaw, action_label: scObj.actionLabel,
+              from_grade: fromFr || null, to_grade: toFr || null,
+              from_target: fromTp ? +fromTp.toFixed(2) : null, to_target: toTp ? +toTp.toFixed(2) : null,
+              target_change_pct: scObj.tpChg, upside_pct: scObj.upPct, currency: curr, tier1: scObj.tier1
+            }
+          });
+        });
+
+        // 1b. Earnings trimestriels récents
+        const eHist = (qRes.earningsHistory && qRes.earningsHistory.history) || [];
+        const qStmts = (qRes.incomeStatementHistoryQuarterly && qRes.incomeStatementHistoryQuarterly.incomeStatementHistory) || [];
+        const qFinList = qStmts.map(st => {
+          const rev = st.totalRevenue && isFinite(st.totalRevenue.raw) ? st.totalRevenue.raw / 1e6 : null;
+          const op = st.operatingIncome && isFinite(st.operatingIncome.raw) ? st.operatingIncome.raw / 1e6 : null;
+          const ni = st.netIncome && isFinite(st.netIncome.raw) ? st.netIncome.raw / 1e6 : null;
+          const dt = (st.endDate && st.endDate.fmt) ? st.endDate.fmt : "";
+          return {
+            date: dt,
+            rev_m: rev !== null ? +rev.toFixed(1) : null,
+            op_margin: (op !== null && rev > 0) ? +((op / rev) * 100).toFixed(1) : null,
+            net_margin: (ni !== null && rev > 0) ? +((ni / rev) * 100).toFixed(1) : null
+          };
+        });
+        eHist.slice().reverse().slice(0, 4).forEach((eh, idxE) => {
+          const epsA = eh.epsActual && isFinite(eh.epsActual.raw) ? +eh.epsActual.raw.toFixed(2) : null;
+          const epsE = eh.epsEstimate && isFinite(eh.epsEstimate.raw) ? +eh.epsEstimate.raw.toFixed(2) : null;
+          const surpRaw = eh.surprisePercent && isFinite(eh.surprisePercent.raw) ? +(eh.surprisePercent.raw * 100).toFixed(1) : null;
+          const dtIso = (eh.quarter && eh.quarter.fmt) ? eh.quarter.fmt : "";
+          if (!dtIso || (epsA === null && epsE === null)) return;
+          const qObj = qFinList[idxE] || null;
+          const dObj = new Date(dtIso);
+          const qLbl = !isNaN(dObj.getTime()) ? `T${Math.floor(dObj.getUTCMonth() / 3) + 1} ${dObj.getUTCFullYear()}` : dtIso.slice(0, 7);
+          let sc = 0;
+          const rParts = [], hl = [];
+          if (surpRaw !== null) {
+            const sPts = surpRaw >= 15 ? 4.00 : surpRaw >= 8 ? 3.00 : surpRaw >= 3 ? 2.00 : surpRaw >= 0.5 ? 1.00 : surpRaw > -0.5 ? 0.25 : surpRaw > -3 ? -1.25 : surpRaw > -8 ? -2.50 : surpRaw > -15 ? -4.00 : -5.50;
+            sc += sPts;
+            rParts.push(`Surprise BNPA ${surpRaw > 0 ? "+" : ""}${surpRaw.toFixed(1).replace(".", ",")}% (${fmtNewsScore(sPts)})`);
+            if (epsA !== null && epsE !== null) {
+              const vTxt = surpRaw >= 0.5 ? "au-dessus" : surpRaw <= -0.5 ? "en dessous" : "en ligne avec";
+              hl.push(`BNPA (EPS) publié : ${epsA.toFixed(2)} ${curr} vs ${epsE.toFixed(2)} ${curr} attendu (${vTxt} du consensus, ${surpRaw > 0 ? "+" : ""}${surpRaw.toFixed(1).replace(".", ",")}%).`);
+            }
+          }
+          if (qObj && qObj.rev_m !== null) hl.push(`Chiffre d'affaires trimestriel : ${fmtCompactMoneyM(qObj.rev_m)} ${curr}.`);
+          if (qObj && (qObj.op_margin !== null || qObj.net_margin !== null)) {
+            const mb = [];
+            if (qObj.op_margin !== null) mb.push(`Marge opé. : ${qObj.op_margin.toFixed(1).replace(".", ",")}%`);
+            if (qObj.net_margin !== null) mb.push(`Marge nette : ${qObj.net_margin.toFixed(1).replace(".", ",")}%`);
+            hl.push(mb.join(" • ") + ".");
+          }
+          sc = Math.max(-8, Math.min(8, Math.round(sc * 100) / 100));
+          const surpTag = surpRaw !== null ? (surpRaw >= 0.5 ? ` — Beat +${surpRaw.toFixed(1).replace(".", ",")}%` : surpRaw <= -0.5 ? ` — Miss ${surpRaw.toFixed(1).replace(".", ",")}%` : " — En ligne") : "";
+          structuredItems.push({
+            id: `earn_${dtIso}_${qLbl.toLowerCase().replace(/[^a-z0-9]/g, "")}`,
+            item_type: "earnings",
+            title: `Résultats ${qLbl}${surpTag}`,
+            summary: `${epsA !== null && epsE !== null ? `BNPA ${epsA.toFixed(2)} vs ${epsE.toFixed(2)} ${curr}` : `Résultats ${qLbl}`}${qObj && qObj.rev_m !== null ? ` • CA ${fmtCompactMoneyM(qObj.rev_m)} ${curr}` : ""}`,
+            content: `Publication des résultats financiers ${qLbl} de ${item.name} (${dtIso}). ${hl.join(" ")}`,
+            highlights: hl,
+            impact_rationale: rParts.join(" • ") || "Publication trimestrielle enregistrée (+0,25)",
+            source: "Earnings / Yahoo Finance",
+            url: `https://finance.yahoo.com/quote/${encodeURIComponent(item.yahoo)}/financials/`,
+            date: dtIso,
+            category: "Résultats & Guidance",
+            score: sc || 0.25,
+            sources_count: 1,
+            earnings_meta: {
+              quarter_label: qLbl, eps_actual: epsA, eps_est: epsE, surprise_pct: surpRaw,
+              rev_m: qObj ? qObj.rev_m : null, rev_yoy_pct: null,
+              op_margin_pct: qObj ? qObj.op_margin : null, op_margin_delta: null,
+              net_margin_pct: qObj ? qObj.net_margin : null, currency: curr
+            }
+          });
+        });
+      }
+    } catch (e) {}
+  }
+
+  // 2) Google News RSS (général FR/EN + recommandations analystes si peu de structurées)
+  const rssUrls = [
+    ["fr", null, `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" (bourse OR action OR résultats OR contrat OR investing)`)}&hl=fr&gl=FR&ceid=FR:fr`],
+    ["en", null, `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) (stock OR earnings OR contract OR guidance OR investing)`)}&hl=en-US&gl=US&ceid=US:en`]
+  ];
+  if (structuredItems.filter(x => x.category === "Recommandations").length < 3) {
+    rssUrls.push(["fr", "Recommandations", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" ("objectif de cours" OR recommandation OR analyste OR achat)`)}&hl=fr&gl=FR&ceid=FR:fr`]);
+    rssUrls.push(["en", "Recommandations", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) ("price target" OR upgrade OR downgrade OR analyst)`)}&hl=en-US&gl=US&ceid=US:en`]);
+  }
+
+  for (const [lang, hintCat, url] of rssUrls) {
     try {
       const xmlText = await fetchTextWithProxy(url, 6500);
       if (!xmlText) continue;
       const doc = new DOMParser().parseFromString(xmlText, "text/xml");
-      const nodes = Array.from(doc.querySelectorAll("item")).slice(0, 8);
+      const nodes = Array.from(doc.querySelectorAll("item")).slice(0, hintCat ? 5 : 8);
       nodes.forEach(node => {
         const rawTitle = (node.querySelector("title")?.textContent || "").trim();
         const link = (node.querySelector("link")?.textContent || "").trim();
         const pub = (node.querySelector("pubDate")?.textContent || "").trim();
+        const descRaw = (node.querySelector("description")?.textContent || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
         const srcEl = (node.querySelector("source")?.textContent || "").trim();
         let title = rawTitle, sufSrc = "";
         const dashIdx = rawTitle.lastIndexOf(" - ");
@@ -6462,14 +6752,15 @@ async function fetchLiveNewsForStock(item, force = false) {
           sufSrc = rawTitle.slice(dashIdx + 3).trim();
         }
         if (!title || title.length < 12) return;
+        const cleanDesc = descRaw.toLowerCase().startsWith(title.slice(0, 26).toLowerCase()) ? "" : descRaw.slice(0, 320);
         const dMs = Date.parse(pub);
         const dtIso = !isNaN(dMs) ? new Date(dMs).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
-        rawItems.push({ title, summary: "", source: srcEl || sufSrc || "Google News", url: link, date: dtIso, lang });
+        rawItems.push({ title, summary: cleanDesc, source: srcEl || sufSrc || "Google News", url: link, date: dtIso, lang, hintCat });
       });
     } catch (e) {}
   }
 
-  // Finnhub live optionnel si clé configurée dans ⚙️
+  // 3) Finnhub live optionnel (News + Upgrades/Downgrades)
   const fhKey = (state.apiConfig && state.apiConfig.finnhubKey || "").trim();
   if (fhKey && item.yahoo && !item.yahoo.includes(".")) {
     try {
@@ -6482,14 +6773,14 @@ async function fetchLiveNewsForStock(item, force = false) {
           rows.slice(0, 6).forEach(rw => {
             if (!rw.headline) return;
             const dtIso = rw.datetime ? new Date(rw.datetime * 1000).toISOString().slice(0, 10) : toD;
-            rawItems.push({ title: rw.headline, summary: (rw.summary || "").slice(0, 200), source: rw.source || "Finnhub", url: rw.url || "", date: dtIso, lang: "en" });
+            rawItems.push({ title: rw.headline, summary: (rw.summary || "").slice(0, 360), source: rw.source || "Finnhub", url: rw.url || "", date: dtIso, lang: "en", hintCat: null });
           });
         }
       }
     } catch (e) {}
   }
 
-  // Déduplication par similarité de tokens
+  // 4) Déduplication presse
   const toksOf = s => new Set((s || "").toLowerCase().replace(/[^a-z0-9àâäéèêëïîôöùûüç]+/g, " ").split(/\s+/).filter(w => w.length >= 3));
   rawItems.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const deduped = [];
@@ -6511,12 +6802,16 @@ async function fetchLiveNewsForStock(item, force = false) {
       }
       return;
     }
-    const sc = scoreNewsRuleJS(it.title, it.summary);
+    const sc = scoreNewsRuleJS(it.title, it.summary, it.hintCat);
     const slug = (it.title || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
     deduped.push({
       id: `${it.date}_${slug}`,
+      item_type: sc.category === "Recommandations" ? "recommendation" : "news",
       title: it.title,
       summary: it.summary || "",
+      content: it.summary || `Dépêche ${it.source} du ${it.date} concernant ${item.name} : « ${it.title} ».`,
+      highlights: [],
+      impact_rationale: sc.rationale,
       source: it.source,
       url: it.url,
       date: it.date,
@@ -6527,9 +6822,16 @@ async function fetchLiveNewsForStock(item, force = false) {
     });
   });
 
-  const finalItems = deduped.slice(0, 15).map(({ _tk, ...rest }) => rest);
+  // Fusionne structurés (Earnings + Recos) + Presse en préservant aussi d'éventuels earnings/recos déjà issus de market_data.json
+  const mdExisting = ((marketCache.stocks || {})[item.ticker]?.news_flow?.items || []).filter(x => x.item_type === "earnings" || x.item_type === "recommendation");
+  const seenIds = new Set(structuredItems.map(x => x.id));
+  mdExisting.forEach(x => { if (!seenIds.has(x.id)) { structuredItems.push(x); seenIds.add(x.id); } });
+
+  const mediaClean = deduped.slice(0, 14).map(({ _tk, ...rest }) => rest);
+  const finalItems = [...structuredItems, ...mediaClean].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 24);
+
   liveNewsCache[item.ticker] = { loading: false, done: true, items: finalItems };
-  if (force) showToast(finalItems.length ? `📰 ${finalItems.length} actualités chargées !` : "⚠️ Aucune news récupérée via le proxy", !finalItems.length);
+  if (force) showToast(finalItems.length ? `📰 ${finalItems.length} actualités & analyses chargées !` : "⚠️ Aucune news récupérée via le proxy", !finalItems.length);
   if (activeModalStock && activeModalStock.ticker === item.ticker && activeModalTab === "news") renderStockModal();
 }
 
@@ -6538,7 +6840,8 @@ function adjustNewsScore(ticker, newsId, delta, isCustom = false) {
     const list = (state.customNews && state.customNews[ticker]) || [];
     const entry = list.find(x => x.id === newsId);
     if (entry) {
-      entry.score = Math.max(-10, Math.min(10, +((Number(entry.score) || 0) + delta).toFixed(1)));
+      const next = Math.round(((Number(entry.score) || 0) + delta) * 100) / 100;
+      entry.score = Math.max(-10, Math.min(10, next));
       saveLocalState();
       renderStockModal();
     }
@@ -6550,7 +6853,29 @@ function adjustNewsScore(ticker, newsId, delta, isCustom = false) {
   const curVal = curIt ? Number(curIt.score) : 0;
   state.newsOverrides = state.newsOverrides || {};
   state.newsOverrides[ticker] = state.newsOverrides[ticker] || {};
-  state.newsOverrides[ticker][newsId] = Math.max(-10, Math.min(10, +(curVal + delta).toFixed(1)));
+  const next = Math.round((curVal + delta) * 100) / 100;
+  state.newsOverrides[ticker][newsId] = Math.max(-10, Math.min(10, next));
+  saveLocalState();
+  renderStockModal();
+}
+
+function setExactNewsScore(ticker, newsId, rawVal, isCustom = false) {
+  const num = parseFloat(rawVal);
+  if (isNaN(num)) return;
+  const clamped = Math.max(-10, Math.min(10, Math.round(num * 100) / 100));
+  if (isCustom) {
+    const list = (state.customNews && state.customNews[ticker]) || [];
+    const entry = list.find(x => x.id === newsId);
+    if (entry) {
+      entry.score = clamped;
+      saveLocalState();
+      renderStockModal();
+    }
+    return;
+  }
+  state.newsOverrides = state.newsOverrides || {};
+  state.newsOverrides[ticker] = state.newsOverrides[ticker] || {};
+  state.newsOverrides[ticker][newsId] = clamped;
   saveLocalState();
   renderStockModal();
 }
@@ -6563,6 +6888,16 @@ function resetNewsScoreOverride(ticker, newsId) {
   }
 }
 
+function openNewsDetail(newsId) {
+  activeNewsDetailId = newsId;
+  renderStockModal();
+}
+
+function closeNewsDetail() {
+  activeNewsDetailId = null;
+  renderStockModal();
+}
+
 function addCustomNewsNote(e) {
   e.preventDefault();
   if (!activeModalStock) return;
@@ -6573,39 +6908,48 @@ function addCustomNewsNote(e) {
   const score = parseFloat(document.getElementById("cnScore")?.value || "0");
   const date = document.getElementById("cnDate")?.value || new Date().toISOString().slice(0, 10);
   const summary = (document.getElementById("cnSummary")?.value || "").trim();
+  const url = (document.getElementById("cnUrl")?.value || "").trim();
+  const cleanSc = Math.max(-10, Math.min(10, Math.round(score * 100) / 100));
 
   state.customNews = state.customNews || {};
   state.customNews[ticker] = state.customNews[ticker] || [];
   state.customNews[ticker].unshift({
     id: "perso_" + Date.now(),
+    item_type: category === "Recommandations" ? "recommendation" : "custom",
     title,
     summary,
+    content: summary || title,
+    highlights: [],
+    impact_rationale: "Évaluation personnelle saisie manuellement.",
     category,
-    score: Math.max(-10, Math.min(10, +score.toFixed(1))),
+    score: cleanSc,
     date,
     source: "Note perso",
-    url: ""
+    url
   });
   activeNewsFormOpen = false;
   saveLocalState();
-  showToast("✅ Note / catalyseur ajouté au News Flow !");
+  showToast("✅ Note / catalyseur ajouté au Centre News !");
   renderStockModal();
 }
 
 function deleteCustomNewsNote(ticker, newsId) {
   if (!state.customNews || !state.customNews[ticker]) return;
   state.customNews[ticker] = state.customNews[ticker].filter(x => x.id !== newsId);
+  if (activeNewsDetailId === newsId) activeNewsDetailId = null;
   saveLocalState();
   showToast("🗑️ Note supprimée");
   renderStockModal();
 }
 
 function onCustomNewsSliderLive(val) {
-  const v = Number(val);
+  const v = Math.round(Number(val) * 100) / 100;
   const lbl = document.getElementById("cnScoreLiveLbl");
+  const numIn = document.getElementById("cnScoreNum");
+  if (numIn && Number(numIn.value) !== v) numIn.value = v;
   if (lbl) {
-    const eq10 = (5 + v / 2).toFixed(1).replace(".", ",");
-    lbl.textContent = `${v > 0 ? "+" : ""}${v.toFixed(1).replace(".", ",")} (${eq10}/10)`;
+    const eq10 = (5 + v / 2).toFixed(2).replace(".", ",");
+    lbl.textContent = `${fmtNewsScore(v)} (${eq10}/10)`;
     lbl.className = "font-extrabold " + (v >= 2 ? "text-emerald-300" : v <= -2 ? "text-rose-300" : "text-amber-300");
   }
 }
@@ -6617,6 +6961,8 @@ function openStockModal(source, ticker, initialTab = "quant") {
   activeModalTab = initialTab || "quant";
   activeNewsFilter = "ALL";
   activeNewsFormOpen = false;
+  activeNewsDetailId = null;
+  activeNewsHelpOpen = false;
   activeFvDraft = null;
   activeFvViewMode = "chart";
   activeRegZoom = null;
@@ -6647,6 +6993,7 @@ function closeStockModal() {
   activeModalStock = null;
   activeRegFullscreen = false;
   activeFvFullscreen = false;
+  activeNewsDetailId = null;
   destroyCharts();
   render();
 }
@@ -8118,17 +8465,14 @@ function renderStockModal() {
       : "🔴 Alerte thèse / risques majeurs";
     const cursorPct = Math.max(2, Math.min(98, ((avg + 10) / 20) * 100));
 
-    const investingUrl = "https://fr.investing.com/search/?q=" + encodeURIComponent(item.name);
-    const gnewsUrl = "https://news.google.com/search?q=" + encodeURIComponent(`${item.name} bourse`) + "&hl=fr&gl=FR&ceid=FR:fr";
-
     const filterDefs = [
       ["ALL", `Toutes (${nf.counts.total})`],
-      ["STRONG", "🔥 Forts impacts"],
-      ["Résultats & Guidance", "Résultats"],
+      ["Recommandations", `🎯 Recommandations (${nf.counts.rec})`],
+      ["Résultats & Guidance", `📊 Résultats (${nf.counts.earnings})`],
+      ["STRONG", `🔥 Critiques (${nf.counts.crit})`],
       ["Contrats & Carnet", "Contrats"],
       ["FDA / Réglem.", "FDA / Réglem."],
       ["M&A & Stratégie", "M&A / Strat."],
-      ["Analystes", "Analystes"],
       ["PERSO", "📝 Perso"]
     ];
 
@@ -8136,26 +8480,161 @@ function renderStockModal() {
       if (activeNewsFilter === "ALL") return true;
       if (activeNewsFilter === "STRONG") return Math.abs(ni.score) >= 4.0;
       if (activeNewsFilter === "PERSO") return !!ni.isCustom;
+      if (activeNewsFilter === "Résultats & Guidance") return ni.category === "Résultats & Guidance" || ni.item_type === "earnings";
       return ni.category === activeNewsFilter;
     });
 
     const todayIso = new Date().toISOString().slice(0, 10);
+    const detailItem = activeNewsDetailId ? nf.items.find(x => x.id === activeNewsDetailId) : null;
+
+    const buildDetailOverlay = (ni) => {
+      if (!ni) return "";
+      const sc = Number(ni.score || 0);
+      const sc10i = (5 + sc / 2).toFixed(2).replace(".", ",");
+      const isCritPos = sc >= 4.0;
+      const isCritNeg = sc <= -4.0;
+      const pillCls = sc >= 2.0 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/45" : sc <= -2.0 ? "bg-rose-500/20 text-rose-300 border-rose-500/45" : "bg-amber-500/15 text-amber-200 border-amber-500/35";
+      const safeId = encodeURIComponent(ni.id);
+      const rm = ni.rec_meta || null;
+      const em = ni.earnings_meta || null;
+      const panelBorder = isCritPos ? "border-emerald-500/50" : isCritNeg ? "border-rose-500/55" : "border-slate-700/80";
+
+      return `
+        <div class="quant-expand-overlay" onclick="if(event.target===this) closeNewsDetail()">
+          <div class="quant-expand-panel border ${panelBorder} space-y-3.5" style="max-width:680px;">
+            <div class="flex items-start justify-between gap-2.5">
+              <div class="flex items-center gap-1.5 flex-wrap text-[10px]">
+                <span class="px-2 py-0.5 rounded-md font-bold bg-slate-800 text-slate-200 border border-slate-700">${ni.source || "Source"}</span>
+                <span class="px-2 py-0.5 rounded-md font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">${ni.category}</span>
+                <span class="text-slate-400 font-semibold">${ni.date || ""}</span>
+                ${isCritPos ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-emerald-500/25 text-emerald-300 border border-emerald-400/50">🟢 CRITIQUE +</span>` : ""}
+                ${isCritNeg ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-rose-500/25 text-rose-300 border border-rose-400/50">🔴 CRITIQUE −</span>` : ""}
+              </div>
+              <button type="button" onclick="closeNewsDetail()" class="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold shrink-0">✕</button>
+            </div>
+
+            <h3 class="text-base sm:text-lg font-extrabold text-white leading-snug">${ni.title}</h3>
+
+            ${rm ? `
+              <div class="rounded-2xl bg-slate-900/90 border border-sky-500/30 p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Maison d'analyse</div>
+                  <div class="font-extrabold text-white mt-0.5">${rm.firm || ni.source}${rm.tier1 ? ` <span class="text-[9px] px-1 py-0.2 rounded bg-sky-500/20 text-sky-300">Tier-1</span>` : ""}</div>
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Action &amp; Opinion</div>
+                  <div class="font-extrabold text-sky-300 mt-0.5">${rm.action_label || "Suivi"}</div>
+                  <div class="text-[10.5px] text-slate-300">${rm.from_grade && rm.to_grade && rm.from_grade !== rm.to_grade ? `${rm.from_grade} → ${rm.to_grade}` : (rm.to_grade || "—")}</div>
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Objectif révisé</div>
+                  <div class="font-extrabold text-white mt-0.5">${rm.from_target && rm.to_target ? `${fmtNum(rm.from_target)} → ${fmtNum(rm.to_target)} ${rm.currency || item.currency}` : rm.to_target ? `${fmtNum(rm.to_target)} ${rm.currency || item.currency}` : "Non précisé"}</div>
+                  ${rm.target_change_pct !== null && rm.target_change_pct !== undefined ? `<div class="text-[10.5px] font-bold ${rm.target_change_pct >= 0 ? "text-emerald-400" : "text-rose-400"}">${rm.target_change_pct > 0 ? "+" : ""}${rm.target_change_pct.toFixed(1).replace(".", ",")}%</div>` : ""}
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Potentiel / Cours</div>
+                  <div class="font-extrabold mt-0.5 ${rm.upside_pct !== null && rm.upside_pct !== undefined ? (rm.upside_pct >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-400"}">${rm.upside_pct !== null && rm.upside_pct !== undefined ? `${rm.upside_pct > 0 ? "+" : ""}${rm.upside_pct.toFixed(1).replace(".", ",")}%` : "—"}</div>
+                </div>
+              </div>
+            ` : ""}
+
+            ${em ? `
+              <div class="rounded-2xl bg-slate-900/90 border border-emerald-500/30 p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">BNPA (EPS)</div>
+                  <div class="font-extrabold text-white mt-0.5">${em.eps_actual !== null && em.eps_actual !== undefined ? `${fmtNum(em.eps_actual)} ${em.currency || item.currency}` : "—"}</div>
+                  ${em.eps_est !== null && em.eps_est !== undefined ? `<div class="text-[10px] text-slate-400">Est. ${fmtNum(em.eps_est)}</div>` : ""}
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Surprise Consensus</div>
+                  <div class="font-extrabold mt-0.5 ${em.surprise_pct !== null && em.surprise_pct !== undefined ? (em.surprise_pct >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-400"}">${em.surprise_pct !== null && em.surprise_pct !== undefined ? `${em.surprise_pct > 0 ? "+" : ""}${em.surprise_pct.toFixed(1).replace(".", ",")}%` : "—"}</div>
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Chiffre d'affaires</div>
+                  <div class="font-extrabold text-white mt-0.5">${em.rev_m !== null && em.rev_m !== undefined ? `${fmtCompactMoneyM(em.rev_m)} ${em.currency || item.currency}` : "—"}</div>
+                  ${em.rev_yoy_pct !== null && em.rev_yoy_pct !== undefined ? `<div class="text-[10px] font-bold ${em.rev_yoy_pct >= 0 ? "text-emerald-400" : "text-rose-400"}">${em.rev_yoy_pct > 0 ? "+" : ""}${em.rev_yoy_pct.toFixed(1).replace(".", ",")}% YoY</div>` : ""}
+                </div>
+                <div>
+                  <div class="text-[9.5px] uppercase text-slate-400 font-semibold">Marge Opé. / Nette</div>
+                  <div class="font-extrabold text-white mt-0.5">${em.op_margin_pct !== null && em.op_margin_pct !== undefined ? `${em.op_margin_pct.toFixed(1).replace(".", ",")}%` : "—"}${em.net_margin_pct !== null && em.net_margin_pct !== undefined ? ` <span class="text-slate-400 font-normal">/ ${em.net_margin_pct.toFixed(1).replace(".", ",")}%</span>` : ""}</div>
+                  ${em.op_margin_delta !== null && em.op_margin_delta !== undefined ? `<div class="text-[10px] font-bold ${em.op_margin_delta >= 0 ? "text-emerald-400" : "text-rose-400"}">${em.op_margin_delta > 0 ? "+" : ""}${em.op_margin_delta.toFixed(1).replace(".", ",")} pt YoY</div>` : ""}
+                </div>
+              </div>
+            ` : ""}
+
+            <!-- CONTENU RETRANSCRIT & POINTS MARQUANTS -->
+            <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-2.5">
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">📄 Synthèse retranscrite de la source</div>
+              <p class="text-xs sm:text-[13px] text-slate-200 leading-relaxed">${ni.content || ni.summary || ni.title}</p>
+              ${ni.highlights && ni.highlights.length ? `
+                <div class="pt-2 border-t border-slate-800/90 space-y-1.5">
+                  <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">✨ Points marquants</div>
+                  <ul class="space-y-1 text-xs text-slate-200 list-disc pl-4">
+                    ${ni.highlights.map(h => `<li class="leading-snug">${h}</li>`).join("")}
+                  </ul>
+                </div>
+              ` : ""}
+            </div>
+
+            <!-- NOTATION D'IMPACT & AJUSTEMENT FIN PAR 0,10 -->
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">⚖️ Évaluation de l'impact sur la thèse</div>
+                  <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">${ni.impact_rationale || "Impact calibré automatiquement."}</div>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="px-2.5 py-1 rounded-xl border text-sm font-extrabold ${pillCls}">${fmtNewsScore(sc)} <span class="text-[10px] font-normal opacity-80">/ ±10</span></div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">${sc10i} / 10${ni.isOverridden ? ` • <span class="text-amber-300">ajusté (auto: ${fmtNewsScore(ni.origScore)})</span>` : ""}</div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-slate-800/80 space-y-2">
+                <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                  <span class="text-[10.5px] text-slate-400 font-semibold">Ajuster la note (pas de 0,10) :</span>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), -0.5, ${!!ni.isCustom})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/30 text-slate-200 text-[10.5px] font-bold border border-slate-700">−0,5</button>
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), -0.1, ${!!ni.isCustom})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/30 text-slate-200 text-[10.5px] font-bold border border-slate-700">−0,1</button>
+                    <input type="number" step="0.1" min="-10" max="10" value="${sc}" onchange="setExactNewsScore('${ticker}', decodeURIComponent('${safeId}'), this.value, ${!!ni.isCustom})" class="w-16 px-1.5 py-1 text-center text-xs font-extrabold text-white" />
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), 0.1, ${!!ni.isCustom})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/30 text-slate-200 text-[10.5px] font-bold border border-slate-700">+0,1</button>
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), 0.5, ${!!ni.isCustom})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/30 text-slate-200 text-[10.5px] font-bold border border-slate-700">+0,5</button>
+                    ${ni.isOverridden ? `<button type="button" onclick="resetNewsScoreOverride('${ticker}', decodeURIComponent('${safeId}'))" title="Réinitialiser la note auto" class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 text-[10.5px] font-bold border border-amber-500/35">↺</button>` : ""}
+                  </div>
+                </div>
+                <input type="range" min="-10" max="10" step="0.1" value="${sc}" onchange="setExactNewsScore('${ticker}', decodeURIComponent('${safeId}'), this.value, ${!!ni.isCustom})" class="w-full accent-sky-400" />
+              </div>
+            </div>
+
+            <!-- LIEN SOURCE EN BAS DE L'ENCART UNIQUE -->
+            <div class="flex items-center justify-between gap-2 pt-1">
+              ${ni.url ? `
+                <a href="${ni.url}" target="_blank" rel="noopener noreferrer" class="flex-1 py-2.5 px-3.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-extrabold text-center transition">
+                  🔗 Consulter la source originale (${ni.source || "Lien"}) ↗
+                </a>
+              ` : `<div class="text-[11px] text-slate-500">Note locale sans lien externe.</div>`}
+              ${ni.isCustom ? `<button type="button" onclick="deleteCustomNewsNote('${ticker}', decodeURIComponent('${safeId}'))" class="px-3 py-2.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/35 text-xs font-bold">🗑️ Suppr.</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    };
 
     bodyHtml = `
-      <!-- EN-TÊTE SCORE MOYEN NEWS FLOW (-10 à +10 & équivalent /10 où 5 = neutre) -->
+      <!-- EN-TÊTE GÉNÉRAL DE NOTATION (ÉPURÉ, SANS LIENS EXTERNES GÉNÉRAUX) -->
       <div class="glass-card p-3.5 border border-slate-700/75 space-y-3">
         <div class="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Score News Flow Moyen (pondéré impact × fraîcheur)</div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Centre de Gestion des News • Score Pondéré</div>
             <div class="flex items-baseline gap-2.5 mt-1 flex-wrap">
-              <span class="text-2xl font-extrabold ${avgCol}">${avg > 0 ? "+" : ""}${avg.toFixed(1).replace(".", ",")} <span class="text-xs font-bold text-slate-400">/ ±10</span></span>
+              <span class="text-2xl font-extrabold ${avgCol}">${fmtNewsScore(avg)} <span class="text-xs font-bold text-slate-400">/ ±10</span></span>
               <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-extrabold text-white">${sc10.toFixed(1).replace(".", ",")} / 10 <span class="text-[9.5px] font-normal text-slate-400">(moy. 5)</span></span>
             </div>
             <div class="text-[11px] font-semibold ${avgCol} mt-0.5">${avgLbl}</div>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-700">${nf.loading ? "⏳ Chargement..." : "🔄 Live"}</button>
-            <button type="button" onclick="activeNewsFormOpen=!activeNewsFormOpen;renderStockModal()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold">+ Note / Catalyseur</button>
+            <button type="button" onclick="activeNewsHelpOpen=!activeNewsHelpOpen;renderStockModal()" title="Voir le barème de notation" class="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-bold border border-slate-700">❓ Barème</button>
+            <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-700">${nf.loading ? "⏳ Maj..." : "🔄 Live"}</button>
+            <button type="button" onclick="activeNewsFormOpen=!activeNewsFormOpen;renderStockModal()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold">+ Note</button>
           </div>
         </div>
 
@@ -8165,35 +8644,39 @@ function renderStockModal() {
             <div class="hiboo-gauge-cursor" style="left:${cursorPct}%"></div>
           </div>
           <div class="flex justify-between text-[9.5px] text-slate-400 font-semibold">
-            <span class="text-rose-400">-10 (0/10)</span>
-            <span class="text-slate-300">0 — Neutre (5/10)</span>
-            <span class="text-emerald-400">+10 (10/10)</span>
+            <span class="text-rose-400">-10,00 (0/10)</span>
+            <span class="text-slate-300">0,00 — Neutre (5/10)</span>
+            <span class="text-emerald-400">+10,00 (10/10)</span>
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800/80 text-[10.5px]">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">🟢 ${nf.counts.pos} pos.</span>
-            <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-slate-700">⚪ ${nf.counts.neu} neutre</span>
-            <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-bold border border-rose-500/30">🔴 ${nf.counts.neg} nég.</span>
-            ${nf.aiMode ? `<span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold border border-sky-500/30">✨ IA Gemini</span>` : ""}
-          </div>
-          <div class="flex items-center gap-1.5 flex-wrap text-[10px]">
-            <a href="${investingUrl}" target="_blank" class="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold">🌐 Investing.com</a>
-            <a href="${zbUrl}" target="_blank" class="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-bold">🔗 Zonebourse</a>
-            <a href="${gnewsUrl}" target="_blank" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold">📰 Google News</a>
-          </div>
+        <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-800/80 text-[10px]">
+          <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">🟢 ${nf.counts.pos} pos.</span>
+          <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-slate-700">⚪ ${nf.counts.neu} neutre</span>
+          <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-bold border border-rose-500/30">🔴 ${nf.counts.neg} nég.</span>
+          <span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold border border-sky-500/30">🎯 ${nf.counts.rec} recos</span>
+          <span class="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-bold border border-teal-500/30">📊 ${nf.counts.earnings} résultats</span>
+          ${nf.aiMode ? `<span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 font-bold border border-violet-500/30">✨ IA Gemini</span>` : ""}
         </div>
+
+        ${activeNewsHelpOpen ? `
+          <div class="rounded-xl bg-slate-900/90 border border-sky-500/30 p-3 text-[10.5px] text-slate-300 space-y-1.5 leading-relaxed">
+            <div class="font-extrabold text-sky-300">📐 Barème de notation d'impact (−10,00 à +10,00 • ajustement fin ±0,10)</div>
+            <div>• <b>Recommandations analystes (−4,50 à +4,50) :</b> Maintien Achat/Vendre (±0,25), Initiation (±0,75), Relèvement (+1,50), Dégradation (−2,00) + révision d'objectif (±0,25 à ±1,50) + bonus maison Tier-1 (±0,25).</div>
+            <div>• <b>Résultats / Earnings (−8,00 à +8,00) :</b> Surprise BNPA vs consensus (−5,50 à +4,00) + croissance CA YoY (−1,75 à +2,00) + évolution marge opé. (−1,25 à +0,75) + guidance (+1,50 / −2,50).</div>
+            <div>• <b>News critiques (onglet Toutes) :</b> Fond <span class="text-emerald-300 font-bold">vert émeraude</span> dès <b>+4,00</b> • Fond <span class="text-rose-300 font-bold">rouge corail</span> dès <b>−4,00</b>. Cliquez sur n'importe quelle news pour lire le détail retranscrit et le lien source en bas.</div>
+          </div>
+        ` : ""}
       </div>
 
-      <!-- FORMULAIRE AJOUT NOTE / CATALYSEUR PERSONNEL -->
+      <!-- FORMULAIRE AJOUT NOTE / CATALYSEUR PERSONNEL (PAS DE 0,10) -->
       ${activeNewsFormOpen ? `
         <form onsubmit="addCustomNewsNote(event)" class="glass-card p-3.5 border border-emerald-500/40 space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
-            <span class="font-extrabold text-emerald-300">📝 Ajouter un catalyseur ou élément non chiffré</span>
+            <span class="font-extrabold text-emerald-300">📝 Ajouter un catalyseur ou élément personnel</span>
             <button type="button" onclick="activeNewsFormOpen=false;renderStockModal()" class="text-slate-400 hover:text-white font-bold">✕</button>
           </div>
-          <input id="cnTitle" required placeholder="Ex. Nouveau contrat datacenter IA, conférence Q4 très confiante, perte d'un client..." class="w-full p-2 text-xs" />
+          <input id="cnTitle" required placeholder="Ex. Nouveau contrat datacenter IA, note analyste, conférence Q4..." class="w-full p-2 text-xs" />
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="text-[10px] text-slate-400">Catégorie</label>
@@ -8207,62 +8690,95 @@ function renderStockModal() {
             </div>
           </div>
           <div class="space-y-1">
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="text-slate-400">Impact estimé sur la thèse (-10 à +10)</span>
-              <span id="cnScoreLiveLbl" class="font-extrabold text-emerald-300">+4,0 (7,0/10)</span>
+            <div class="flex items-center justify-between text-[11px] gap-2">
+              <span class="text-slate-400">Impact (−10 à +10, pas 0,10)</span>
+              <div class="flex items-center gap-1.5">
+                <input id="cnScoreNum" type="number" step="0.1" min="-10" max="10" value="4.0" oninput="document.getElementById('cnScore').value=this.value;onCustomNewsSliderLive(this.value)" class="w-16 px-1.5 py-0.5 text-center text-xs font-extrabold" />
+                <span id="cnScoreLiveLbl" class="font-extrabold text-emerald-300">+4,00 (7,00/10)</span>
+              </div>
             </div>
-            <input id="cnScore" type="range" min="-10" max="10" step="0.5" value="4" oninput="onCustomNewsSliderLive(this.value)" class="w-full accent-emerald-400" />
+            <input id="cnScore" type="range" min="-10" max="10" step="0.1" value="4.0" oninput="onCustomNewsSliderLive(this.value)" class="w-full accent-emerald-400" />
           </div>
-          <textarea id="cnSummary" rows="2" placeholder="Détails, source (Investing, earnings call, rapport annuel)..." class="w-full p-2 text-xs"></textarea>
-          <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold">💾 Enregistrer dans le News Flow</button>
+          <textarea id="cnSummary" rows="2" placeholder="Contenu retranscrit / points marquants..." class="w-full p-2 text-xs"></textarea>
+          <input id="cnUrl" type="url" placeholder="Lien source optionnel (https://...)" class="w-full p-2 text-xs" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold">💾 Enregistrer dans le Centre News</button>
         </form>
       ` : ""}
 
-      <!-- FILTRES CATÉGORIES -->
+      <!-- FILTRES CATÉGORIES (INCLUANT 🎯 RECOMMANDATIONS & 📊 RÉSULTATS) -->
       <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-0.5">
         ${filterDefs.map(([k, lbl]) => `
           <button type="button" onclick="activeNewsFilter='${k}';renderStockModal()" class="shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-bold transition ${activeNewsFilter===k?'bg-sky-500 text-slate-950':'bg-slate-900 text-slate-300 border border-slate-800'}">${lbl}</button>
         `).join("")}
       </div>
 
-      <!-- LISTE DES ACTUALITÉS & NOTATION INTERACTIVE -->
+      <!-- LISTE DES NEWS, RECOMMANDATIONS & EARNINGS (CLIC = ENCART UNIQUE) -->
       <div class="space-y-2">
         ${nf.loading && !filteredNews.length ? `
-          <div class="glass-card p-6 text-center text-xs text-sky-300 font-semibold">⏳ Récupération du flux d'actualités (Investing.com, Google News, presse financière)...</div>
+          <div class="glass-card p-6 text-center text-xs text-sky-300 font-semibold">⏳ Récupération des recommandations analystes, résultats (earnings) et actualités...</div>
         ` : filteredNews.length ? filteredNews.map(ni => {
           const sc = Number(ni.score || 0);
           const sc10i = (5 + sc / 2).toFixed(1).replace(".", ",");
-          const pillCls = sc >= 2.5 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : sc <= -2.5 ? "bg-rose-500/20 text-rose-300 border-rose-500/40" : "bg-amber-500/15 text-amber-200 border-amber-500/35";
+          const isCritPos = sc >= 4.0;
+          const isCritNeg = sc <= -4.0;
+          const highlightCritBg = activeNewsFilter === "ALL" || activeNewsFilter === "STRONG";
+          const cardStyle = (highlightCritBg && isCritPos)
+            ? "background:linear-gradient(135deg, rgba(16,185,129,0.20), rgba(6,78,59,0.24));border:1px solid rgba(52,211,153,0.52);border-left:4px solid #10B981;"
+            : (highlightCritBg && isCritNeg)
+            ? "background:linear-gradient(135deg, rgba(244,63,94,0.22), rgba(136,19,55,0.24));border:1px solid rgba(251,113,133,0.55);border-left:4px solid #F43F5E;"
+            : "";
+
+          const pillCls = sc >= 2.0 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : sc <= -2.0 ? "bg-rose-500/20 text-rose-300 border-rose-500/40" : "bg-amber-500/15 text-amber-200 border-amber-500/35";
           const srcLow = (ni.source || "").toLowerCase();
           const srcCls = ni.isCustom ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+            : ni.item_type === "earnings" ? "bg-teal-500/20 text-teal-200 border-teal-500/40"
+            : ni.item_type === "recommendation" ? "bg-sky-500/20 text-sky-200 border-sky-500/40"
             : srcLow.includes("investing") ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
             : srcLow.includes("sec") ? "bg-violet-500/20 text-violet-200 border-violet-500/35"
             : "bg-slate-800 text-slate-300 border-slate-700";
           const safeId = encodeURIComponent(ni.id);
+          const rm = ni.rec_meta || null;
+          const em = ni.earnings_meta || null;
+
           return `
-            <div class="glass-card p-3 border border-slate-800/90 space-y-2">
+            <div onclick="openNewsDetail(decodeURIComponent('${safeId}'))" style="${cardStyle}" class="glass-card p-3 border border-slate-800/90 hover:border-sky-500/50 transition cursor-pointer space-y-2">
               <div class="flex items-start justify-between gap-2.5">
                 <div class="min-w-0 space-y-1 flex-1">
                   <div class="flex items-center gap-1.5 flex-wrap text-[9.5px]">
                     <span class="px-1.5 py-0.5 rounded font-bold border ${srcCls}">${ni.source || "Presse"}</span>
-                    <span class="px-1.5 py-0.5 rounded bg-slate-900 text-sky-300 font-semibold border border-slate-800">${ni.category}</span>
-                    ${ni.sources_count > 1 ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">×${ni.sources_count} médias</span>` : ""}
+                    <span class="px-1.5 py-0.5 rounded bg-slate-900/90 text-sky-300 font-semibold border border-slate-800">${ni.category}</span>
+                    ${isCritPos ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-extrabold border border-emerald-400/50">🟢 Critique +</span>` : ""}
+                    ${isCritNeg ? `<span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 font-extrabold border border-rose-400/50">🔴 Critique −</span>` : ""}
+                    ${ni.sources_count > 1 ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">×${ni.sources_count}</span>` : ""}
                     <span class="text-slate-400">${ni.date || ""}</span>
                     ${ni.isOverridden ? `<span class="text-amber-300 font-semibold">✏️ ajusté</span>` : ""}
                   </div>
-                  ${ni.url ? `<a href="${ni.url}" target="_blank" class="block text-xs sm:text-[13px] font-bold text-white hover:text-sky-300 leading-snug transition">${ni.title} ↗</a>` : `<div class="text-xs sm:text-[13px] font-bold text-white leading-snug">${ni.title}</div>`}
-                  ${ni.summary ? `<p class="text-[11px] text-slate-400 leading-relaxed">${ni.summary}</p>` : ""}
+                  <div class="text-xs sm:text-[13px] font-bold text-white leading-snug">${ni.title}</div>
+                  ${rm && (rm.to_target || rm.to_grade) ? `
+                    <div class="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                      ${rm.to_grade ? `<span class="px-1.5 py-0.5 rounded bg-slate-900/80 text-sky-300 font-bold border border-slate-800">${rm.action_label || "Avis"} : ${rm.from_grade && rm.from_grade !== rm.to_grade ? `${rm.from_grade} → ${rm.to_grade}` : rm.to_grade}</span>` : ""}
+                      ${rm.to_target ? `<span class="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-bold border border-slate-800">🎯 ${rm.from_target ? `${fmtNum(rm.from_target)} → ` : ""}${fmtNum(rm.to_target)} ${rm.currency || item.currency}${rm.target_change_pct !== null && rm.target_change_pct !== undefined ? ` (${rm.target_change_pct > 0 ? "+" : ""}${rm.target_change_pct.toFixed(1).replace(".", ",")}%)` : ""}</span>` : ""}
+                    </div>
+                  ` : ""}
+                  ${em ? `
+                    <div class="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                      ${em.eps_actual !== null && em.eps_actual !== undefined ? `<span class="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-bold border border-slate-800">BNPA ${fmtNum(em.eps_actual)}${em.eps_est !== null && em.eps_est !== undefined ? ` / ${fmtNum(em.eps_est)}` : ""} ${em.currency || item.currency}</span>` : ""}
+                      ${em.surprise_pct !== null && em.surprise_pct !== undefined ? `<span class="px-1.5 py-0.5 rounded font-bold border ${em.surprise_pct >= 0 ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35" : "bg-rose-500/15 text-rose-300 border-rose-500/35"}">Surprise ${em.surprise_pct > 0 ? "+" : ""}${em.surprise_pct.toFixed(1).replace(".", ",")}%</span>` : ""}
+                      ${em.rev_m !== null && em.rev_m !== undefined ? `<span class="px-1.5 py-0.5 rounded bg-slate-900/80 text-slate-200 font-semibold border border-slate-800">CA ${fmtCompactMoneyM(em.rev_m)}${em.rev_yoy_pct !== null && em.rev_yoy_pct !== undefined ? ` (${em.rev_yoy_pct > 0 ? "+" : ""}${em.rev_yoy_pct.toFixed(1).replace(".", ",")}%)` : ""}</span>` : ""}
+                    </div>
+                  ` : ""}
+                  ${ni.summary ? `<p class="text-[11px] text-slate-300/90 leading-relaxed line-clamp-2">${ni.summary}</p>` : ""}
+                  <div class="text-[10px] text-sky-400/90 font-semibold">Cliquer pour ouvrir le détail &amp; la source →</div>
                 </div>
-                <div class="shrink-0 flex flex-col items-end gap-1">
-                  <div class="px-2 py-0.5 rounded-lg border text-xs font-extrabold ${pillCls}" title="Note d'impact (-10 à +10) • équivalent ${sc10i}/10">
-                    ${sc > 0 ? "+" : ""}${sc.toFixed(1).replace(".", ",")}
+                <div class="shrink-0 flex flex-col items-end gap-1" onclick="event.stopPropagation()">
+                  <div class="px-2 py-0.5 rounded-lg border text-xs font-extrabold ${pillCls}" title="Note d'impact (−10 à +10) • équivalent ${sc10i}/10">
+                    ${fmtNewsScore(sc)}
                   </div>
                   <div class="text-[9px] text-slate-400">${sc10i}/10</div>
                   <div class="flex items-center gap-1 pt-0.5">
-                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), -1, ${!!ni.isCustom})" title="Baisser la note (-1)" class="w-5 h-5 rounded bg-slate-800 hover:bg-rose-500/30 text-slate-200 text-[11px] font-bold flex items-center justify-center border border-slate-700">−</button>
-                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), 1, ${!!ni.isCustom})" title="Monter la note (+1)" class="w-5 h-5 rounded bg-slate-800 hover:bg-emerald-500/30 text-slate-200 text-[11px] font-bold flex items-center justify-center border border-slate-700">+</button>
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), -0.1, ${!!ni.isCustom})" title="Baisser la note (−0,10)" class="px-1.5 h-5 rounded bg-slate-800 hover:bg-rose-500/30 text-slate-200 text-[9.5px] font-bold flex items-center justify-center border border-slate-700">−0,1</button>
+                    <button type="button" onclick="adjustNewsScore('${ticker}', decodeURIComponent('${safeId}'), 0.1, ${!!ni.isCustom})" title="Monter la note (+0,10)" class="px-1.5 h-5 rounded bg-slate-800 hover:bg-emerald-500/30 text-slate-200 text-[9.5px] font-bold flex items-center justify-center border border-slate-700">+0,1</button>
                     ${ni.isOverridden ? `<button type="button" onclick="resetNewsScoreOverride('${ticker}', decodeURIComponent('${safeId}'))" title="Réinitialiser la note auto" class="w-5 h-5 rounded bg-slate-800 text-amber-300 text-[10px] font-bold flex items-center justify-center border border-slate-700">↺</button>` : ""}
-                    ${ni.isCustom ? `<button type="button" onclick="deleteCustomNewsNote('${ticker}', decodeURIComponent('${safeId}'))" title="Supprimer" class="w-5 h-5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold flex items-center justify-center border border-rose-500/30">✕</button>` : ""}
                   </div>
                 </div>
               </div>
@@ -8273,11 +8789,13 @@ function renderStockModal() {
             <div>Aucune actualité dans ce filtre.</div>
             <div class="flex justify-center gap-2">
               <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">🔄 Charger news live</button>
-              <button type="button" onclick="activeNewsFormOpen=true;renderStockModal()" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">+ Ajouter une note perso</button>
+              <button type="button" onclick="activeNewsFormOpen=true;renderStockModal()" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">+ Ajouter une note</button>
             </div>
           </div>
         `}
       </div>
+
+      ${detailItem ? buildDetailOverlay(detailItem) : ""}
     `;
   } else {
     const isPort = source === "portfolio";
@@ -9773,6 +10291,11 @@ function resetAllData() {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && activeCompare) {
     closeCompareModal();
+    return;
+  }
+  if (e.key === "Escape" && activeNewsDetailId) {
+    activeNewsDetailId = null;
+    renderStockModal();
     return;
   }
   if (e.key === "Escape" && (activeQuantExpand || activeBbExpand || activeValExpand)) {
