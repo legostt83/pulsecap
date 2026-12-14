@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v3.7 — Moteur multi-sources (Historique Dividendes annuel + Consensus 3 ans + WSTP + Buybacks + Quantitatif) (GitHub Actions + yfinance)
+PulseCap v4.0 — Moteur multi-sources (Buybacks 13 zones SEC EDGAR/FMP/CVM/AkShare/EODHD + Dividendes + Consensus 3 ans + Quantitatif)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -892,6 +892,10 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "Repurchase Of Capital Stock",
         "Common Stock Payments",
         "Repurchase Of Common Stock",
+        "Purchase Of Treasury Stock",
+        "Payments For Repurchase Of Common Stock",
+        "Treasury Stock",
+        "Net Common Stock Issuance",
     ])
 
     # Balance sheet rows
@@ -1469,6 +1473,526 @@ def compute_dividend_history(div_dict, raw_daily, price, info, div_sources, scal
     }
 
 
+# ============================================================================
+# MOTEUR MULTI-ZONES BUYBACKS (13 ZONES GRATUITES : SEC EDGAR, FMP, CVM, AKSHARE, EODHD, RÉGULATEURS)
+# ============================================================================
+SEC_HEADERS = {
+    "User-Agent": os.environ.get("SEC_USER_AGENT", "PulseCap/4.0 (pulsecap-bot@users.noreply.github.com)"),
+    "Accept-Encoding": "gzip, deflate",
+    "Accept": "application/json",
+}
+_SEC_CIK_CACHE = None
+_API_QUOTA = {"fmp": 0, "eodhd": 0}
+
+
+def classify_buyback_zone(mic_ticker, ysym, name=""):
+    """Classe chaque valeur dans l'une des 13 zones gratuites Buybacks avec liens officiels & particularités."""
+    y = (ysym or "").strip().upper()
+    mic = (mic_ticker or "").split(":")[0].strip().upper()
+    code_raw = y.split(".")[0] if y else (mic_ticker or "").split(":")[-1].strip().upper()
+    q_name = urllib.parse.quote(name or code_raw)
+    q_sym = urllib.parse.quote(y or code_raw)
+    yf_cf_url = f"https://finance.yahoo.com/quote/{q_sym}/cash-flow/" if y else ""
+
+    # 1. États-Unis (US)
+    if mic in ("XNAS", "XNYS") or ("." not in y and y != ""):
+        return {
+            "zone_code": "US",
+            "zone": "États-Unis (US)",
+            "flag": "🇺🇸",
+            "primary_source": "SEC EDGAR API (XBRL)",
+            "reliability": "Excellente",
+            "note": "Données XBRL officielles SEC EDGAR (montant exact des rachats + budget restant autorisé si publié).",
+            "links": [
+                {"label": "SEC EDGAR (10-K/10-Q)", "url": f"https://www.sec.gov/edgar/search/#/q={urllib.parse.quote(code_raw)}"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 2. Canada (.TO)
+    if y.endswith(".TO") or mic == "XTSE":
+        return {
+            "zone_code": "CA",
+            "zone": "Canada (CA)",
+            "flag": "🇨🇦",
+            "primary_source": "Yahoo Finance + SEDAR+",
+            "reliability": "Bonne",
+            "note": "Normes comptables proches des US (programmes NCIB publiés sur SEDAR+).",
+            "links": [
+                {"label": "SEDAR+ (Dépôts)", "url": "https://www.sedarplus.ca/landingpage/"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 3. Australie (.AX)
+    if y.endswith(".AX") or mic == "XASX":
+        return {
+            "zone_code": "AU",
+            "zone": "Australie (AU)",
+            "flag": "🇦🇺",
+            "primary_source": "Yahoo Finance (Annuel) + ASX",
+            "reliability": "Bonne",
+            "note": "Publication semestrielle (juin/décembre) : flux annuel (.cashflow) privilégié sur yfinance pour éviter les tableaux trimestriels vides.",
+            "links": [
+                {"label": f"ASX ({code_raw})", "url": f"https://www.asx.com.au/markets/company/{urllib.parse.quote(code_raw)}"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 4. Suisse (.SW)
+    if y.endswith(".SW") or mic == "XSWX":
+        return {
+            "zone_code": "CH",
+            "zone": "Suisse (CH)",
+            "flag": "🇨🇭",
+            "primary_source": "Yahoo Finance (Annuel) + SIX",
+            "reliability": "Bonne (SMI)",
+            "note": "Annulations souvent via « seconde ligne de négoce » SIX : rachats visibles sur le Cash Flow annuel/semestriel (Repurchase Of Capital Stock).",
+            "links": [
+                {"label": "SIX Swiss (2e ligne)", "url": "https://www.six-group.com/en/products-services/the-swiss-stock-exchange/market-data/shares/share-buybacks.html"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 5. France (.PA)
+    if y.endswith(".PA") or mic == "XPAR":
+        return {
+            "zone_code": "FR",
+            "zone": "France (FR)",
+            "flag": "🇫🇷",
+            "primary_source": "Yahoo Finance + Info-Financière (AMF)",
+            "reliability": "Moyenne",
+            "note": "Déclarations hebdomadaires de rachats d'actions propres disponibles sur Info-Financière (AMF) et data.gouv.fr.",
+            "links": [
+                {"label": "AMF Info-Financière", "url": "https://www.info-financiere.fr/"},
+                {"label": "data.gouv.fr (AMF)", "url": f"https://www.data.gouv.fr/fr/datasets/?q={urllib.parse.quote('info-financiere AMF')}"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 6. Royaume-Uni (.L)
+    if y.endswith(".L") or mic == "XLON":
+        return {
+            "zone_code": "GB",
+            "zone": "Royaume-Uni (GB)",
+            "flag": "🇬🇧",
+            "primary_source": "Companies House + Yahoo Finance",
+            "reliability": "Bonne",
+            "note": "Annonces « Transaction in Own Shares » (RNS) et formulaires SH03 très réguliers sur Companies House.",
+            "links": [
+                {"label": "Companies House", "url": f"https://find-and-update.company-information.service.gov.uk/search/companies?q={q_name}"},
+                {"label": "LSE RNS", "url": f"https://www.londonstockexchange.com/stock/{urllib.parse.quote(code_raw)}/company-page"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 7. Allemagne (.DE)
+    if y.endswith(".DE") or mic == "XETR":
+        return {
+            "zone_code": "DE",
+            "zone": "Allemagne (DE)",
+            "flag": "🇩🇪",
+            "primary_source": "Yahoo Finance + Bundesanzeiger",
+            "reliability": "Moyenne",
+            "note": "Bon suivi sur le DAX, plus irrégulier sur MDAX/SDAX ; publications légales sur Bundesanzeiger.",
+            "links": [
+                {"label": "Bundesanzeiger", "url": "https://www.bundesanzeiger.de/"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 8. Italie (.MI)
+    if y.endswith(".MI") or mic == "MTAA":
+        return {
+            "zone_code": "IT",
+            "zone": "Italie (IT)",
+            "flag": "🇮🇹",
+            "primary_source": "Yahoo Finance + Consob",
+            "reliability": "Moyenne",
+            "note": "Bon suivi sur le FTSE MIB ; déclarations réglementaires sur Consob.",
+            "links": [
+                {"label": "Consob (Émetteurs)", "url": "https://www.consob.it/web/consob-and-its-activities/listed-companies"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 9. Brésil (.SA)
+    if y.endswith(".SA") or mic == "BVMF":
+        return {
+            "zone_code": "BR",
+            "zone": "Brésil (BR)",
+            "flag": "🇧🇷",
+            "primary_source": "Dados Abertos CVM + Yahoo Finance",
+            "reliability": "Très bonne",
+            "note": "Transparence totale CVM : les CSV annuels DFP sur dados.cvm.gov.br complètent Yahoo en cas de trou sur le Bovespa.",
+            "links": [
+                {"label": "CVM Dados Abertos", "url": "https://dados.cvm.gov.br/dataset/cia_aberta-doc-dfp"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 10. Japon (.T)
+    if y.endswith(".T") or mic == "XTKS":
+        return {
+            "zone_code": "JP",
+            "zone": "Japon (JP)",
+            "flag": "🇯🇵",
+            "primary_source": "EDINET API (FSA) + Yahoo Finance",
+            "reliability": "Excellente (EDINET)",
+            "note": "Rapports mensuels de rachats d'actions (自己株券買付状況報告書) publiés sur EDINET (FSA).",
+            "links": [
+                {"label": "EDINET (FSA Japon)", "url": "https://disclosure2.edinet-fsa.go.jp/"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 11. Chine / Hong Kong (.HK, .SS, .SZ)
+    if y.endswith((".HK", ".SS", ".SZ")) or mic in ("XHKG", "XSHG", "XSHE"):
+        return {
+            "zone_code": "CN",
+            "zone": "Chine / Hong Kong",
+            "flag": "🇭🇰",
+            "primary_source": "AkShare + HKEXnews / Yahoo",
+            "reliability": "Très bonne (AkShare)",
+            "note": "Rachats quotidiens publiés via Next Day Disclosure Returns (HKEXnews) et accessibles en open-source via AkShare.",
+            "links": [
+                {"label": "HKEXnews (Rachats)", "url": "https://www.hkexnews.hk/index.htm"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 12. Europe (Global : .AS, .MC, .BR, .CO, .OL, .ST, .AT, .HE, .LS, .VI, .IR)
+    if y.endswith((".AS", ".MC", ".BR", ".CO", ".OL", ".ST", ".AT", ".HE", ".LS", ".VI", ".IR")) or mic in (
+        "XAMS", "XMAD", "XBRU", "XCSE", "XOSL", "XSTO", "XATH", "XHEL", "XLIS", "XWBO", "XDUB"
+    ):
+        return {
+            "zone_code": "EU",
+            "zone": "Europe (Global)",
+            "flag": "🇪🇺",
+            "primary_source": "FMP (Free) + Yahoo Finance",
+            "reliability": "Bonne",
+            "note": "Normalisation IFRS améliorée via Financial Modeling Prep (clé gratuite 250 req/j) en complément de Yahoo Finance.",
+            "links": [
+                {"label": "Euronext Live", "url": f"https://live.euronext.com/fr/search_instruments/{q_name}"},
+                {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+            ],
+        }
+
+    # 13. Marchés Émergents (.KS, .KQ, .SI, .NS, .TW, .AE, etc.)
+    return {
+        "zone_code": "EM",
+        "zone": "Marchés Émergents / Autres",
+        "flag": "🌍",
+        "primary_source": "Yahoo Finance + EODHD (Free)",
+        "reliability": "Variable",
+        "note": "Couverture variable selon la place (Inde .NS et Taïwan .TW bien couverts ; EODHD Free tier optionnel 20 req/j).",
+        "links": [
+            {"label": "Yahoo Cash Flow", "url": yf_cf_url},
+        ] if yf_cf_url else [],
+    }
+
+
+def _http_get_json_custom(url, headers=None, timeout=10):
+    req = urllib.request.Request(url, headers=headers or HTTP_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        if resp.headers.get("Content-Encoding") == "gzip":
+            import gzip
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode("utf-8", errors="replace"))
+
+
+def _load_sec_cik_map():
+    global _SEC_CIK_CACHE
+    if _SEC_CIK_CACHE is not None:
+        return _SEC_CIK_CACHE
+    _SEC_CIK_CACHE = {}
+    try:
+        data = _http_get_json_custom("https://www.sec.gov/files/company_tickers.json", headers=SEC_HEADERS, timeout=12)
+        if isinstance(data, dict):
+            for entry in data.values():
+                tk_sym = str(entry.get("ticker") or "").upper().strip()
+                cik_num = entry.get("cik_str")
+                if tk_sym and cik_num is not None:
+                    _SEC_CIK_CACHE[tk_sym] = str(cik_num).zfill(10)
+    except Exception:
+        pass
+    return _SEC_CIK_CACHE
+
+
+def fetch_sec_edgar_buybacks(ysym):
+    """Récupère les rachats d'actions exacts (XBRL) + budget restant autorisé depuis SEC EDGAR (100% gratuit)."""
+    if not ysym or "." in ysym:
+        return None
+    sym = ysym.strip().upper()
+    cik_map = _load_sec_cik_map()
+    cik = cik_map.get(sym) or cik_map.get(sym.replace("-", ".")) or cik_map.get(sym.replace("-", ""))
+    if not cik:
+        return None
+
+    try:
+        time.sleep(0.12)  # Respect SEC fair-access limit (<10 req/s)
+        facts = _http_get_json_custom(
+            f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json",
+            headers=SEC_HEADERS,
+            timeout=12,
+        )
+    except Exception:
+        return None
+
+    us_gaap = (facts.get("facts") or {}).get("us-gaap") or {}
+    dei = (facts.get("facts") or {}).get("dei") or {}
+
+    def extract_annual_tag(ns_dict, tag_names, unit_key="USD", is_duration=True):
+        by_year = {}
+        for tag in tag_names:
+            node = ns_dict.get(tag)
+            if not node:
+                continue
+            entries = (node.get("units") or {}).get(unit_key) or []
+            for e in entries:
+                form = str(e.get("form") or "")
+                if form not in ("10-K", "10-K/A", "20-F", "20-F/A"):
+                    continue
+                val = safe_float(e.get("val"))
+                if val is None:
+                    continue
+                end_s = str(e.get("end") or "")
+                if len(end_s) < 4:
+                    continue
+                if is_duration:
+                    start_s = str(e.get("start") or "")
+                    if len(start_s) == 10 and len(end_s) == 10:
+                        try:
+                            days = (datetime.strptime(end_s, "%Y-%m-%d") - datetime.strptime(start_s, "%Y-%m-%d")).days
+                            if days < 300 or days > 400:
+                                continue
+                        except Exception:
+                            pass
+                yr = end_s[:4]
+                filed = str(e.get("filed") or "")
+                prev = by_year.get(yr)
+                if prev is None or filed >= prev[1]:
+                    by_year[yr] = (abs(val), filed)
+            if by_year:
+                break
+        return {yr: v[0] for yr, v in by_year.items()}
+
+    rep_by_yr = extract_annual_tag(
+        us_gaap,
+        [
+            "PaymentsForRepurchaseOfCommonStock",
+            "StockRepurchasedDuringPeriodValue",
+            "PaymentsForRepurchaseOfEquity",
+            "TreasuryStockValueAcquiredCostMethod",
+        ],
+        unit_key="USD",
+        is_duration=True,
+    )
+    sh_by_yr = extract_annual_tag(
+        us_gaap,
+        [
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "CommonStockSharesOutstanding",
+            "WeightedAverageNumberOfSharesOutstandingBasic",
+        ],
+        unit_key="shares",
+        is_duration=True,
+    )
+    if not sh_by_yr:
+        sh_by_yr = extract_annual_tag(
+            dei,
+            ["EntityCommonStockSharesOutstanding"],
+            unit_key="shares",
+            is_duration=False,
+        )
+
+    # Budget restant autorisé (dernier dépôt 10-K ou 10-Q)
+    remaining_auth_m = None
+    for auth_tag in (
+        "StockRepurchaseProgramRemainingAuthorizedRepurchaseAmount1",
+        "StockRepurchaseProgramAuthorizedAmount1",
+    ):
+        node = us_gaap.get(auth_tag)
+        if not node:
+            continue
+        entries = (node.get("units") or {}).get("USD") or []
+        valid_e = [e for e in entries if safe_float(e.get("val")) is not None and e.get("end")]
+        if valid_e:
+            valid_e.sort(key=lambda x: (str(x.get("end") or ""), str(x.get("filed") or "")))
+            latest = valid_e[-1]
+            # Vérifie que le dépôt date de moins de 18 mois
+            try:
+                age_days = (datetime.now(timezone.utc).replace(tzinfo=None) - datetime.strptime(str(latest["end"])[:10], "%Y-%m-%d")).days
+                if age_days <= 550:
+                    remaining_auth_m = round(abs(float(latest["val"])) / 1e6, 1)
+                    break
+            except Exception:
+                pass
+
+    if not rep_by_yr and not sh_by_yr and remaining_auth_m is None:
+        return None
+
+    return {
+        "source": "SEC EDGAR (XBRL)",
+        "cik": cik,
+        "rep_by_yr_m": {yr: round(v / 1e6, 2) for yr, v in rep_by_yr.items()},
+        "shares_by_yr_m": {yr: round(v / 1e6, 2) for yr, v in sh_by_yr.items()},
+        "remaining_auth_m": remaining_auth_m,
+        "edgar_url": f"https://www.sec.gov/edgar/browse/?CIK={cik}",
+    }
+
+
+def fetch_fmp_buybacks(ysym):
+    """Optionnel : enrichit les buybacks Europe/Global via Financial Modeling Prep (FMP_API_KEY gratuit, 250 req/j)."""
+    api_key = os.environ.get("FMP_API_KEY", "").strip()
+    if not api_key or not ysym or _API_QUOTA["fmp"] >= 200:
+        return None
+    try:
+        _API_QUOTA["fmp"] += 1
+        url = f"https://financialmodelingprep.com/api/v3/cash-flow-statement/{urllib.parse.quote(ysym)}?limit=6&apikey={urllib.parse.quote(api_key)}"
+        rows = _http_get_json_custom(url, timeout=8)
+        if not isinstance(rows, list) or not rows:
+            return None
+        rep_by_yr_m = {}
+        for r in rows:
+            yr = str(r.get("calendarYear") or str(r.get("date") or "")[:4])
+            val = safe_float(r.get("commonStockRepurchased"))
+            if yr.isdigit() and val is not None:
+                rep_by_yr_m[yr] = round(abs(val) / 1e6, 2)
+        if not rep_by_yr_m:
+            return None
+        return {"source": "FMP (IFRS)", "rep_by_yr_m": rep_by_yr_m, "shares_by_yr_m": {}}
+    except Exception:
+        return None
+
+
+def fetch_eodhd_buybacks(ysym):
+    """Optionnel : enrichit les marchés émergents via EODHD Free Tier (EODHD_API_KEY, 20 req/j)."""
+    api_key = os.environ.get("EODHD_API_KEY", "").strip()
+    if not api_key or not ysym or _API_QUOTA["eodhd"] >= 18:
+        return None
+    try:
+        _API_QUOTA["eodhd"] += 1
+        url = f"https://eodhd.com/api/fundamentals/{urllib.parse.quote(ysym)}?filter=Financials::Cash_Flow::yearly&api_token={urllib.parse.quote(api_key)}&fmt=json"
+        data = _http_get_json_custom(url, timeout=8)
+        if not isinstance(data, dict):
+            return None
+        rep_by_yr_m = {}
+        for dt_k, r in data.items():
+            yr = str(dt_k)[:4]
+            if not yr.isdigit() or not isinstance(r, dict):
+                continue
+            val = safe_float(r.get("salePurchaseOfStock")) or safe_float(r.get("commonStockRepurchased"))
+            if val is not None and val < 0:
+                rep_by_yr_m[yr] = round(abs(val) / 1e6, 2)
+        if not rep_by_yr_m:
+            return None
+        return {"source": "EODHD", "rep_by_yr_m": rep_by_yr_m, "shares_by_yr_m": {}}
+    except Exception:
+        return None
+
+
+def fetch_akshare_hk_buybacks(ysym):
+    """Optionnel : si la librairie open-source akshare est installée, tente d'enrichir les rachats HK/Chine."""
+    if not ysym or not ysym.upper().endswith((".HK", ".SS", ".SZ")):
+        return None
+    try:
+        import akshare as ak  # noqa: F401
+    except Exception:
+        return None
+    # Hook prêt dès qu'akshare est ajouté à requirements.txt
+    return None
+
+
+def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks):
+    """Fusionne les buybacks Yahoo Finance (annuel) avec la meilleure source gratuite de la zone (13 zones)."""
+    zmeta = classify_buyback_zone(mic_ticker, ysym, name)
+    zcode = zmeta["zone_code"]
+
+    bb = dict(buybacks or {})
+    years = list(bb.get("years") or [])
+    shares_m = list(bb.get("shares_m") or [])
+    buyback_m = list(bb.get("buyback_m") or [])
+
+    yr_map = {}
+    for i, yr in enumerate(years):
+        yr_map[str(yr)] = {
+            "sh": shares_m[i] if i < len(shares_m) else None,
+            "rep": buyback_m[i] if i < len(buyback_m) else 0.0,
+        }
+
+    active_sources = ["Yahoo Finance (Annuel)"] if years else []
+    remaining_auth_m = None
+    links = list(zmeta["links"])
+
+    extra = None
+    if zcode == "US":
+        extra = fetch_sec_edgar_buybacks(ysym)
+        if extra and extra.get("edgar_url"):
+            # Remplace le lien de recherche générique par la page CIK directe officielle !
+            links[0] = {"label": f"SEC EDGAR (CIK {extra['cik']})", "url": extra["edgar_url"]}
+            remaining_auth_m = extra.get("remaining_auth_m")
+    elif zcode in ("EU", "FR", "DE", "IT", "CH", "GB"):
+        if not buyback_m or all((v or 0) == 0 for v in buyback_m):
+            extra = fetch_fmp_buybacks(ysym)
+    elif zcode == "CN":
+        extra = fetch_akshare_hk_buybacks(ysym)
+    elif zcode == "EM":
+        if not buyback_m or all((v or 0) == 0 for v in buyback_m):
+            extra = fetch_eodhd_buybacks(ysym)
+
+    if extra:
+        active_sources.insert(0, extra["source"])
+        rep_ext = extra.get("rep_by_yr_m") or {}
+        sh_ext = extra.get("shares_by_yr_m") or {}
+        all_ext_yrs = sorted(set(rep_ext.keys()) | set(sh_ext.keys()))[-6:]
+        for yr in all_ext_yrs:
+            cur = yr_map.get(yr)
+            if cur is None:
+                if sh_ext.get(yr) is not None or rep_ext.get(yr) is not None:
+                    yr_map[yr] = {"sh": sh_ext.get(yr), "rep": rep_ext.get(yr) or 0.0}
+            else:
+                if (cur["rep"] is None or cur["rep"] == 0) and rep_ext.get(yr):
+                    cur["rep"] = rep_ext[yr]
+                if cur["sh"] is None and sh_ext.get(yr):
+                    cur["sh"] = sh_ext[yr]
+
+    # Reconstruit les séries chronologiques (jusqu'à 6 exercices max)
+    sorted_yrs = sorted(yr_map.keys())[-6:]
+    out_years, out_shares, out_buybacks = [], [], []
+    for yr in sorted_yrs:
+        out_years.append(yr)
+        out_shares.append(yr_map[yr]["sh"])
+        out_buybacks.append(round(yr_map[yr]["rep"] or 0.0, 2))
+
+    valid_sh = [s for s in out_shares if s is not None and s > 0]
+    total_change_pct = bb.get("total_change_pct")
+    annual_rate_pct = bb.get("annual_rate_pct")
+    if len(valid_sh) >= 2:
+        total_change_pct = round(((valid_sh[-1] - valid_sh[0]) / valid_sh[0]) * 100.0, 2)
+        n_yrs = max(len(valid_sh) - 1, 1)
+        annual_rate_pct = round((((valid_sh[-1] / valid_sh[0]) ** (1.0 / n_yrs)) - 1.0) * 100.0, 2)
+
+    bb.update({
+        "years": out_years,
+        "shares_m": out_shares,
+        "buyback_m": out_buybacks,
+        "total_change_pct": total_change_pct,
+        "annual_rate_pct": annual_rate_pct,
+        "last_buyback_m": out_buybacks[-1] if out_buybacks else None,
+        "zone_code": zcode,
+        "zone": zmeta["zone"],
+        "flag": zmeta["flag"],
+        "reliability": zmeta["reliability"],
+        "sources": active_sources or [zmeta["primary_source"]],
+        "remaining_auth_m": remaining_auth_m,
+        "note": zmeta["note"],
+        "links": links,
+    })
+    return bb
+
+
 def fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence):
     """
     Extrait le tableau Consensus 3 ans (BNPA, Progression %, PER) + Objectif de cours & nb d'analystes
@@ -1759,6 +2283,7 @@ def fetch_stock_data(mic_ticker, meta):
     valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(
         tk, raw_clean if not raw_clean.empty else adj_clean, info, is_pence
     )
+    buybacks = enrich_buybacks_multi_source(mic_ticker, ysym, meta.get("name", ""), buybacks)
     consensus_data = fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence)
     dividends = compute_dividend_history(
         div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")

@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v3.9 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.0 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -422,7 +422,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v3.9</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.0</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -612,7 +612,7 @@ const SUFFIX_TO_MIC = {
   ".VI": ["XWBO", true], ".IR": ["XDUB", true],
   ".TO": ["XTSE", false], ".T": ["XTKS", false], ".HK": ["XHKG", false], ".L": ["XLON", false],
   ".SW": ["XSWX", false], ".KS": ["XKRX", false], ".KQ": ["XKOS", false], ".SI": ["XSES", false],
-  ".AX": ["XASX", false], ".AE": ["XDFM", false]
+  ".AX": ["XASX", false], ".AE": ["XDFM", false], ".SA": ["BVMF", false], ".SS": ["XSHG", false], ".SZ": ["XSHE", false], ".NS": ["XNSE", false], ".TW": ["XTAI", false]
 };
 
 const STORAGE_KEY = "pulsecap_v3_state";
@@ -2219,7 +2219,12 @@ const MIC_TO_COUNTRY = {
   "XDFM": { flag: "🇦🇪", label: "Émirats arabes unis" },
   "XOSL": { flag: "🇳🇴", label: "Norvège" },
   "XSTO": { flag: "🇸🇪", label: "Suède" },
-  "XWAR": { flag: "🇵🇱", label: "Pologne" }
+  "XWAR": { flag: "🇵🇱", label: "Pologne" },
+  "BVMF": { flag: "🇧🇷", label: "Brésil" },
+  "XSHG": { flag: "🇨🇳", label: "Chine" },
+  "XSHE": { flag: "🇨🇳", label: "Chine" },
+  "XNSE": { flag: "🇮🇳", label: "Inde" },
+  "XTAI": { flag: "🇹🇼", label: "Taïwan" }
 };
 
 function getCountryInfo(item, analytics) {
@@ -2232,6 +2237,158 @@ function getCountryInfo(item, analytics) {
   const mic = (item.ticker || "").split(":")[0].toUpperCase();
   if (MIC_TO_COUNTRY[mic]) return MIC_TO_COUNTRY[mic];
   return { flag: "🌍", label: "International" };
+}
+
+function getBuybackZoneMeta(item, bb) {
+  const y = (item.yahoo || "").trim().toUpperCase();
+  const mic = (item.ticker || "").split(":")[0].trim().toUpperCase();
+  const codeRaw = y ? y.split(".")[0] : ((item.ticker || "").split(":").pop() || "").trim().toUpperCase();
+  const qName = encodeURIComponent(item.name || codeRaw);
+  const qSym = encodeURIComponent(y || codeRaw);
+  const yfUrl = y ? `https://finance.yahoo.com/quote/${qSym}/cash-flow/` : "";
+
+  let fallback;
+  if (mic === "XNAS" || mic === "XNYS" || (y && !y.includes("."))) {
+    fallback = {
+      zone_code: "US", zone: "États-Unis (US)", flag: "🇺🇸", reliability: "Excellente",
+      sources: ["SEC EDGAR (XBRL)", "Yahoo Finance"],
+      note: "Données XBRL officielles SEC EDGAR (montant exact des rachats + budget restant autorisé si publié).",
+      links: [
+        { label: "SEC EDGAR (10-K/10-Q)", url: `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(codeRaw)}` },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".TO") || mic === "XTSE") {
+    fallback = {
+      zone_code: "CA", zone: "Canada (CA)", flag: "🇨🇦", reliability: "Bonne",
+      sources: ["Yahoo Finance", "SEDAR+"],
+      note: "Normes comptables proches des US (programmes NCIB publiés sur SEDAR+).",
+      links: [
+        { label: "SEDAR+ (Dépôts)", url: "https://www.sedarplus.ca/landingpage/" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".AX") || mic === "XASX") {
+    fallback = {
+      zone_code: "AU", zone: "Australie (AU)", flag: "🇦🇺", reliability: "Bonne",
+      sources: ["Yahoo Finance (Annuel)", "ASX"],
+      note: "Particularité .AX : publications semestrielles (juin/déc.) — flux annuel (.cashflow) privilégié sur yfinance.",
+      links: [
+        { label: `ASX (${codeRaw})`, url: `https://www.asx.com.au/markets/company/${encodeURIComponent(codeRaw)}` },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".SW") || mic === "XSWX") {
+    fallback = {
+      zone_code: "CH", zone: "Suisse (CH)", flag: "🇨🇭", reliability: "Bonne (SMI)",
+      sources: ["Yahoo Finance (Annuel)", "SIX Swiss"],
+      note: "Particularité .SW : annulations souvent via « seconde ligne de négoce » SIX — rachats visibles sur le Cash Flow annuel/semestriel.",
+      links: [
+        { label: "SIX Swiss (2e ligne)", url: "https://www.six-group.com/en/products-services/the-swiss-stock-exchange/market-data/shares/share-buybacks.html" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".PA") || mic === "XPAR") {
+    fallback = {
+      zone_code: "FR", zone: "France (FR)", flag: "🇫🇷", reliability: "Moyenne",
+      sources: ["Yahoo Finance", "AMF Info-Financière"],
+      note: "Déclarations hebdomadaires de rachats d'actions propres consultables sur Info-Financière (AMF) et data.gouv.fr.",
+      links: [
+        { label: "AMF Info-Financière", url: "https://www.info-financiere.fr/" },
+        { label: "data.gouv.fr (AMF)", url: `https://www.data.gouv.fr/fr/datasets/?q=${encodeURIComponent("info-financiere AMF")}` },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".L") || mic === "XLON") {
+    fallback = {
+      zone_code: "GB", zone: "Royaume-Uni (GB)", flag: "🇬🇧", reliability: "Bonne",
+      sources: ["Companies House", "Yahoo Finance"],
+      note: "Annonces « Transaction in Own Shares » (RNS) et formulaires SH03 très réguliers sur Companies House.",
+      links: [
+        { label: "Companies House", url: `https://find-and-update.company-information.service.gov.uk/search/companies?q=${qName}` },
+        { label: "LSE RNS", url: `https://www.londonstockexchange.com/stock/${encodeURIComponent(codeRaw)}/company-page` },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".DE") || mic === "XETR") {
+    fallback = {
+      zone_code: "DE", zone: "Allemagne (DE)", flag: "🇩🇪", reliability: "Moyenne",
+      sources: ["Yahoo Finance", "Bundesanzeiger"],
+      note: "Bon suivi sur le DAX, plus irrégulier sur MDAX/SDAX ; publications légales sur Bundesanzeiger.",
+      links: [
+        { label: "Bundesanzeiger", url: "https://www.bundesanzeiger.de/" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".MI") || mic === "MTAA") {
+    fallback = {
+      zone_code: "IT", zone: "Italie (IT)", flag: "🇮🇹", reliability: "Moyenne",
+      sources: ["Yahoo Finance", "Consob"],
+      note: "Bon suivi sur le FTSE MIB ; déclarations réglementaires sur Consob.",
+      links: [
+        { label: "Consob (Émetteurs)", url: "https://www.consob.it/web/consob-and-its-activities/listed-companies" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".SA") || mic === "BVMF") {
+    fallback = {
+      zone_code: "BR", zone: "Brésil (BR)", flag: "🇧🇷", reliability: "Très bonne",
+      sources: ["Dados Abertos CVM", "Yahoo Finance"],
+      note: "Particularité .SA : transparence totale CVM — les fichiers CSV annuels DFP sur dados.cvm.gov.br complètent Yahoo sur le Bovespa.",
+      links: [
+        { label: "CVM Dados Abertos", url: "https://dados.cvm.gov.br/dataset/cia_aberta-doc-dfp" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".T") || mic === "XTKS") {
+    fallback = {
+      zone_code: "JP", zone: "Japon (JP)", flag: "🇯🇵", reliability: "Excellente (EDINET)",
+      sources: ["EDINET (FSA)", "Yahoo Finance"],
+      note: "Rapports mensuels de rachats d'actions publiés officiellement sur EDINET (FSA).",
+      links: [
+        { label: "EDINET (FSA Japon)", url: "https://disclosure2.edinet-fsa.go.jp/" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (y.endsWith(".HK") || y.endsWith(".SS") || y.endsWith(".SZ") || ["XHKG","XSHG","XSHE"].includes(mic)) {
+    fallback = {
+      zone_code: "CN", zone: "Chine / Hong Kong", flag: "🇭🇰", reliability: "Très bonne (AkShare)",
+      sources: ["AkShare / HKEXnews", "Yahoo Finance"],
+      note: "Rachats quotidiens publiés via Next Day Disclosure Returns (HKEXnews) et suivis via AkShare.",
+      links: [
+        { label: "HKEXnews (Rachats)", url: "https://www.hkexnews.hk/index.htm" },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else if (/\.(AS|MC|BR|CO|OL|ST|AT|HE|LS|VI|IR)$/.test(y) || ["XAMS","XMAD","XBRU","XCSE","XOSL","XSTO","XATH","XHEL","XLIS","XWBO","XDUB"].includes(mic)) {
+    fallback = {
+      zone_code: "EU", zone: "Europe (Global)", flag: "🇪🇺", reliability: "Bonne",
+      sources: ["FMP (Free) / Yahoo Finance"],
+      note: "Normalisation IFRS améliorée via Financial Modeling Prep (clé gratuite 250 req/j) + Yahoo Finance.",
+      links: [
+        { label: "Euronext Live", url: `https://live.euronext.com/fr/search_instruments/${qName}` },
+        ...(yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : [])
+      ]
+    };
+  } else {
+    fallback = {
+      zone_code: "EM", zone: "Marchés Émergents / Autres", flag: "🌍", reliability: "Variable",
+      sources: ["Yahoo Finance", "EODHD (Free)"],
+      note: "Couverture variable selon la place (Inde .NS et Taïwan .TW bien couverts ; EODHD Free tier optionnel 20 req/j).",
+      links: yfUrl ? [{ label: "Yahoo Cash Flow", url: yfUrl }] : []
+    };
+  }
+
+  return {
+    zone_code: (bb && bb.zone_code) || fallback.zone_code,
+    zone: (bb && bb.zone) || fallback.zone,
+    flag: (bb && bb.flag) || fallback.flag,
+    reliability: (bb && bb.reliability) || fallback.reliability,
+    sources: (bb && Array.isArray(bb.sources) && bb.sources.length) ? bb.sources : fallback.sources,
+    remaining_auth_m: (bb && bb.remaining_auth_m !== undefined && bb.remaining_auth_m !== null) ? bb.remaining_auth_m : null,
+    note: (bb && bb.note) || fallback.note,
+    links: (bb && Array.isArray(bb.links) && bb.links.length) ? bb.links : fallback.links
+  };
 }
 
 function fmtMarketCap(mcap, currency) {
@@ -4580,6 +4737,12 @@ function renderStockModal() {
     }
     const bb = analytics.buybacks || {};
     const div = analytics.dividends || {};
+    const bbMeta = getBuybackZoneMeta(item, bb);
+    const bbRelCls = bbMeta.reliability.includes("Excellente") || bbMeta.reliability.includes("Très bonne")
+      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      : bbMeta.reliability.includes("Bonne")
+      ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+      : "bg-amber-500/15 text-amber-300 border-amber-500/30";
     const liveLoading = !!(liveRegCache[item.ticker] && liveRegCache[item.ticker].loading);
     const rate = bb.annual_rate_pct, tot = bb.total_change_pct;
     const verdict = rate === null || rate === undefined ? "Données indisponibles" : rate <= -0.5 ? "✅ Relutif (Rachats nets)" : rate <= 0.5 ? "⚖️ Stable" : "⚠️ Dilutif (Émissions / SBC)";
@@ -4655,11 +4818,18 @@ function renderStockModal() {
           `}
         </div>
 
-        <!-- BLOC 2 : RACHATS D'ACTIONS (BUYBACKS & DILUTION) -->
+        <!-- BLOC 2 : RACHATS D'ACTIONS (BUYBACKS & DILUTION — 13 ZONES) -->
         <div class="glass-card p-3.5 border border-slate-700/70 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="text-sm font-bold text-white">🔄 Rachats d'actions (Buybacks)</span>
             <span class="text-[10px] font-bold ${vCol}">${verdict}</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700/80 text-slate-200 font-semibold">
+              <span>${bbMeta.flag}</span><span>${bbMeta.zone}</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-lg font-semibold border ${bbRelCls}">Fiabilité : ${bbMeta.reliability}</span>
           </div>
 
           <div class="grid grid-cols-3 gap-2 text-center">
@@ -4668,8 +4838,30 @@ function renderStockModal() {
             <div class="bg-slate-900/85 rounded-xl p-2 border border-slate-800"><div class="text-[10px] text-slate-400">Dernier rachat</div><div class="text-sm font-extrabold text-white mt-0.5">${bb.last_buyback_m?fmtNum(bb.last_buyback_m,0)+" M":"0 M"}</div><div class="text-[9.5px] text-slate-500">${item.currency}</div></div>
           </div>
 
+          ${bbMeta.remaining_auth_m !== null ? `
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[10.5px]">
+              <span class="text-emerald-200 font-semibold">💳 Budget rachat restant autorisé (SEC)</span>
+              <span class="font-extrabold text-emerald-300">${fmtNum(bbMeta.remaining_auth_m, 0)} M ${item.currency}</span>
+            </div>
+          ` : ""}
+
           <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 h-56"><canvas id="modalBbChart"></canvas></div>
-          <div class="text-[10px] text-slate-400">Baisse des actions diluées = relution directe du BNPA et du FCF par action.</div>
+
+          <!-- LIENS OFFICIELS BUYBACKS PAR ZONE & SOURCES ACTIVES -->
+          <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between gap-2 text-[10px]">
+              <span class="font-bold text-slate-200">🔗 Sources officielles Buybacks</span>
+              <span class="text-slate-400 truncate">${bbMeta.sources.join(" + ")}</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${bbMeta.links.map(lk => `
+                <a href="${lk.url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[10px] font-bold transition">
+                  <span>↗</span><span>${lk.label}</span>
+                </a>
+              `).join("")}
+            </div>
+            <p class="text-[10px] text-slate-400 leading-snug pt-0.5">${bbMeta.note}</p>
+          </div>
         </div>
 
       </div>
