@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.2 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.3 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -455,7 +455,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.2</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.3</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -508,6 +508,14 @@
   <div class="sheet-panel w-full p-4 md:p-5 space-y-4">
     <div class="w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
     <div id="discoverModalContent"></div>
+  </div>
+</div>
+
+<!-- DUAL-STOCK COMPARATOR MODAL (⚖️ COMPARER) -->
+<div id="compareModal" class="hidden fixed inset-0 z-[55] sheet-backdrop flex flex-col justify-end md:justify-center md:p-4" onclick="if(event.target===this) closeCompareModal()">
+  <div id="compareModalPanel" class="sheet-panel modal-wide w-full p-4 md:p-5 space-y-4">
+    <div class="w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
+    <div id="compareModalContent"></div>
   </div>
 </div>
 
@@ -571,6 +579,121 @@
 </div>
 
 <script>
+// ============================================================================
+// CHART.JS GLOBAL DOUBLE-TAP / DOUBLE-CLICK TOOLTIP PLUGIN (ZERO SINGLE-TOUCH POPUP)
+// ============================================================================
+if (typeof Chart !== "undefined") {
+  Chart.defaults.events = [];
+  Chart.register({
+    id: "pulsecapDoubleTapTooltip",
+    afterInit(chart) {
+      const canvas = chart.canvas;
+      if (!canvas || canvas.id === "modalRegChart") return;
+      canvas.style.touchAction = "pan-y";
+
+      const clearTip = () => {
+        chart.setActiveElements([]);
+        if (chart.tooltip) chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+        chart._dtTooltipOpen = false;
+        chart.update("none");
+      };
+
+      const openTipAt = (clientX, clientY) => {
+        const rect = canvas.getBoundingClientRect();
+        const relX = clientX - rect.left;
+        const relY = clientY - rect.top;
+        const fakeEvt = { clientX, clientY, target: canvas };
+        const cType = chart.config && chart.config.type;
+        const isHoriz = chart.options && chart.options.indexAxis === "y";
+        let els = [];
+        if (cType === "doughnut" || cType === "pie") {
+          els = chart.getElementsAtEventForMode(fakeEvt, "nearest", { intersect: true }, true);
+        } else if (cType === "radar") {
+          els = chart.getElementsAtEventForMode(fakeEvt, "nearest", { intersect: false }, true);
+        } else if (isHoriz) {
+          els = chart.getElementsAtEventForMode(fakeEvt, "index", { axis: "y", intersect: false }, true);
+        } else {
+          els = chart.getElementsAtEventForMode(fakeEvt, "index", { intersect: false }, true);
+          if (!els.length) {
+            els = chart.getElementsAtEventForMode(fakeEvt, "nearest", { intersect: false }, true);
+          }
+        }
+        if (!els.length) {
+          if (chart._dtTooltipOpen) clearTip();
+          return;
+        }
+        const active = els.map(el => ({ datasetIndex: el.datasetIndex, index: el.index }));
+        chart.setActiveElements(active);
+        if (chart.tooltip) {
+          chart.tooltip.setActiveElements(active, { x: relX, y: relY });
+        }
+        chart._dtTooltipOpen = true;
+        chart.update("none");
+      };
+
+      let lastTapTs = 0, lastTapX = 0, lastTapY = 0;
+      let touchMoved = false, startX = 0, startY = 0;
+
+      const onTouchStart = (e) => {
+        if (e.touches.length !== 1) return;
+        touchMoved = false;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      };
+      const onTouchMove = (e) => {
+        if (e.touches.length !== 1) return;
+        if (Math.hypot(e.touches[0].clientX - startX, e.touches[0].clientY - startY) > 10) {
+          touchMoved = true;
+          if (chart._dtTooltipOpen) clearTip();
+        }
+      };
+      const onTouchEnd = (e) => {
+        if (touchMoved || e.changedTouches.length !== 1) return;
+        const t = e.changedTouches[0];
+        const now = Date.now();
+        const isDouble = (now - lastTapTs < 340) && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 40;
+        if (isDouble) {
+          e.preventDefault();
+          lastTapTs = 0;
+          openTipAt(t.clientX, t.clientY);
+        } else {
+          lastTapTs = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
+          if (chart._dtTooltipOpen) clearTip();
+        }
+      };
+      const onDblClick = (e) => {
+        e.preventDefault();
+        openTipAt(e.clientX, e.clientY);
+      };
+      const onClick = () => {
+        if (chart._dtTooltipOpen) clearTip();
+      };
+
+      canvas.addEventListener("touchstart", onTouchStart, { passive: true });
+      canvas.addEventListener("touchmove", onTouchMove, { passive: true });
+      canvas.addEventListener("touchend", onTouchEnd, { passive: false });
+      canvas.addEventListener("dblclick", onDblClick);
+      canvas.addEventListener("click", onClick);
+
+      chart._dtCleanup = () => {
+        canvas.removeEventListener("touchstart", onTouchStart);
+        canvas.removeEventListener("touchmove", onTouchMove);
+        canvas.removeEventListener("touchend", onTouchEnd);
+        canvas.removeEventListener("dblclick", onDblClick);
+        canvas.removeEventListener("click", onClick);
+      };
+    },
+    beforeDestroy(chart) {
+      if (chart._dtCleanup) {
+        chart._dtCleanup();
+        chart._dtCleanup = null;
+      }
+    }
+  });
+}
+
 // ============================================================================
 // EMBEDDED DATA & CONSTANTS
 // ============================================================================
@@ -714,6 +837,16 @@ let activeCapBbFreq = "annual";
 let activeBbInfo = null;
 let activeBbExpand = null;
 let activeCharts = [];
+let compareCharts = [];
+let activeCompare = null;
+let compareSubTab = "perf";
+let compareHorizon = "5y";
+let compareWithDiv = true;
+let compareFundMetric = "rev";
+let compareMarginMetric = "op_margin";
+let compareRetMetric = "roic";
+let compareValMetric = "pe";
+let compareSearch = "";
 
 // ============================================================================
 // UTILITIES & PERSISTENCE
@@ -3594,6 +3727,9 @@ async function hydrateLiveRegressionSeries(item) {
       }
       renderStockModal();
     }
+    if (activeCompare && ((activeCompare.a && activeCompare.a.ticker === item.ticker) || (activeCompare.b && activeCompare.b.ticker === item.ticker))) {
+      renderCompareModal();
+    }
   } catch (e) {
     liveRegCache[item.ticker] = { loading: false, done: true, series: null };
   }
@@ -5013,7 +5149,6 @@ function renderStockModal() {
   const analytics = getStockAnalytics(item);
   const countryInfo = getCountryInfo(item, analytics);
   const zbUrl = "https://www.zonebourse.com/recherche/?q=" + encodeURIComponent(item.name);
-  const tvUrl = "https://www.tradingview.com/symbols/" + encodeURIComponent(item.ticker.replace(":", "-"));
   const p52 = pos52(item);
 
   let bodyHtml = "";
@@ -6105,7 +6240,7 @@ function renderStockModal() {
         </div>
         <div class="flex gap-1.5">
           <a href="${zbUrl}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold">🔗 Zonebourse</a>
-          <a href="${tvUrl}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold">📊 TV</a>
+          <button type="button" onclick="openCompareModal('${source}','${ticker}')" class="px-2.5 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/40 text-xs font-bold transition">⚖️ Comparer</button>
         </div>
       </div>
       <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
@@ -6483,6 +6618,882 @@ function renderStockModal() {
 }
 
 // ============================================================================
+// COMPARATEUR FACE-À-FACE (⚖️ COMPARER) — SUPERPOSITION, RADAR & DUEL COMPLET
+// ============================================================================
+function destroyCompareCharts() {
+  compareCharts.forEach(c => { try { c.destroy(); } catch (e) {} });
+  compareCharts = [];
+}
+
+function getAllTrackableStocks() {
+  const seen = new Set();
+  const out = [];
+  const pushList = (source, label, arr) => {
+    (arr || []).forEach(item => {
+      if (!item || !item.ticker || seen.has(item.ticker)) return;
+      seen.add(item.ticker);
+      out.push({ source, sourceLabel: label, item });
+    });
+  };
+  pushList("portfolio", "💼 Portef.", state.portfolio);
+  pushList("wl1", "⭐ WL 1", state.wl1);
+  pushList("wl2", "📦 WL 2", state.wl2);
+  return out;
+}
+
+function findTrackableStock(source, ticker) {
+  if (source && state[source]) {
+    const f = state[source].find(x => x.ticker === ticker);
+    if (f) return { source, item: f };
+  }
+  const all = getAllTrackableStocks();
+  const hit = all.find(x => x.item.ticker === ticker);
+  return hit ? { source: hit.source, item: hit.item } : null;
+}
+
+function openCompareModal(sourceA, tickerA, sourceB = null, tickerB = null) {
+  const refA = findTrackableStock(sourceA, tickerA);
+  if (!refA) return;
+  const refB = tickerB ? findTrackableStock(sourceB, tickerB) : null;
+  activeCompare = {
+    a: { source: refA.source, ticker: refA.item.ticker },
+    b: refB ? { source: refB.source, ticker: refB.item.ticker } : null
+  };
+  compareSubTab = "perf";
+  compareSearch = "";
+  document.getElementById("compareModal").classList.remove("hidden");
+  renderCompareModal();
+}
+
+function closeCompareModal() {
+  destroyCompareCharts();
+  document.getElementById("compareModal").classList.add("hidden");
+  activeCompare = null;
+}
+
+function selectCompareTarget(sourceB, tickerB) {
+  if (!activeCompare) return;
+  activeCompare.b = { source: sourceB, ticker: tickerB };
+  compareSearch = "";
+  renderCompareModal();
+}
+
+function clearCompareTarget() {
+  if (!activeCompare) return;
+  activeCompare.b = null;
+  compareSearch = "";
+  renderCompareModal();
+}
+
+function swapCompareStocks() {
+  if (!activeCompare || !activeCompare.b) return;
+  const tmp = activeCompare.a;
+  activeCompare.a = activeCompare.b;
+  activeCompare.b = tmp;
+  renderCompareModal();
+}
+
+function buildAlignedBase100Prices(serA, serB, horizonKey, withDiv) {
+  const prep = (ser) => {
+    if (!ser || !Array.isArray(ser.dates) || !Array.isArray(ser.prices)) return [];
+    const hasRaw = Array.isArray(ser.raw_prices) && ser.raw_prices.length === ser.dates.length;
+    const pts = [];
+    for (let i = 0; i < ser.dates.length; i++) {
+      const pa = Number(ser.prices[i]);
+      const pr = hasRaw ? Number(ser.raw_prices[i]) : pa;
+      const ms = Date.parse(ser.dates[i]);
+      if (!isFinite(pa) || pa <= 0 || !isFinite(pr) || pr <= 0 || isNaN(ms)) continue;
+      pts.push({ d: ser.dates[i], ms, pa, pr });
+    }
+    return pts;
+  };
+  const pA = prep(serA), pB = prep(serB);
+  if (pA.length < 5 || pB.length < 5) return null;
+
+  const endMs = Math.min(pA[pA.length - 1].ms, pB[pB.length - 1].ms);
+  const commonMinMs = Math.max(pA[0].ms, pB[0].ms);
+  let startMs = commonMinMs;
+  if (horizonKey !== "max") {
+    const yrs = horizonKey === "1y" ? 1 : horizonKey === "3y" ? 3 : horizonKey === "10y" ? 10 : 5;
+    startMs = Math.max(commonMinMs, endMs - yrs * 365.25 * 86400000);
+  }
+
+  const subA = pA.filter(p => p.ms >= startMs && p.ms <= endMs);
+  const subB = pB.filter(p => p.ms >= startMs && p.ms <= endMs);
+  if (subA.length < 4 || subB.length < 4) return null;
+
+  const pickVal = (pt, basePt) => {
+    if (!withDiv) return pt.pr;
+    const f0 = basePt.pa > 0 ? basePt.pr / basePt.pa : 1;
+    return Math.max(pt.pr, pt.pa * f0);
+  };
+
+  // Aligne B sur les dates de A (point le plus proche ≤ date A)
+  const baseA = subA[0], baseB = subB[0];
+  const v0A = pickVal(baseA, baseA);
+  const v0B = pickVal(baseB, baseB);
+  if (v0A <= 0 || v0B <= 0) return null;
+
+  const dates = [], idxA = [], idxB = [];
+  let j = 0;
+  for (let i = 0; i < subA.length; i++) {
+    const targetMs = subA[i].ms;
+    while (j + 1 < subB.length && subB[j + 1].ms <= targetMs + 4 * 86400000) j++;
+    const curA = pickVal(subA[i], baseA);
+    const curB = pickVal(subB[j], baseB);
+    dates.push(subA[i].d);
+    idxA.push(+((curA / v0A) * 100).toFixed(2));
+    idxB.push(+((curB / v0B) * 100).toFixed(2));
+  }
+
+  const spanYrs = Math.max(0.2, (Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / (365.25 * 86400000));
+  const endA = idxA[idxA.length - 1], endB = idxB[idxB.length - 1];
+  const perfA = (endA - 100) / 100, perfB = (endB - 100) / 100;
+  const cagrA = endA > 0 ? Math.pow(endA / 100, 1 / spanYrs) - 1 : 0;
+  const cagrB = endB > 0 ? Math.pow(endB / 100, 1 / spanYrs) - 1 : 0;
+
+  return {
+    dates, idxA, idxB,
+    startDate: dates[0], endDate: dates[dates.length - 1],
+    spanYrs, perfA, perfB, cagrA, cagrB,
+    endA, endB
+  };
+}
+
+function alignAnnualSeries(yrsA, valsA, yrsB, valsB) {
+  const normY = y => String(y).startsWith("FY") ? String(y) : "FY" + String(y).slice(-2);
+  const mapA = {}, mapB = {};
+  (yrsA || []).forEach((y, i) => { mapA[normY(y)] = valsA ? valsA[i] : null; });
+  (yrsB || []).forEach((y, i) => { mapB[normY(y)] = valsB ? valsB[i] : null; });
+  const allYrs = Array.from(new Set([...Object.keys(mapA), ...Object.keys(mapB)])).sort();
+  const labels = allYrs.filter(y => (mapA[y] !== null && mapA[y] !== undefined) || (mapB[y] !== null && mapB[y] !== undefined));
+  return {
+    labels,
+    a: labels.map(y => mapA[y] ?? null),
+    b: labels.map(y => mapB[y] ?? null)
+  };
+}
+
+function toBase100Array(arr) {
+  const firstPos = (arr || []).find(v => v !== null && v !== undefined && isFinite(v) && v > 0);
+  if (!firstPos) return (arr || []).map(() => null);
+  return (arr || []).map(v => (v !== null && v !== undefined && isFinite(v)) ? +((v / firstPos) * 100).toFixed(1) : null);
+}
+
+function computeRadarScores(item, analytics, q, reg, pot) {
+  const clamp = v => Math.max(8, Math.min(100, Math.round(v)));
+  const km = q.key_metrics || {};
+  const gRef = km.ca_5y ?? q.rev_cagr ?? (reg ? reg.cagr * 100 : 8);
+  const growthScore = clamp(30 + (gRef || 0) * 2.8);
+
+  const om = lastValid(q.op_margin), fm = lastValid(q.fcf_margin), nm = lastValid(q.net_margin);
+  const mRef = om ?? fm ?? nm ?? 14;
+  const marginScore = clamp(18 + mRef * 2.2);
+
+  const roicAvg = avgValid(q.roic) ?? avgValid(q.roe) ?? 12;
+  const retScore = clamp(15 + roicAvg * 2.8);
+
+  const nd = lastValid(q.net_debt_ebitda);
+  const balScore = nd === null ? 55 : nd < 0 ? 96 : nd <= 0.8 ? 84 : nd <= 1.8 ? 68 : nd <= 2.8 ? 48 : 24;
+
+  const potScore = pot ? pot.score : 50;
+  return [growthScore, marginScore, retScore, balScore, potScore];
+}
+
+function renderCompareModal() {
+  if (!activeCompare || !activeCompare.a) return;
+  destroyCompareCharts();
+
+  const refA = findTrackableStock(activeCompare.a.source, activeCompare.a.ticker);
+  if (!refA) return closeCompareModal();
+  const itemA = refA.item;
+  const anA = getStockAnalytics(itemA);
+  if (itemA.yahoo && (!anA.hasRawSeries || !anA.hasDivMeta)) hydrateLiveRegressionSeries(itemA);
+
+  const refB = activeCompare.b ? findTrackableStock(activeCompare.b.source, activeCompare.b.ticker) : null;
+  const itemB = refB ? refB.item : null;
+  const anB = itemB ? getStockAnalytics(itemB) : null;
+  if (itemB && itemB.yahoo && (!anB.hasRawSeries || !anB.hasDivMeta)) hydrateLiveRegressionSeries(itemB);
+
+  const allStocks = getAllTrackableStocks().filter(x => x.item.ticker !== itemA.ticker);
+
+  // ÉCRAN 1 : SÉLECTEUR RAPIDE DE L'ACTION B
+  if (!itemB) {
+    const sameSector = allStocks.filter(x => x.item.sector === itemA.sector).slice(0, 8);
+    const qStr = compareSearch.trim().toLowerCase();
+    const filtered = allStocks.filter(x => {
+      if (!qStr) return true;
+      return x.item.name.toLowerCase().includes(qStr)
+        || x.item.ticker.toLowerCase().includes(qStr)
+        || (x.item.sector || "").toLowerCase().includes(qStr);
+    }).slice(0, 35);
+
+    document.getElementById("compareModalContent").innerHTML = `
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${renderLogoBadge(itemA.ticker, itemA.name, "w-10 h-10")}
+          <div class="min-w-0">
+            <div class="text-[10.5px] uppercase tracking-wider font-bold text-violet-300">⚖️ Comparateur Face-à-Face</div>
+            <h2 class="text-base md:text-lg font-extrabold text-white truncate">Comparer <span class="text-sky-300">${itemA.name}</span> avec…</h2>
+          </div>
+        </div>
+        <button type="button" onclick="closeCompareModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400">✕</button>
+      </div>
+
+      <input id="compareSearchInput" value="${compareSearch.replace(/"/g, "&quot;")}" oninput="compareSearch=this.value;renderComparePickerList()" placeholder="🔍 Choisir la 2e action (nom, ticker ou secteur parmi vos ${allStocks.length} valeurs)..." class="w-full px-3.5 py-2.5 text-sm font-medium" autocomplete="off" />
+
+      ${sameSector.length ? `
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-bold text-slate-300">🎯 Concurrents directs — ${itemA.sector}</div>
+          <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-1">
+            ${sameSector.map(x => `
+              <button type="button" onclick="selectCompareTarget('${x.source}','${x.item.ticker}')" class="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-white transition">
+                ${renderLogoBadge(x.item.ticker, x.item.name, "w-5 h-5")}
+                <span>${x.item.name}</span>
+                <span class="text-[9.5px] text-slate-400">${x.sourceLabel}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      <div id="comparePickerList" class="space-y-1.5 max-h-[52vh] overflow-y-auto pr-1">
+        ${filtered.map(x => `
+          <div onclick="selectCompareTarget('${x.source}','${x.item.ticker}')" class="glass-card p-2.5 flex items-center justify-between gap-2 cursor-pointer hover:border-violet-400/50 transition">
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${renderLogoBadge(x.item.ticker, x.item.name, "w-8 h-8")}
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-bold text-white truncate">${x.item.name}</span>
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${x.item.ticker.split(":").pop()}</span>
+                </div>
+                <div class="text-[10.5px] text-slate-400 truncate">${x.item.sector} • ${x.item.env}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[10px] font-semibold text-slate-400">${x.sourceLabel}</span>
+              <span class="px-2 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/30 text-[10.5px] font-bold">Comparer →</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    const inp = document.getElementById("compareSearchInput");
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    return;
+  }
+
+  // ÉCRAN 2 : COMPARAISON FACE-À-FACE (ACTION A EN BLEU CYAN vs ACTION B EN AMBRE DORÉ)
+  const qA = normalizeQuantForDisplay(itemA, anA);
+  const qB = normalizeQuantForDisplay(itemB, anB);
+  const bbA = normalizeBuybacksForDisplay(itemA, anA);
+  const bbB = normalizeBuybacksForDisplay(itemB, anB);
+  const consA = getConsensusData(itemA, anA);
+  const consB = getConsensusData(itemB, anB);
+  const regA = computeHibooRegression(anA.reg_series, getDefaultRegStartDate((anA.reg_series && anA.reg_series.dates) || [], "5y"), { withDividends: compareWithDiv });
+  const regB = computeHibooRegression(anB.reg_series, getDefaultRegStartDate((anB.reg_series && anB.reg_series.dates) || [], "5y"), { withDividends: compareWithDiv });
+  const qualA = computeQualityScore(itemA, anA, regA);
+  const qualB = computeQualityScore(itemB, anB, regB);
+  const potA = computePotentialScore(itemA, anA, regA, consA);
+  const potB = computePotentialScore(itemB, anB, regB, consB);
+  const alignedPrices = buildAlignedBase100Prices(anA.reg_series, anB.reg_series, compareHorizon, compareWithDiv);
+
+  const COL_A = "#38BDF8";
+  const COL_B = "#F59E0B";
+  const shortA = itemA.name.length > 18 ? itemA.name.slice(0, 16) + "…" : itemA.name;
+  const shortB = itemB.name.length > 18 ? itemB.name.slice(0, 16) + "…" : itemB.name;
+
+  const fmtVal = (v, suffix = "%", dec = 1, plus = false) => {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    return (plus && v > 0 ? "+" : "") + Number(v).toFixed(dec).replace(".", ",") + suffix;
+  };
+  const winCls = (vA, vB, lowerBetter = false) => {
+    if (vA === null || vA === undefined || !isFinite(vA) || vB === null || vB === undefined || !isFinite(vB) || Math.abs(vA - vB) < 1e-6) {
+      return ["text-slate-200", "text-slate-200", 0];
+    }
+    const aWins = lowerBetter ? vA < vB : vA > vB;
+    return aWins ? ["text-emerald-300 font-extrabold", "text-slate-300", 1] : ["text-slate-300", "text-emerald-300 font-extrabold", -1];
+  };
+
+  let cmpBody = "";
+
+  if (compareSubTab === "perf") {
+    const spreadPts = alignedPrices ? +(alignedPrices.endA - alignedPrices.endB).toFixed(1) : null;
+    const leaderTxt = spreadPts === null ? "" : Math.abs(spreadPts) < 1
+      ? "Performances quasi identiques sur la période"
+      : `${spreadPts > 0 ? itemA.name : itemB.name} surperforme de +${Math.abs(spreadPts).toFixed(1).replace(".", ",")} pts`;
+
+    const kpiRow = (lbl, vA, vB, fmtFn, lowerBetter = false) => {
+      const [cA, cB] = winCls(vA, vB, lowerBetter);
+      return `
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2 text-center space-y-0.5">
+          <div class="text-[9.5px] text-slate-400 font-semibold">${lbl}</div>
+          <div class="flex items-center justify-center gap-2 text-xs">
+            <span class="${cA}"><span class="inline-block w-1.5 h-1.5 rounded-full bg-sky-400 mr-1 align-middle"></span>${fmtFn(vA)}</span>
+            <span class="text-slate-600 text-[10px]">vs</span>
+            <span class="${cB}"><span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 mr-1 align-middle"></span>${fmtFn(vB)}</span>
+          </div>
+        </div>
+      `;
+    };
+
+    cmpBody = `
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        ${kpiRow("Perf. période", alignedPrices ? alignedPrices.perfA * 100 : null, alignedPrices ? alignedPrices.perfB * 100 : null, v => fmtVal(v, "%", 1, true))}
+        ${kpiRow("CAGR période", alignedPrices ? alignedPrices.cagrA * 100 : null, alignedPrices ? alignedPrices.cagrB * 100 : null, v => fmtVal(v, "%", 1, true))}
+        ${kpiRow("Z-Score Hiboo", regA ? regA.zScore : null, regB ? regB.zScore : null, v => fmtVal(v, "σ", 2, true), true)}
+        ${kpiRow("Fiabilité R²", regA ? regA.r2 * 100 : null, regB ? regB.r2 * 100 : null, v => fmtVal(v, "%", 0))}
+        ${kpiRow("Qualité /100", qualA.score, qualB.score, v => fmtVal(v, "", 0))}
+        ${kpiRow("Potentiel /100", potA.score, potB.score, v => fmtVal(v, "", 0))}
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+        <!-- COURBES SUPERPOSÉES BASE 100 -->
+        <div class="quant-card md:col-span-7">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-sm font-extrabold text-white">Performance comparée (Base 100)</span>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                ${[["1y","1A"],["3y","3A"],["5y","5A"],["10y","10A"],["max","Max"]].map(([k, lbl]) => `
+                  <button type="button" onclick="compareHorizon='${k}';renderCompareModal()" class="px-2 py-0.5 rounded font-bold ${compareHorizon===k ? 'bg-violet-500 text-white' : 'text-slate-400'}">${lbl}</button>
+                `).join("")}
+              </div>
+              <label class="inline-flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer select-none">
+                <span class="hiboo-switch"><input type="checkbox" ${compareWithDiv ? "checked" : ""} onchange="compareWithDiv=this.checked;renderCompareModal()" /><span class="hiboo-slider"></span></span>
+                <span>Div.</span>
+              </label>
+            </div>
+          </div>
+          ${alignedPrices ? `
+            <div class="h-64 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartPrice"></canvas></div>
+            <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-400">
+              <span>${fmtDateLongFr(alignedPrices.startDate)} → ${fmtDateLongFr(alignedPrices.endDate)}</span>
+              <span class="font-bold text-emerald-300">${leaderTxt}</span>
+            </div>
+          ` : `<div class="h-52 flex items-center justify-center text-xs text-slate-500">Historiques communs en cours de chargement…</div>`}
+        </div>
+
+        <!-- RADAR 5 AXES SUPERPOSÉ -->
+        <div class="quant-card md:col-span-5">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-extrabold text-white">Profil 5 Axes (Radar)</span>
+            <span class="text-[10px] text-slate-400">0 → 100</span>
+          </div>
+          <div class="h-64 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartRadar"></canvas></div>
+          <div class="text-[10px] text-slate-400 text-center">Double-tap sur un graphique pour lire les valeurs exactes.</div>
+        </div>
+      </div>
+    `;
+  } else if (compareSubTab === "fund") {
+    cmpBody = `
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <!-- 1. DYNAMIQUE CA / FCF / BÉNÉFICES (BASE 100) -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-sm font-extrabold text-white">Dynamique (Base 100)</span>
+            <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+              ${[["rev","CA"],["fcf","FCF"],["ni","Rés. net"]].map(([k, lbl]) => `
+                <button type="button" onclick="compareFundMetric='${k}';renderCompareModal()" class="px-2 py-0.5 rounded font-bold ${compareFundMetric===k ? 'bg-violet-500 text-white' : 'text-slate-400'}">${lbl}</button>
+              `).join("")}
+            </div>
+          </div>
+          <div class="h-52 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartFundBase"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, "CAGR " + fmtVal(compareFundMetric === "rev" ? qA.rev_cagr : compareFundMetric === "fcf" ? qA.fcf_cagr : qA.ni_cagr, "%", 1, true), "blue")}
+            ${quantColorPill(shortB, "CAGR " + fmtVal(compareFundMetric === "rev" ? qB.rev_cagr : compareFundMetric === "fcf" ? qB.fcf_cagr : qB.ni_cagr, "%", 1, true), "gold")}
+          </div>
+        </div>
+
+        <!-- 2. MARGES SUPERPOSÉES (%) -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-sm font-extrabold text-white">Marges comparées (%)</span>
+            <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+              ${[["gross_margin","Brute"],["op_margin","Opé."],["net_margin","Nette"],["fcf_margin","FCF"]].map(([k, lbl]) => `
+                <button type="button" onclick="compareMarginMetric='${k}';renderCompareModal()" class="px-1.5 py-0.5 rounded font-bold ${compareMarginMetric===k ? 'bg-violet-500 text-white' : 'text-slate-400'}">${lbl}</button>
+              `).join("")}
+            </div>
+          </div>
+          <div class="h-52 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartMargins"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, fmtVal(lastValid(qA[compareMarginMetric])), "blue")}
+            ${quantColorPill(shortB, fmtVal(lastValid(qB[compareMarginMetric])), "gold")}
+          </div>
+        </div>
+
+        <!-- 3. RENTABILITÉ DU CAPITAL SUPERPOSÉE (%) -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-sm font-extrabold text-white">Rentabilité du capital (%)</span>
+            <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+              ${[["roic","ROIC"],["roe","ROE"],["roce","ROCE"],["roic_minus_wacc","Spread"]].map(([k, lbl]) => `
+                <button type="button" onclick="compareRetMetric='${k}';renderCompareModal()" class="px-1.5 py-0.5 rounded font-bold ${compareRetMetric===k ? 'bg-violet-500 text-white' : 'text-slate-400'}">${lbl}</button>
+              `).join("")}
+            </div>
+          </div>
+          <div class="h-52 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartReturns"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, "Moy. " + fmtVal(avgValid(qA[compareRetMetric])), "blue")}
+            ${quantColorPill(shortB, "Moy. " + fmtVal(avgValid(qB[compareRetMetric])), "gold")}
+          </div>
+        </div>
+
+        <!-- 4. DETTE NETTE / EBITDA & ACTIONS BASE 100 -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-extrabold text-white">Levier : Dette nette / EBITDA</span>
+            <span class="text-[10px] text-slate-400">&lt; 0 = Cash net</span>
+          </div>
+          <div class="h-52 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartDebt"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, fmtVal(lastValid(qA.net_debt_ebitda), "x", 2), "blue")}
+            ${quantColorPill(shortB, fmtVal(lastValid(qB.net_debt_ebitda), "x", 2), "gold")}
+          </div>
+        </div>
+
+        <div class="quant-card md:col-span-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-extrabold text-white">Évolution du nombre d'actions (Base 100)</span>
+            <span class="text-[10px] text-slate-400">&lt; 100 = Relutif (Rachats) • &gt; 100 = Dilutif</span>
+          </div>
+          <div class="h-48 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartShares"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, fmtVal(bbA.annual_rate_pct, "%/an", 2, true), "blue")}
+            ${quantColorPill(shortB, fmtVal(bbB.annual_rate_pct, "%/an", 2, true), "gold")}
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (compareSubTab === "valo") {
+    const valA = anA.valuation || {}, valB = anB.valuation || {};
+    const isPe = compareValMetric === "pe";
+    const curA = isPe ? valA.pe_current : valA.pfcf_current;
+    const medA = isPe ? valA.pe_median : valA.pfcf_median;
+    const curB = isPe ? valB.pe_current : valB.pfcf_current;
+    const medB = isPe ? valB.pe_median : valB.pfcf_median;
+    const syLastA = lastValid(bbA.shareholder_yield_pct);
+    const syLastB = lastValid(bbB.shareholder_yield_pct);
+
+    cmpBody = `
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <!-- MULTIPLES GROUPÉS -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-extrabold text-white">Multiples historiques</span>
+            <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+              <button type="button" onclick="compareValMetric='pe';renderCompareModal()" class="px-2 py-0.5 rounded font-bold ${isPe ? 'bg-violet-500 text-white' : 'text-slate-400'}">PER</button>
+              <button type="button" onclick="compareValMetric='pfcf';renderCompareModal()" class="px-2 py-0.5 rounded font-bold ${!isPe ? 'bg-violet-500 text-white' : 'text-slate-400'}">P / FCF</button>
+            </div>
+          </div>
+          <div class="h-56 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartValo"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, `${curA ? curA + "x" : "—"} (méd. ${medA ? medA + "x" : "—"})`, "blue")}
+            ${quantColorPill(shortB, `${curB ? curB + "x" : "—"} (méd. ${medB ? medB + "x" : "—"})`, "gold")}
+          </div>
+        </div>
+
+        <!-- SHAREHOLDER YIELD SUPERPOSÉ -->
+        <div class="quant-card">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-extrabold text-white">Shareholder Yield (%)</span>
+            <span class="text-[10px] text-slate-400">Div. + Rachats / Cap.</span>
+          </div>
+          <div class="h-56 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartSY"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill(shortA, fmtVal(syLastA, "%", 2), "blue")}
+            ${quantColorPill(shortB, fmtVal(syLastB, "%", 2), "gold")}
+          </div>
+        </div>
+      </div>
+
+      <!-- SYNTHÈSE CONSENSUS & RENDEMENTS -->
+      <div class="quant-card">
+        <div class="text-sm font-extrabold text-white">Consensus & Valorisation comparée</div>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-center border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-900/90 text-slate-400 text-[10.5px]">
+                <th class="py-2 px-2.5 text-left">Indicateur</th>
+                <th class="py-2 px-2.5 text-sky-300 font-bold">${shortA}</th>
+                <th class="py-2 px-2.5 text-amber-300 font-bold">${shortB}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/80 text-[11px]">
+              ${[
+                ["PER Actuel", valA.pe_current, valB.pe_current, v => fmtVal(v, "x", 1), true],
+                ["Forward PER", valA.forward_pe, valB.forward_pe, v => fmtVal(v, "x", 1), true],
+                ["P / FCF Actuel", valA.pfcf_current, valB.pfcf_current, v => fmtVal(v, "x", 1), true],
+                ["EV / EBITDA", valA.ev_ebitda, valB.ev_ebitda, v => fmtVal(v, "x", 1), true],
+                ["Upside Consensus 12m", consA.upside_pct !== null ? consA.upside_pct * 100 : null, consB.upside_pct !== null ? consB.upside_pct * 100 : null, v => fmtVal(v, "%", 1, true), false],
+                ["Croissance BNPA N+1", consA.growth_pct ? consA.growth_pct[1] : null, consB.growth_pct ? consB.growth_pct[1] : null, v => fmtVal(v, "%", 1, true), false],
+                ["Dividend Yield", (anA.dividends || {}).current_yield_pct ?? null, (anB.dividends || {}).current_yield_pct ?? null, v => fmtVal(v, "%", 2), false],
+                ["Shareholder Yield", syLastA, syLastB, v => fmtVal(v, "%", 2), false]
+              ].map(([lbl, a, b, fn, low]) => {
+                const [cA, cB] = winCls(a, b, low);
+                return `<tr><td class="py-1.5 px-2.5 text-left text-slate-300 font-medium">${lbl}</td><td class="py-1.5 px-2.5 ${cA}">${fn(a)}</td><td class="py-1.5 px-2.5 ${cB}">${fn(b)}</td></tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else {
+    // VUE 4 : TABLEAU DUEL COMPLET (18 CRITÈRES + SCORE DU DUEL)
+    const valA = anA.valuation || {}, valB = anB.valuation || {};
+    const kmA = qA.key_metrics || {}, kmB = qB.key_metrics || {};
+    const duelRows = [
+      { sec: "Scores & Technique", rows: [
+        ["Note Qualité /100", qualA.score, qualB.score, v => fmtVal(v, "/100", 0), false],
+        ["Note Potentiel /100", potA.score, potB.score, v => fmtVal(v, "/100", 0), false],
+        ["Z-Score Hiboo (décote)", regA ? regA.zScore : null, regB ? regB.zScore : null, v => fmtVal(v, "σ", 2, true), true],
+        ["Fiabilité R² (5A)", regA ? regA.r2 * 100 : null, regB ? regB.r2 * 100 : null, v => fmtVal(v, "%", 1), false],
+        ["Position 52 semaines", pos52(itemA) * 100, pos52(itemB) * 100, v => fmtVal(v, "%", 0), true]
+      ]},
+      { sec: "Croissance & Marges", rows: [
+        ["CAGR CA (5A)", kmA.ca_5y ?? qA.rev_cagr, kmB.ca_5y ?? qB.rev_cagr, v => fmtVal(v, "%", 1, true), false],
+        ["CAGR EPS (5A)", kmA.eps_5y, kmB.eps_5y, v => fmtVal(v, "%", 1, true), false],
+        ["Marge brute", lastValid(qA.gross_margin), lastValid(qB.gross_margin), v => fmtVal(v, "%", 1), false],
+        ["Marge opérationnelle", lastValid(qA.op_margin), lastValid(qB.op_margin), v => fmtVal(v, "%", 1), false],
+        ["Marge Free Cash Flow", lastValid(qA.fcf_margin), lastValid(qB.fcf_margin), v => fmtVal(v, "%", 1), false]
+      ]},
+      { sec: "Rentabilité & Bilan", rows: [
+        ["ROIC (Moy. 5A)", kmA.roic_5y ?? avgValid(qA.roic), kmB.roic_5y ?? avgValid(qB.roic), v => fmtVal(v, "%", 1), false],
+        ["ROE (Moy. 5A)", kmA.roe_5y ?? avgValid(qA.roe), kmB.roe_5y ?? avgValid(qB.roe), v => fmtVal(v, "%", 1), false],
+        ["Spread ROIC − WACC", lastValid(qA.roic_minus_wacc), lastValid(qB.roic_minus_wacc), v => fmtVal(v, "%", 1, true), false],
+        ["Dette nette / EBITDA", lastValid(qA.net_debt_ebitda), lastValid(qB.net_debt_ebitda), v => fmtVal(v, "x", 2), true],
+        ["Dilution / Rachats (%/an)", bbA.annual_rate_pct, bbB.annual_rate_pct, v => fmtVal(v, "%/an", 2, true), true]
+      ]},
+      { sec: "Valorisation & Retour Actionnaire", rows: [
+        ["PER Actuel", valA.pe_current, valB.pe_current, v => fmtVal(v, "x", 1), true],
+        ["P / FCF Actuel", valA.pfcf_current, valB.pfcf_current, v => fmtVal(v, "x", 1), true],
+        ["Shareholder Yield", lastValid(bbA.shareholder_yield_pct), lastValid(bbB.shareholder_yield_pct), v => fmtVal(v, "%", 2), false],
+        ["Upside Consensus", consA.upside_pct !== null ? consA.upside_pct * 100 : null, consB.upside_pct !== null ? consB.upside_pct * 100 : null, v => fmtVal(v, "%", 1, true), false]
+      ]}
+    ];
+
+    let winsA = 0, winsB = 0;
+    const sectionsHtml = duelRows.map(blk => {
+      const trs = blk.rows.map(([lbl, a, b, fn, low]) => {
+        const [cA, cB, w] = winCls(a, b, low);
+        if (w === 1) winsA++;
+        else if (w === -1) winsB++;
+        return `
+          <tr class="border-t border-slate-800/70">
+            <td class="py-1.5 px-2.5 text-left text-slate-300 font-medium">${lbl}</td>
+            <td class="py-1.5 px-2.5 ${cA}">${fn(a)}${w === 1 ? ' <span class="text-[9px]">✓</span>' : ''}</td>
+            <td class="py-1.5 px-2.5 ${cB}">${fn(b)}${w === -1 ? ' <span class="text-[9px]">✓</span>' : ''}</td>
+          </tr>
+        `;
+      }).join("");
+      return `
+        <tr class="bg-slate-900/95"><td colspan="3" class="py-1.5 px-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-violet-300">${blk.sec}</td></tr>
+        ${trs}
+      `;
+    }).join("");
+
+    cmpBody = `
+      <div class="bg-slate-900/85 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-sky-300">${shortA}</span>
+          <span class="px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 font-extrabold">${winsA}</span>
+        </div>
+        <span class="text-[10.5px] text-slate-400 font-semibold">Critères remportés</span>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-200 font-extrabold">${winsB}</span>
+          <span class="font-extrabold text-amber-300">${shortB}</span>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/60">
+        <table class="w-full text-center border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-900 text-slate-400">
+              <th class="py-2 px-2.5 text-left">Critère</th>
+              <th class="py-2 px-2.5 text-sky-300 font-extrabold">${shortA} (${itemA.currency})</th>
+              <th class="py-2 px-2.5 text-amber-300 font-extrabold">${shortB} (${itemB.currency})</th>
+            </tr>
+          </thead>
+          <tbody>${sectionsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  document.getElementById("compareModalContent").innerHTML = `
+    <!-- EN-TÊTE DUEL A vs B -->
+    <div class="flex items-start justify-between gap-2">
+      <div class="flex items-center gap-2 flex-wrap min-w-0">
+        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/40 min-w-0">
+          ${renderLogoBadge(itemA.ticker, itemA.name, "w-7 h-7")}
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-sky-200 truncate">${itemA.name}</div>
+            <div class="text-[10px] text-slate-300 font-mono">${fmtNum(itemA.price)} ${itemA.currency}</div>
+          </div>
+        </div>
+        <button type="button" onclick="swapCompareStocks()" title="Inverser A et B" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700">⇄</button>
+        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 min-w-0">
+          ${renderLogoBadge(itemB.ticker, itemB.name, "w-7 h-7")}
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-amber-200 truncate">${itemB.name}</div>
+            <div class="text-[10px] text-slate-300 font-mono">${fmtNum(itemB.price)} ${itemB.currency}</div>
+          </div>
+          <button type="button" onclick="clearCompareTarget()" title="Changer la 2e action" class="ml-1 px-1.5 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-[10px] text-slate-300 font-bold">Changer</button>
+        </div>
+      </div>
+      <button type="button" onclick="closeCompareModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 shrink-0">✕</button>
+    </div>
+
+    <!-- 4 SOUS-ONGLETS COMPARATEUR -->
+    <div class="grid grid-cols-4 gap-1 bg-slate-900 p-1 rounded-xl text-[11px] font-bold">
+      <button type="button" onclick="compareSubTab='perf';renderCompareModal()" class="py-1.5 rounded-lg ${compareSubTab==='perf' ? 'bg-violet-500 text-white' : 'text-slate-400'}">📈 Cours</button>
+      <button type="button" onclick="compareSubTab='fund';renderCompareModal()" class="py-1.5 rounded-lg ${compareSubTab==='fund' ? 'bg-violet-500 text-white' : 'text-slate-400'}">📊 Fondam.</button>
+      <button type="button" onclick="compareSubTab='valo';renderCompareModal()" class="py-1.5 rounded-lg ${compareSubTab==='valo' ? 'bg-violet-500 text-white' : 'text-slate-400'}">💎 Valo</button>
+      <button type="button" onclick="compareSubTab='duel';renderCompareModal()" class="py-1.5 rounded-lg ${compareSubTab==='duel' ? 'bg-violet-500 text-white' : 'text-slate-400'}">📋 Duel</button>
+    </div>
+
+    ${cmpBody}
+  `;
+
+  // INSTANCIATION DES GRAPHIQUES SUPERPOSÉS DU COMPARATEUR
+  if (compareSubTab === "perf") {
+    if (alignedPrices && document.getElementById("cmpChartPrice")) {
+      compareCharts.push(new Chart(document.getElementById("cmpChartPrice"), {
+        type: "line",
+        data: {
+          labels: alignedPrices.dates,
+          datasets: [
+            { label: `${itemA.name} (Base 100)`, data: alignedPrices.idxA, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.08)", fill: true, borderWidth: 2.3, pointRadius: 0, tension: 0.15 },
+            { label: `${itemB.name} (Base 100)`, data: alignedPrices.idxB, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.08)", fill: true, borderWidth: 2.3, pointRadius: 0, tension: 0.15 },
+            { label: "Base 100", data: alignedPrices.dates.map(() => 100), borderColor: "rgba(148,163,184,0.35)", borderDash: [4, 4], borderWidth: 1, pointRadius: 0 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 }, filter: it => it.text !== "Base 100" } },
+            tooltip: {
+              callbacks: {
+                title: items => items.length ? fmtDateLongFr(items[0].label) : "",
+                label: c => {
+                  if (c.dataset.label === "Base 100") return null;
+                  const pct = Number(c.raw) - 100;
+                  return `${c.dataset.label.replace(" (Base 100)", "")} : ${Number(c.raw).toFixed(1)} (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 7, callback: function(v) { const l = this.getLabelForValue(v); return l ? (alignedPrices.spanYrs <= 1.5 ? l.slice(0, 7) : l.slice(0, 4)) : ""; } }, grid: { display: false } },
+            y: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 6 }, grid: { color: "rgba(148,163,184,0.09)" } }
+          }
+        }
+      }));
+    }
+
+    if (document.getElementById("cmpChartRadar")) {
+      const rA = computeRadarScores(itemA, anA, qA, regA, potA);
+      const rB = computeRadarScores(itemB, anB, qB, regB, potB);
+      compareCharts.push(new Chart(document.getElementById("cmpChartRadar"), {
+        type: "radar",
+        data: {
+          labels: ["Croissance", "Marges", "ROIC", "Bilan", "Potentiel"],
+          datasets: [
+            { label: itemA.name, data: rA, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.22)", borderWidth: 2, pointBackgroundColor: COL_A, pointRadius: 3 },
+            { label: itemB.name, data: rB, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.22)", borderWidth: 2, pointBackgroundColor: COL_B, pointRadius: 3 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } } },
+          scales: {
+            r: {
+              min: 0, max: 100,
+              ticks: { display: false, stepSize: 25 },
+              grid: { color: "rgba(148,163,184,0.14)" },
+              angleLines: { color: "rgba(148,163,184,0.14)" },
+              pointLabels: { color: "#CBD5E1", font: { size: 10, weight: "600" } }
+            }
+          }
+        }
+      }));
+    }
+  } else if (compareSubTab === "fund") {
+    const mkDualLine = (id, labels, arrA, arrB, suffix = "%") => {
+      const cv = document.getElementById(id);
+      if (!cv || !labels.length) return;
+      compareCharts.push(new Chart(cv, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: itemA.name, data: arrA, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.10)", borderWidth: 2.3, pointRadius: 2.8, tension: 0.25, spanGaps: true },
+            { label: itemB.name, data: arrB, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.10)", borderWidth: 2.3, pointRadius: 2.8, tension: 0.25, spanGaps: true }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+            tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(1).replace(".", ",")}${suffix}` } }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + suffix }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      }));
+    };
+
+    const fKey = compareFundMetric === "rev" ? "revenue_m" : compareFundMetric === "fcf" ? "fcf_m" : "net_income_m";
+    const alFund = alignAnnualSeries(qA.years, qA[fKey], qB.years, qB[fKey]);
+    mkDualLine("cmpChartFundBase", alFund.labels, toBase100Array(alFund.a), toBase100Array(alFund.b), "");
+
+    const alMgn = alignAnnualSeries(qA.years, qA[compareMarginMetric], qB.years, qB[compareMarginMetric]);
+    mkDualLine("cmpChartMargins", alMgn.labels, alMgn.a, alMgn.b, "%");
+
+    const alRet = alignAnnualSeries(qA.years, qA[compareRetMetric], qB.years, qB[compareRetMetric]);
+    mkDualLine("cmpChartReturns", alRet.labels, alRet.a, alRet.b, "%");
+
+    const alDebt = alignAnnualSeries(qA.years, qA.net_debt_ebitda, qB.years, qB.net_debt_ebitda);
+    const cvDebt = document.getElementById("cmpChartDebt");
+    if (cvDebt && alDebt.labels.length) {
+      compareCharts.push(new Chart(cvDebt, {
+        type: "bar",
+        data: {
+          labels: alDebt.labels,
+          datasets: [
+            { label: itemA.name, data: alDebt.a, backgroundColor: COL_A, borderRadius: 4, maxBarThickness: 18 },
+            { label: itemB.name, data: alDebt.b, backgroundColor: COL_B, borderRadius: 4, maxBarThickness: 18 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+            tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(2).replace(".", ",")}x` } }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "x" }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      }));
+    }
+
+    const alSh = alignAnnualSeries(bbA.years, bbA.shares_m, bbB.years, bbB.shares_m);
+    mkDualLine("cmpChartShares", alSh.labels, toBase100Array(alSh.a), toBase100Array(alSh.b), "");
+  } else if (compareSubTab === "valo") {
+    const valA = anA.valuation || {}, valB = anB.valuation || {};
+    const isPe = compareValMetric === "pe";
+    const keyV = isPe ? "pe" : "pfcf";
+    const mapVA = {}, mapVB = {};
+    (valA.years || []).forEach((y, i) => { mapVA[String(y)] = (valA[keyV] || [])[i] ?? null; });
+    (valB.years || []).forEach((y, i) => { mapVB[String(y)] = (valB[keyV] || [])[i] ?? null; });
+    const vLabels = Array.from(new Set([...Object.keys(mapVA), ...Object.keys(mapVB)]))
+      .sort((x, y) => (x === "Actuel" ? 1 : y === "Actuel" ? -1 : x.localeCompare(y)));
+    const medA = isPe ? valA.pe_median : valA.pfcf_median;
+    const medB = isPe ? valB.pe_median : valB.pfcf_median;
+
+    const cvVal = document.getElementById("cmpChartValo");
+    if (cvVal && vLabels.length) {
+      compareCharts.push(new Chart(cvVal, {
+        type: "bar",
+        data: {
+          labels: vLabels,
+          datasets: [
+            { label: itemA.name, data: vLabels.map(y => mapVA[y] ?? null), backgroundColor: COL_A, borderRadius: 5, maxBarThickness: 22 },
+            { label: itemB.name, data: vLabels.map(y => mapVB[y] ?? null), backgroundColor: COL_B, borderRadius: 5, maxBarThickness: 22 },
+            ...(medA ? [{ type: "line", label: `Méd. ${shortA} (${medA}x)`, data: vLabels.map(() => medA), borderColor: "rgba(56,189,248,0.7)", borderDash: [4, 4], borderWidth: 1.5, pointRadius: 0 }] : []),
+            ...(medB ? [{ type: "line", label: `Méd. ${shortB} (${medB}x)`, data: vLabels.map(() => medB), borderColor: "rgba(245,158,11,0.7)", borderDash: [4, 4], borderWidth: 1.5, pointRadius: 0 }] : [])
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9 } } },
+            tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(1)}x` } }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "x" }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      }));
+    }
+
+    const alSy = alignAnnualSeries(bbA.years, bbA.shareholder_yield_pct, bbB.years, bbB.shareholder_yield_pct);
+    const cvSy = document.getElementById("cmpChartSY");
+    if (cvSy && alSy.labels.length) {
+      compareCharts.push(new Chart(cvSy, {
+        type: "line",
+        data: {
+          labels: alSy.labels,
+          datasets: [
+            { label: itemA.name, data: alSy.a, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.10)", fill: true, borderWidth: 2.3, pointRadius: 2.8, tension: 0.25, spanGaps: true },
+            { label: itemB.name, data: alSy.b, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.10)", fill: true, borderWidth: 2.3, pointRadius: 2.8, tension: 0.25, spanGaps: true }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } },
+            tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(2).replace(".", ",")}%` } }
+          },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { ticks: { color: "#94A3B8", font: { size: 9.5 }, maxTicksLimit: 5, callback: v => v + "%" }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      }));
+    }
+  }
+}
+
+function renderComparePickerList() {
+  if (!activeCompare || !activeCompare.a || activeCompare.b) return;
+  const listEl = document.getElementById("comparePickerList");
+  if (!listEl) return;
+  const allStocks = getAllTrackableStocks().filter(x => x.item.ticker !== activeCompare.a.ticker);
+  const qStr = compareSearch.trim().toLowerCase();
+  const filtered = allStocks.filter(x => {
+    if (!qStr) return true;
+    return x.item.name.toLowerCase().includes(qStr)
+      || x.item.ticker.toLowerCase().includes(qStr)
+      || (x.item.sector || "").toLowerCase().includes(qStr);
+  }).slice(0, 35);
+
+  listEl.innerHTML = filtered.length ? filtered.map(x => `
+    <div onclick="selectCompareTarget('${x.source}','${x.item.ticker}')" class="glass-card p-2.5 flex items-center justify-between gap-2 cursor-pointer hover:border-violet-400/50 transition">
+      <div class="flex items-center gap-2.5 min-w-0">
+        ${renderLogoBadge(x.item.ticker, x.item.name, "w-8 h-8")}
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-bold text-white truncate">${x.item.name}</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${x.item.ticker.split(":").pop()}</span>
+          </div>
+          <div class="text-[10.5px] text-slate-400 truncate">${x.item.sector} • ${x.item.env}</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-[10px] font-semibold text-slate-400">${x.sourceLabel}</span>
+        <span class="px-2 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/30 text-[10.5px] font-bold">Comparer →</span>
+      </div>
+    </div>
+  `).join("") : `<div class="text-xs text-slate-500 text-center py-4">Aucune valeur trouvée pour « ${compareSearch} ».</div>`;
+}
+
+// ============================================================================
 // EDIT, MOVE, PROMOTE & SETTINGS HANDLERS
 // ============================================================================
 function saveStockEdits(e) {
@@ -6606,6 +7617,10 @@ function resetAllData() {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeCompare) {
+    closeCompareModal();
+    return;
+  }
   if (e.key === "Escape" && (activeQuantExpand || activeBbExpand)) {
     activeQuantExpand = null;
     activeBbExpand = null;
@@ -6644,12 +7659,12 @@ const handleViewportRotate = () => {
     if ((layoutChanged || activeRegFullscreen) && activeModalStock && activeModalTab === "regression") {
       renderStockModal();
     } else {
-      activeCharts.forEach(c => { try { c.resize(); } catch (e) {} });
+      activeCharts.forEach(c => { try { c.resize(); } catch (e) {} }); compareCharts.forEach(c => { try { c.resize(); } catch (e) {} });
     }
   }, 180);
   _orientTimer2 = setTimeout(() => {
     syncLandscapeClass();
-    activeCharts.forEach(c => { try { c.resize(); } catch (e) {} });
+    activeCharts.forEach(c => { try { c.resize(); } catch (e) {} }); compareCharts.forEach(c => { try { c.resize(); } catch (e) {} });
   }, 420);
 };
 window.addEventListener("orientationchange", handleViewportRotate);
