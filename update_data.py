@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.11 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.12 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -3680,7 +3680,7 @@ def build_deep_valuation_payload(
 
 
 # ============================================================================
-# CENTRE DE GESTION DES NEWS v4.11
+# CENTRE DE GESTION DES NEWS v4.12
 # - Recommandations analystes multi-sources (fenêtre stricte 90 jours / 3 mois : Yahoo + Finnhub + FMP + RSS FR/EN structuré)
 # - Résultats / Earnings & Transcripts récents uniquement (trimestriels année en cours + annuel N-1/N, zéro 2020/2021)
 # - Nouvel onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes, SEC 8-K 7.01)
@@ -3691,6 +3691,7 @@ NEWS_CAT_WEIGHTS = {
     "Contrats & Carnet": 1.5,
     "FDA / Réglem.": 1.5,
     "M&A & Stratégie": 1.4,
+    "Macro & Géopol.": 1.25,
     "Communication": 1.2,
     "Gouvernance": 1.1,
     "Recommandations": 1.0,
@@ -3787,6 +3788,18 @@ NEWS_CAT_RULES = [
         "awarded", "selected by", "lost customer", "perte client", "client clé", "walmart",
         "pentagon", "nato", "otan", "hyperscaler", "supply agreement", "multi-year", "pluriannuel"
     ]),
+    ("Macro & Géopol.", [
+        "geopolitic", "géopolitique", "tariff", "tarifs douaniers", "droits de douane",
+        "trade war", "guerre commerciale", "sanction", "export control", "export ban", "embargo",
+        "chips act", "ai act", "dma ", "dsa ", "defense budget", "budget défense", "réarmement",
+        "nato spending", "dépenses militaires", "sovereign", "souveraineté", "supply chain",
+        "chaîne d'approvisionnement", "interest rate", "taux d'intérêt", "rate cut", "rate hike",
+        "baisse des taux", "hausse des taux", "federal reserve", "fed ", "ecb ", "bce ",
+        "central bank", "banque centrale", "inflation", "recession", "récession", "macro",
+        "surtaxe", "tax hike", "subsidy", "subvention", "energy transition", "transition énergétique",
+        "grid modernization", "réseau électrique", "china tension", "us-china", "chine-états-unis",
+        "taiwan", "taïwan", "middle east", "moyen-orient", "red sea", "mer rouge"
+    ]),
     ("Communication", [
         "investor day", "capital markets day", "journée investisseurs", "fireside chat",
         "keynote", "conference transcript", "investor presentation", "présentation stratégique",
@@ -3836,7 +3849,10 @@ NEWS_POS_PATTERNS = [
         "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "launch", "lancement",
         "unveils", "dévoile", "positive trial", "résultats positifs", "new product", "nouveau produit",
         "roadmap", "feuille de route", "long-term target", "objectifs moyen terme", "plan stratégique",
-        "strategic plan", "ai platform", "new platform", "acquires", "acquisition stratégique"
+        "strategic plan", "ai platform", "new platform", "acquires", "acquisition stratégique",
+        "defense budget", "budget défense", "nato spending", "dépenses militaires", "réarmement",
+        "chips act", "subsidy", "subvention", "tariff exemption", "exempté de tarifs", "rate cut",
+        "baisse des taux", "tailwind", "vent porteur", "strategic expansion", "déploiement stratégique"
     ]),
     (1.4, [
         "persiste à l'achat", "reste à l'achat", "maintient à l'achat", "confirme à l'achat",
@@ -3869,7 +3885,10 @@ NEWS_NEG_PATTERNS = [
         "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements",
         "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints", "disappointing",
         "margin pressure", "margin uncertainty", "incertitude sur les marges", "capex surge", "hausse des coûts",
-        "selloff", "sell-off", "shortfall"
+        "selloff", "sell-off", "shortfall", "trade war", "guerre commerciale", "export control",
+        "contrôle des exportations", "sanctions", "droits de douane", "surtaxe", "tax hike",
+        "geopolitical risk", "risque géopolitique", "geopolitical tension", "tensions géopolitiques",
+        "supply chain disruption", "rupture d'approvisionnement", "regulatory crackdown", "amende record"
     ]),
     (-1.4, [
         "shares fall", "stock falls", "falls", "drops", "shares drop", "stock drops", "slides",
@@ -3959,6 +3978,69 @@ def _is_junk_or_roundup(title, summary=""):
     return False
 
 
+MACRO_GEOPOL_PATTERNS = (
+    "geopolitic", "géopolitique", "tariff", "tarifs douaniers", "droits de douane", "trade war",
+    "guerre commerciale", "sanction", "export ban", "export control", "contrôle des exportations",
+    "embargo", "china", "chine", "taiwan", "taïwan", "russia", "ukraine", "middle east", "moyen-orient",
+    "red sea", "mer rouge", "nato", "otan", "defense budget", "budget défense", "réarmement",
+    "dépenses militaires", "sovereign", "souveraineté", "chips act", "ai act", "dma ", "dsa ",
+    "subsidy", "subvention", "interest rate", "taux d'intérêt", "rate cut", "rate hike",
+    "baisse des taux", "hausse des taux", "federal reserve", "fed ", "ecb ", "bce ", "central bank",
+    "banque centrale", "inflation", "recession", "récession", "macro", "gdp", "pib", "surtaxe",
+    "fiscal", "tax hike", "antitrust", "regulator", "régulateur", "réglementation", "regulation",
+    "supply chain", "chaîne d'approvisionnement", "bottleneck", "goulot d'étranglement",
+    "energy transition", "transition énergétique", "grid", "réseau électrique", "oil price",
+    "cours du pétrole", "gold price", "uranium", "copper", "cuivre", "matières premières",
+    "strategic shift", "virage stratégique", "strategic", "stratégique", "policy", "politique publique",
+    "market share", "part de marché", "disruption", "ai infrastructure", "datacenter", "data center"
+)
+
+SCHEDULED_EARNINGS_PATTERNS = (
+    "résultats t1", "résultats t2", "résultats t3", "résultats t4",
+    "résultats s1", "résultats s2", "résultats h1", "résultats h2",
+    "résultats trimestriels", "résultats semestriels", "résultats annuels",
+    "rapport annuel", "comptes annuels", "comptes semestriels",
+    "quarterly results", "half-year results", "full-year results", "annual results",
+    "earnings call", "earnings release", "q1 202", "q2 202", "q3 202", "q4 202",
+    "s1 202", "s2 202", "h1 202", "h2 202", "fy202", "q1 update", "q2 update", "q3 update", "q4 update",
+    "q1 results", "q2 results", "q3 results", "q4 results", "chiffre d'affaires t", "chiffre d'affaires s"
+)
+
+UNSCHEDULED_SHOCK_PATTERNS = (
+    "profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance",
+    "abaisse ses objectifs", "abaisse sa guidance", "cuts rating", "downgrade", "dégrade"
+)
+
+
+def _is_scheduled_earnings(title="", summary="", category="", item_type=""):
+    """Identifie les publications programmées (trimestrielles, semestrielles, annuelles)."""
+    if item_type in ("earnings", "earnings_transcript"):
+        return True
+    txt = f"{title or ''} {summary or ''}".lower()
+    if any(k in txt for k in UNSCHEDULED_SHOCK_PATTERNS):
+        return False
+    if category == "Résultats & Guidance" and any(k in txt for k in SCHEDULED_EARNINGS_PATTERNS):
+        return True
+    return False
+
+
+def _is_bad_news(title="", summary="", category="", score=0.0, item_type=""):
+    """Toute news négative qui n'est PAS une publication programmée (trimestrielle, semestrielle ou annuelle)."""
+    if float(score or 0.0) >= 0:
+        return False
+    if _is_scheduled_earnings(title, summary, category, item_type):
+        return False
+    return True
+
+
+def _is_macro_news(title="", summary="", category="", item_type=""):
+    """Identifie les news géopolitiques, macroéconomiques ou stratégiques pouvant affecter la société."""
+    if item_type == "macro" or category == "Macro & Géopol.":
+        return True
+    txt = f"{title or ''} {summary or ''}".lower()
+    return any(k in txt for k in MACRO_GEOPOL_PATTERNS)
+
+
 def _is_catalyst_news(title, summary="", category="", score=0.0, item_type=""):
     """Détermine si la news est un catalyseur stratégique & transformateur portant une attente élevée."""
     sc = float(score or 0.0)
@@ -3969,7 +4051,7 @@ def _is_catalyst_news(title, summary="", category="", score=0.0, item_type=""):
     txt = f"{title or ''} {summary or ''}".lower()
     if any(k in txt for k in CATALYST_PATTERNS):
         return True
-    if category == "Communication" and sc >= 2.2:
+    if category in ("Communication", "Macro & Géopol.") and sc >= 2.2:
         return True
     if item_type in ("earnings", "earnings_transcript") and sc >= 3.5:
         return True
@@ -5125,6 +5207,73 @@ def _fetch_communication_events(name, ysym, sec_8k_items=None, max_items=6):
     return items
 
 
+def _fetch_macro_events(name, ysym, max_items=6):
+    """Récupère les news géopolitiques, macroéconomiques et stratégiques affectant directement la société (90 derniers jours)."""
+    items = []
+    cutoff_iso = (datetime.now(timezone.utc) - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
+    raw_macro = []
+    raw_macro.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=6, query_mode="macro", when_str="90d"))
+    raw_macro.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=5, query_mode="macro", when_str="90d"))
+    raw_macro.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+
+    seen_toks = []
+    for it in raw_macro:
+        dt_iso = str(it.get("date") or "")[:10]
+        if len(dt_iso) < 10 or dt_iso < cutoff_iso:
+            continue
+        title = str(it.get("title") or "").strip()
+        summary = str(it.get("summary") or "").strip()
+        if not _is_relevant_to_stock(title, summary, name, ysym) or _is_junk_or_roundup(title, summary):
+            continue
+        if not _is_macro_news(title, summary, ""):
+            continue
+        toks = _title_tokens(title)
+        if not toks:
+            continue
+        if any(len(toks & prev) / max(1, len(toks | prev)) >= 0.50 for prev in seen_toks):
+            continue
+        seen_toks.append(toks)
+
+        _, sc, rationale = _classify_and_score_news_rule(title, summary, hint_cat="Macro & Géopol.")
+        if abs(sc) < 0.25:
+            continue
+        pros, cons = _extract_pros_cons_from_text(title, summary, "Macro & Géopol.", sc)
+        low = f"{title} {summary}".lower()
+        ev_type = "Macro & Stratégie"
+        if any(k in low for k in ("tariff", "tarifs douaniers", "droits de douane", "trade war", "guerre commerciale", "sanction", "export ban", "export control", "geopolitic", "géopolitique", "china", "chine", "taiwan", "nato", "otan")):
+            ev_type = "Géopolitique & Commerce"
+        elif any(k in low for k in ("antitrust", "regulator", "régulateur", "réglementation", "regulation", "ai act", "dma ", "surtaxe", "tax")):
+            ev_type = "Réglementation & Fiscalité"
+        elif any(k in low for k in ("rate", "taux", "fed ", "ecb ", "bce ", "inflation", "recession", "récession", "macro", "oil", "gold", "copper", "uranium")):
+            ev_type = "Macroéconomie & Taux"
+        elif any(k in low for k in ("supply chain", "chaîne d'approvisionnement", "strategic", "stratégique", "market share", "competition", "concurrence", "datacenter", "grid")):
+            ev_type = "Enjeu Stratégique"
+
+        slug = re.sub(r"[^a-z0-9]", "", title.lower())[:28]
+        items.append({
+            "id": f"mac_{dt_iso}_{slug}",
+            "item_type": "macro",
+            "event_type": ev_type,
+            "title": title,
+            "summary": summary or f"{ev_type} impactant {name} ({it.get('source') or 'Presse'}).",
+            "content": summary or f"Actualité {ev_type.lower()} concernant {name} relayée le {dt_iso} par {it.get('source') or 'la presse'} : « {title} ».",
+            "highlights": [],
+            "pros": pros,
+            "cons": cons,
+            "impact_rationale": rationale,
+            "source": it.get("source") or "Macro / Presse",
+            "url": it.get("url") or "",
+            "date": dt_iso,
+            "category": "Macro & Géopol.",
+            "score": sc,
+            "sources_count": 1,
+            "ai_scored": False,
+        })
+        if len(items) >= max_items:
+            break
+    return items
+
+
 def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=None):
     """Moteur autonome bilingue FR/EN : classe la catégorie, attribue une note d'impact (-10 à +10) et explique la note."""
     txt = f"{title or ''} {summary or ''}".lower()
@@ -5175,6 +5324,8 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
         mult = 1.0
         if cat in ("Résultats & Guidance", "Contrats & Carnet", "FDA / Réglem."):
             mult = 1.15
+        elif cat == "Macro & Géopol.":
+            mult = 1.10
         elif cat == "Communication":
             mult = 1.05
         elif cat == "Marché & Secteur":
@@ -5250,6 +5401,13 @@ def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="gener
         else:
             q = f'("{clean_name}"{sym_part}) ("Investor Day" OR "Capital Markets Day" OR "fireside chat" OR "keynote" OR "conference transcript" OR "investor presentation"){when_q}'
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    elif query_mode == "macro":
+        if lang == "fr":
+            q = f'"{clean_name}" (géopolitique OR "tarifs douaniers" OR "droits de douane" OR sanctions OR réglementation OR macro OR taux OR stratégique OR "chaîne d\'approvisionnement" OR concurrence){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=fr&gl=FR&ceid=FR:fr"
+        else:
+            q = f'("{clean_name}"{sym_part}) (tariff OR geopolitical OR sanctions OR "export control" OR regulation OR antitrust OR macro OR "interest rates" OR "supply chain" OR strategic){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
     else:
         if lang == "fr":
             q = f'"{clean_name}" (bourse OR action OR résultats OR contrat OR investing){when_q}'
@@ -5289,7 +5447,7 @@ def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="gener
                 "url": link,
                 "date": dt_iso,
                 "lang": lang,
-                "hint_cat": "Recommandations" if query_mode == "analyst" else ("Communication" if query_mode == "communication" else None),
+                "hint_cat": "Recommandations" if query_mode == "analyst" else ("Communication" if query_mode == "communication" else ("Macro & Géopol." if query_mode == "macro" else None)),
             })
             if len(items) >= max_items:
                 break
@@ -5448,7 +5606,7 @@ def _enrich_news_with_gemini_flash(name, items):
             f"(note de -10.00 catastrophe à +10.00 catalyseur majeur, 0 = neutre, précision 0.10).\n"
             f"Réponds UNIQUEMENT en JSON strict : un tableau d'objets "
             f"[{{\"idx\":1,\"score\":3.5,\"cat\":\"Communication\",\"summary_fr\":\"Résumé court 1 phrase.\",\"content_fr\":\"Retranscription structurée en 2-3 phrases en français.\",\"pros\":[\"Point positif 1\",\"Point positif 2\"],\"cons\":[\"Point négatif ou vigilance\"],\"rationale\":\"Justification concise de la note.\"}}].\n"
-            f"Catégories autorisées : Résultats & Guidance, Contrats & Carnet, FDA / Réglem., M&A & Stratégie, Communication, Gouvernance, Recommandations, Marché & Secteur.\n\n"
+            f"Catégories autorisées : Résultats & Guidance, Contrats & Carnet, FDA / Réglem., M&A & Stratégie, Macro & Géopol., Communication, Gouvernance, Recommandations, Marché & Secteur.\n\n"
             + "\n".join(lines)
         )
         body = json.dumps({
@@ -5491,7 +5649,7 @@ def _enrich_news_with_gemini_flash(name, items):
 
 
 def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price_now=None):
-    """Centre de gestion des news v4.11 : Zéro 0,00 • Filtre pertinence strict • Catalyseurs stratégiques + Critiques + Recos + Résultats + Communication."""
+    """Centre de gestion des news v4.12 : Zéro 0,00 • Filtre pertinence strict • Catalyseurs stratégiques + Critiques + Recos + Résultats + Communication."""
     # 1. Sources presse récente (90 jours) & SEC 8-K
     media_raw = []
     media_raw.extend(_fetch_yahoo_news(tk, max_items=6))
@@ -5512,11 +5670,14 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     # 4. Communications, Conférences, Investor Days, Capital Markets Days, Keynotes
     comm_items = _fetch_communication_events(name, ysym, sec_8k_items=sec_8k, max_items=6)
 
+    # 4b. Macro, Géopolitique & Enjeux Stratégiques affectant la société
+    macro_items = _fetch_macro_events(name, ysym, max_items=6)
+
     # 5. Déduplication presse générale + SEC 8-K (hors 7.01 déjà intégré dans Communication)
     all_raw = media_raw + [s for s in sec_8k if s.get("hint_cat") != "Communication"]
     all_raw.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
     deduped_media = []
-    existing_special_toks = [_title_tokens(x["title"]) for x in (rec_items + earn_items + comm_items)]
+    existing_special_toks = [_title_tokens(x["title"]) for x in (rec_items + earn_items + comm_items + macro_items)]
     for it in all_raw:
         if it.get("source") != "SEC 8-K":
             if not _is_relevant_to_stock(it.get("title", ""), it.get("summary", ""), name, ysym) or _is_junk_or_roundup(it.get("title", ""), it.get("summary", "")):
@@ -5578,14 +5739,14 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             "_toks": toks,
         })
 
-    # Enrichissement IA Gemini Flash optionnel sur Communication + Presse + Transcripts
-    enrich_pool = comm_items + [e for e in earn_items if e.get("item_type") == "earnings_transcript"] + deduped_media[:10]
+    # Enrichissement IA Gemini Flash optionnel sur Macro + Communication + Presse + Transcripts
+    enrich_pool = macro_items + comm_items + [e for e in earn_items if e.get("item_type") == "earnings_transcript"] + deduped_media[:10]
     _enrich_news_with_gemini_flash(name, enrich_pool)
     for it in deduped_media:
         it.pop("_toks", None)
 
-    # Fusion ordonnée + tag is_catalyst + filtre ultime anti-0,00
-    raw_combined = earn_items[:6] + rec_items[:12] + comm_items[:6] + deduped_media[:12]
+    # Fusion ordonnée + tags is_catalyst / is_bad_news / is_macro / is_highlight + filtre ultime anti-0,00
+    raw_combined = earn_items[:6] + rec_items[:12] + macro_items[:6] + comm_items[:6] + deduped_media[:12]
     combined = []
     for it in raw_combined:
         sc_f = _snap_01(float(it.get("score") or 0.0), -10.0, 10.0)
@@ -5595,15 +5756,28 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             else:
                 continue
         it["score"] = sc_f
+        it["is_scheduled_earnings"] = _is_scheduled_earnings(it.get("title", ""), it.get("summary", ""), it.get("category", ""), it.get("item_type", ""))
         it["is_catalyst"] = _is_catalyst_news(it.get("title", ""), it.get("summary", ""), it.get("category", ""), sc_f, it.get("item_type", ""))
+        it["is_bad_news"] = _is_bad_news(it.get("title", ""), it.get("summary", ""), it.get("category", ""), sc_f, it.get("item_type", ""))
+        it["is_macro"] = _is_macro_news(it.get("title", ""), it.get("summary", ""), it.get("category", ""), it.get("item_type", ""))
+        it["is_highlight"] = bool(
+            abs(sc_f) >= 3.0
+            or (it["is_catalyst"] and sc_f >= 2.5)
+            or (it["is_bad_news"] and sc_f <= -2.0)
+            or (it["is_macro"] and abs(sc_f) >= 2.0)
+        )
         combined.append(it)
     combined.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+    # Garantit au moins les 3 news les plus impactantes en "Marquantes" si le flux contient des news
+    if combined and sum(1 for x in combined if x.get("is_highlight")) < min(3, len(combined)):
+        for top_it in sorted(combined, key=lambda x: (abs(float(x["score"])), str(x.get("date") or "")), reverse=True)[:3]:
+            top_it["is_highlight"] = True
 
     now_dt = datetime.now(timezone.utc)
     weighted_sum = 0.0
     weight_total = 0.0
     pos_c = neu_c = neg_c = 0
-    rec_c = earn_c = comm_c = cat_c = crit_c = 0
+    rec_c = earn_c = comm_c = cat_c = bad_c = macro_c = hl_c = 0
     sources_used = []
 
     for it in combined:
@@ -5633,8 +5807,12 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             comm_c += 1
         if it.get("is_catalyst"):
             cat_c += 1
-        if abs(sc) >= 3.5:
-            crit_c += 1
+        if it.get("is_bad_news"):
+            bad_c += 1
+        if it.get("is_macro"):
+            macro_c += 1
+        if it.get("is_highlight"):
+            hl_c += 1
         if it["source"] not in sources_used and len(sources_used) < 6:
             sources_used.append(it["source"])
 
@@ -5645,7 +5823,7 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     return {
         "avg_score": avg_score,
         "score_10": score_10,
-        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "comm": comm_c, "catalysts": cat_c, "crit": crit_c, "total": len(combined)},
+        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "comm": comm_c, "catalysts": cat_c, "bad": bad_c, "macro": macro_c, "highlights": hl_c, "total": len(combined)},
         "sources": sources_used,
         "ai_mode": any(x.get("ai_scored") for x in combined),
         "top_catalyst": {"title": top_cat["title"], "score": top_cat["score"], "date": top_cat["date"], "category": top_cat["category"]} if top_cat else None,
