@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.0 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.1 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -404,6 +404,39 @@
     html.mobile-landscape-mode #stockModalPanel.landscape-reg-active .reg-landscape-side-extras {
       display: block !important;
     }
+    .quant-card {
+      background: linear-gradient(180deg, rgba(19, 25, 40, 0.96), rgba(13, 18, 32, 0.98));
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .quant-expand-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 85;
+      background: rgba(6, 10, 22, 0.94);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    }
+    .quant-expand-panel {
+      width: 100%;
+      max-width: 960px;
+      max-height: 92dvh;
+      overflow-y: auto;
+      background: #101626;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 22px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
     #toastBox {
       transition: all 0.25s ease;
     }
@@ -422,7 +455,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.0</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.1</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -670,6 +703,8 @@ const liveRegCache = {};
 let activeValMetric = "pe";
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
+let activeQuantInfo = null;
+let activeQuantExpand = null;
 let activeCharts = [];
 
 // ============================================================================
@@ -1955,27 +1990,67 @@ function buildPreviewAnalytics(item) {
   const shares_m = bbYears.map((_, i) => +(shStart * Math.pow(1 + annualRate / 100, i)).toFixed(1));
   const buyback_m = bbYears.map(() => isDilutive ? +(rng() * 15).toFixed(1) : +(150 + rng() * 900).toFixed(0));
 
-  const qYears = ["FY21","FY22","FY23","FY24","FY25"];
-  const baseRev = +(2200 + rng() * 14000).toFixed(0);
+  const qYears = ["FY16","FY17","FY18","FY19","FY20","FY21","FY22","FY23","FY24","FY25"];
+  const baseRev = +(1200 + rng() * 9000).toFixed(0);
   const gRev = item.profile.includes("Offensif") ? 0.16 : item.profile.includes("Polyvalent") ? 0.11 : 0.06;
   const qRev = qYears.map((_, i) => +(baseRev * Math.pow(1 + gRev + (rng() - 0.5) * 0.04, i)).toFixed(1));
-  const netMarginBase = item.profile.includes("Spéculatif") ? 0.09 : 0.21;
-  const qNi = qRev.map(r => +(r * (netMarginBase + (rng() - 0.45) * 0.05)).toFixed(1));
-  const fcfMarginBase = item.profile.includes("Spéculatif") ? 0.08 : 0.23;
-  const qFcf = qRev.map(r => +(r * (fcfMarginBase + (rng() - 0.45) * 0.05)).toFixed(1));
+  const gmBase = item.profile.includes("Logiciels") || item.sector.includes("Logiciels") ? 0.68 : item.profile.includes("Défensif") ? 0.48 : 0.42;
+  const qGm = qYears.map((_, i) => +Math.min(88, Math.max(12, (gmBase + i * 0.005 + (rng() - 0.5) * 0.04) * 100)).toFixed(1));
+  const omBase = item.profile.includes("Spéculatif") ? 0.12 : 0.24;
+  const qOm = qYears.map((_, i) => +Math.min(60, Math.max(3, (omBase + i * 0.004 + (rng() - 0.5) * 0.04) * 100)).toFixed(1));
+  const nmBase = omBase * 0.78;
+  const qNm = qYears.map((_, i) => +Math.min(48, Math.max(2, (nmBase + i * 0.003 + (rng() - 0.5) * 0.04) * 100)).toFixed(1));
+  const qNi = qRev.map((r, i) => +(r * (qNm[i] / 100)).toFixed(1));
+  const fcfMarginBase = item.profile.includes("Spéculatif") ? 0.09 : 0.22;
+  const qFcf = qRev.map((r, i) => +(r * (fcfMarginBase + (rng() - 0.42) * 0.06)).toFixed(1));
   const qFcfMargin = qRev.map((r, i) => r > 0 ? +((qFcf[i] / r) * 100).toFixed(1) : null);
-  const roicBase = item.profile.includes("Polyvalent") ? 22 : item.profile.includes("Offensif") ? 26 : 14;
-  const qRoic = qYears.map(() => +(roicBase + (rng() - 0.45) * 8).toFixed(1));
-  const ndBase = item.profile.includes("Défensif") ? 1.1 : item.profile.includes("Offensif") ? -0.6 : 0.4;
-  const qNdEbitda = qYears.map((_, i) => +(ndBase - i * 0.08 + (rng() - 0.5) * 0.35).toFixed(2));
+  const qShares = qYears.map((_, i) => +(shStart * Math.pow(1 + annualRate / 100, i - 6)).toFixed(1));
+  const qEps = qNi.map((ni, i) => qShares[i] > 0 ? +(ni / qShares[i]).toFixed(2) : null);
+  const roicBase = item.profile.includes("Polyvalent") ? 20 : item.profile.includes("Offensif") ? 24 : 13;
+  const qRoic = qYears.map((_, i) => +Math.max(2, roicBase + Math.sin(i * 0.6 + seed) * 4 + (rng() - 0.5) * 3).toFixed(1));
+  const qRoe = qRoic.map(v => +(v * (1.12 + rng() * 0.15)).toFixed(1));
+  const qRoce = qRoic.map(v => +(v * (1.03 + rng() * 0.10)).toFixed(1));
+  const qWacc = qYears.map((_, i) => +(7.8 + Math.sin(i * 0.5) * 0.9 + (rng() - 0.5) * 0.4).toFixed(1));
+  const qSpread = qRoic.map((v, i) => +(v - qWacc[i]).toFixed(1));
+  const qCapexOcf = qYears.map(() => +(18 + rng() * 24).toFixed(1));
+  const qSbcFcf = qYears.map(() => +(item.profile.includes("Offensif") ? 8 + rng() * 14 : 2 + rng() * 6).toFixed(1));
+  const qCash = qRev.map(r => +(r * (0.18 + rng() * 0.14)).toFixed(1));
+  const qDebt = qRev.map(r => +(r * (item.profile.includes("Offensif") ? 0.12 + rng() * 0.12 : 0.28 + rng() * 0.22)).toFixed(1));
+  const qNdEbitda = qYears.map((_, i) => {
+    const eb = Math.max(1, qRev[i] * (qOm[i] / 100) * 1.2);
+    return +((qDebt[i] - qCash[i]) / eb).toFixed(2);
+  });
+  const baseEmp = +(1.5 + rng() * 18).toFixed(1);
+  const qEmpK = qYears.map((_, i) => +(baseEmp * Math.pow(1 + gRev * 0.55, i)).toFixed(1));
+
+  const estYears = ["FY26e", "FY27e"];
+  const estRevM = [+(qRev[qRev.length - 1] * (1 + gRev)).toFixed(1), +(qRev[qRev.length - 1] * Math.pow(1 + gRev, 2)).toFixed(1)];
+  const estNiM = [+(qNi[qNi.length - 1] * (1 + gRev * 1.1)).toFixed(1), +(qNi[qNi.length - 1] * Math.pow(1 + gRev * 1.1, 2)).toFixed(1)];
+
   const calcPC = (arr) => {
-    const v0 = arr[0], v1 = arr[arr.length - 1];
-    if (!v0 || v0 <= 0 || !v1 || v1 <= 0) return [null, null];
-    return [+(((v1 - v0) / v0) * 100).toFixed(2), +((Math.pow(v1 / v0, 1 / (arr.length - 1)) - 1) * 100).toFixed(2)];
+    const pos = arr.map((v, idx) => [idx, v]).filter(([, v]) => v !== null && v > 0);
+    if (pos.length < 2) return [null, null];
+    const [i0, v0] = pos[0], [i1, v1] = pos[pos.length - 1];
+    return [+(((v1 - v0) / v0) * 100).toFixed(1), +((Math.pow(v1 / v0, 1 / Math.max(1, i1 - i0)) - 1) * 100).toFixed(1)];
+  };
+  const cagrWin = (arr, w) => {
+    const n = arr.length;
+    if (n <= w) return null;
+    const v0 = arr[n - 1 - w], v1 = arr[n - 1];
+    return (v0 > 0 && v1 > 0) ? +((Math.pow(v1 / v0, 1 / w) - 1) * 100).toFixed(2) : null;
   };
   const [revPerf, revCagr] = calcPC(qRev);
   const [niPerf, niCagr] = calcPC(qNi);
   const [fcfPerf, fcfCagr] = calcPC(qFcf);
+  const [shPerf, shCagr] = calcPC(qShares);
+  const [empPerf, empCagr] = calcPC(qEmpK);
+  const avg5 = a => +(a.slice(-5).reduce((s, x) => s + x, 0) / 5).toFixed(2);
+  const qKeyMetrics = {
+    ca_1y: cagrWin(qRev, 1), ca_5y: cagrWin(qRev, 5), ca_10y: cagrWin(qRev, 9), ca_future: +(gRev * 100).toFixed(2),
+    eps_1y: cagrWin(qEps, 1), eps_5y: cagrWin(qEps, 5), eps_10y: cagrWin(qEps, 9), eps_future: +(gRev * 110).toFixed(2),
+    gross_margin: qGm[qGm.length - 1], op_margin: qOm[qOm.length - 1], net_margin: qNm[qNm.length - 1],
+    roe_5y: avg5(qRoe), roic_5y: avg5(qRoic), roce_5y: avg5(qRoce)
+  };
 
   return {
     isPreview: true, reg_5y: mkReg(), reg_3y: mkReg(), reg_series: previewSeries,
@@ -1999,10 +2074,17 @@ function buildPreviewAnalytics(item) {
       };
     })(),
     quant: {
-      years: qYears, fin_currency: item.currency,
-      revenue_m: qRev, net_income_m: qNi, fcf_m: qFcf,
-      fcf_margin: qFcfMargin, roic: qRoic, net_debt_ebitda: qNdEbitda,
-      rev_perf: revPerf, rev_cagr: revCagr, ni_perf: niPerf, ni_cagr: niCagr, fcf_perf: fcfPerf, fcf_cagr: fcfCagr
+      years: qYears, fin_currency: item.currency, sources: ["Aperçu estimatif"],
+      revenue_m: qRev, net_income_m: qNi, fcf_m: qFcf, eps: qEps,
+      est_years: estYears, est_revenue_m: estRevM, est_net_income_m: estNiM,
+      gross_margin: qGm, op_margin: qOm, net_margin: qNm, fcf_margin: qFcfMargin,
+      roe: qRoe, roic: qRoic, roce: qRoce, wacc: qWacc, roic_minus_wacc: qSpread,
+      capex_ocf: qCapexOcf, sbc_fcf: qSbcFcf,
+      cash_m: qCash, debt_m: qDebt, net_debt_ebitda: qNdEbitda,
+      shares_m: qShares, employees_k: qEmpK,
+      rev_perf: revPerf, rev_cagr: revCagr, ni_perf: niPerf, ni_cagr: niCagr,
+      fcf_perf: fcfPerf, fcf_cagr: fcfCagr, shares_perf: shPerf, shares_cagr: shCagr,
+      emp_perf: empPerf, emp_cagr: empCagr, key_metrics: qKeyMetrics
     }
   };
 }
@@ -2015,6 +2097,30 @@ function buildPreviewAnalytics(item) {
 // ============================================================================
 // BAGGR-STYLE QUANTITATIVE BAR CHARTS (REVENUS, BÉNÉFICES, FCF, MARGE FCF, ROIC, DETTE/EBITDA)
 // ============================================================================
+const QUANT_HELP_TEXTS = {
+  key: "Synthèse des taux de croissance annualisés (CAGR 1A, 5A, 10A et prévisions analystes) du CA et de l'EPS, marges récentes et rentabilité moyenne sur 5 ans (ROE, ROIC, ROCE).",
+  rev: "Évolution annuelle du chiffre d'affaires. Les barres hachurées représentent les prévisions du consensus analystes.",
+  ni: "Évolution annuelle des bénéfices nets (part du groupe). Les barres hachurées correspondent aux estimations du consensus.",
+  fcf: "Flux de trésorerie disponible après investissements (Operating Cash Flow − CapEx). C'est le cash réel distribuable aux actionnaires.",
+  margins: "Marge brute (pouvoir de prix), marge opérationnelle (efficacité métier) et marge nette (rentabilité finale après impôts).",
+  returns: "ROE (rendement des capitaux propres), ROIC (rendement du capital investi = NOPAT / Capital investi) et ROCE (EBIT / Capitaux employés).",
+  roic_wacc: "Compare le rendement du capital investi (ROIC, barres vertes) au coût moyen pondéré du capital (WACC, barres corail vers le bas). Un spread ROIC − WACC positif (courbe bleue) prouve une création de valeur réelle.",
+  cap_disc: "CAPEX/OCF mesure l'intensité capitalistique (plus c'est bas, plus le modèle est « asset-light »). SBC/FCF mesure le poids de la rémunération en actions par rapport au Free Cash Flow.",
+  cash_debt: "Trésorerie disponible (barres vertes) face à la Dette totale (barres corail), avec le ratio de levier Dette nette / EBITDA (courbe bleue, < 0 = cash net).",
+  shares: "Nombre moyen pondéré d'actions diluées en circulation (en millions). Une baisse (vert) traduit des rachats d'actions relutifs ; une hausse (corail) traduit une dilution.",
+  emp: "Évolution de l'effectif total (en milliers de salariés). Un chiffre d'affaires qui croît plus vite que les effectifs révèle un fort levier opérationnel."
+};
+
+function toggleQuantInfo(cardId) {
+  activeQuantInfo = (activeQuantInfo === cardId) ? null : cardId;
+  renderStockModal();
+}
+
+function toggleQuantExpand(cardId) {
+  activeQuantExpand = (activeQuantExpand === cardId) ? null : cardId;
+  renderStockModal();
+}
+
 function fmtCompactMoneyM(valM) {
   if (valM === null || valM === undefined || isNaN(valM)) return "";
   const abs = Math.abs(valM);
@@ -2028,6 +2134,35 @@ function fmtCompactMoneyM(valM) {
   return sign + abs.toFixed(dec).replace(".", ",") + " M";
 }
 
+function fmtShortNum(valM) {
+  if (valM === null || valM === undefined || isNaN(valM)) return "";
+  const abs = Math.abs(valM);
+  const sign = valM < 0 ? "-" : "";
+  if (abs >= 1000) {
+    const bn = abs / 1000;
+    return sign + bn.toFixed(bn >= 100 ? 0 : 1).replace(".", ",");
+  }
+  return sign + abs.toFixed(abs >= 100 ? 0 : 1).replace(".", ",");
+}
+
+function createDiagonalHatchPattern(baseColor, bgRgba = "rgba(15, 23, 42, 0.25)") {
+  const pCanvas = document.createElement("canvas");
+  pCanvas.width = 10;
+  pCanvas.height = 10;
+  const pctx = pCanvas.getContext("2d");
+  pctx.fillStyle = bgRgba;
+  pctx.fillRect(0, 0, 10, 10);
+  pctx.strokeStyle = baseColor;
+  pctx.lineWidth = 3.2;
+  pctx.beginPath();
+  pctx.moveTo(-2, 10);
+  pctx.lineTo(10, -2);
+  pctx.moveTo(0, 12);
+  pctx.lineTo(12, 0);
+  pctx.stroke();
+  return pctx.createPattern(pCanvas, "repeat");
+}
+
 function makeBarValuePlugin(fmtFn) {
   return {
     id: "barValueLabels",
@@ -2036,7 +2171,7 @@ function makeBarValuePlugin(fmtFn) {
       const meta = chart.getDatasetMeta(0);
       if (!meta || !meta.data) return;
       ctx.save();
-      ctx.font = "700 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#E2E8F0";
       const data = chart.data.datasets[0].data || [];
@@ -2044,7 +2179,7 @@ function makeBarValuePlugin(fmtFn) {
         const val = data[i];
         if (val === null || val === undefined || isNaN(val)) return;
         const label = fmtFn(val);
-        const yPos = val >= 0 ? bar.y - 6 : bar.y + 13;
+        const yPos = val >= 0 ? bar.y - 5 : bar.y + 12;
         ctx.fillText(label, bar.x, yPos);
       });
       ctx.restore();
@@ -2052,14 +2187,41 @@ function makeBarValuePlugin(fmtFn) {
   };
 }
 
+function makeMultiLineLabelPlugin(fmtFn) {
+  return {
+    id: "multiLineLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      const nPts = (chart.data.labels || []).length;
+      const step = nPts > 9 ? 2 : 1;
+      chart.data.datasets.forEach((ds, dsIdx) => {
+        const meta = chart.getDatasetMeta(dsIdx);
+        if (!meta || meta.hidden || !meta.data) return;
+        ctx.fillStyle = "#E2E8F0";
+        meta.data.forEach((pt, i) => {
+          const val = ds.data[i];
+          if (val === null || val === undefined || isNaN(val)) return;
+          if (step > 1 && i !== 0 && i !== nPts - 1 && i % step !== 0) return;
+          const yOff = dsIdx === 0 ? -8 : dsIdx === 1 ? -7 : 13;
+          ctx.fillText(fmtFn(val), pt.x, pt.y + yOff);
+        });
+      });
+      ctx.restore();
+    }
+  };
+}
+
 function makeBarGradient(ctx, topColor, bottomColor) {
-  const g = ctx.createLinearGradient(0, 0, 0, 170);
+  const g = ctx.createLinearGradient(0, 0, 0, 180);
   g.addColorStop(0, topColor);
   g.addColorStop(1, bottomColor);
   return g;
 }
 
-function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot) {
+function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot, estCount = 0) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
@@ -2067,32 +2229,29 @@ function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot)
   const valid = values.filter(v => v !== null && v !== undefined && !isNaN(v));
   if (!valid.length) return;
 
-  let fmtLabel = (v) => fmtCompactMoneyM(v);
-  let fmtTick = (v) => fmtCompactMoneyM(v);
+  const isBillionScale = mode === "money" && Math.max(...valid.map(Math.abs)) >= 1000;
+  let fmtLabel = (v) => isBillionScale ? (v / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1).replace(".", ",") : Number(v).toFixed(Math.abs(v) >= 100 ? 0 : 1).replace(".", ",");
+  let fmtTooltip = (v) => fmtCompactMoneyM(v);
   if (mode === "pct") {
-    fmtLabel = (v) => v.toFixed(1).replace(".", ",") + "%";
-    fmtTick = (v) => v + "%";
-  } else if (mode === "ratio") {
-    fmtLabel = (v) => v.toFixed(2).replace(".", ",") + "x";
-    fmtTick = (v) => v + "x";
+    fmtLabel = (v) => Number(v).toFixed(1).replace(".", ",") + "%";
+    fmtTooltip = fmtLabel;
+  } else if (mode === "shares") {
+    fmtLabel = (v) => Number(v).toFixed(Math.abs(v) >= 100 ? 0 : 1).replace(".", ",");
+    fmtTooltip = (v) => Number(v).toFixed(1).replace(".", ",") + " M actions";
+  } else if (mode === "emp") {
+    fmtLabel = (v) => Number(v).toFixed(1).replace(".", ",");
+    fmtTooltip = (v) => Number(v).toFixed(2).replace(".", ",") + " k employés";
   }
 
-  let bgColors;
-  if (mode === "debt") {
-    fmtLabel = (v) => v.toFixed(2).replace(".", ",") + "x";
-    fmtTick = (v) => v + "x";
-    bgColors = values.map(v => {
-      if (v === null || v === undefined) return "rgba(100,116,139,0.4)";
-      if (v < 0) return makeBarGradient(ctx, "#34D399", "#059669");   // Cash net -> emerald
-      if (v <= 1.5) return makeBarGradient(ctx, "#38BDF8", "#0284C7"); // Sain -> sky
-      if (v <= 3.0) return makeBarGradient(ctx, "#FBBF24", "#D97706"); // Modéré -> amber
-      return makeBarGradient(ctx, "#FB7185", "#BE123C");               // Élevé -> rose
-    });
-  } else {
-    const posGrad = makeBarGradient(ctx, colorTop, colorBot);
-    const negGrad = makeBarGradient(ctx, "#FB7185", "#BE123C");
-    bgColors = values.map(v => (v !== null && v < 0) ? negGrad : posGrad);
-  }
+  const posGrad = makeBarGradient(ctx, colorTop, colorBot);
+  const negGrad = makeBarGradient(ctx, "#E8786E", "#B84A42");
+  const hatchPat = estCount > 0 ? createDiagonalHatchPattern(colorTop, "rgba(15, 23, 42, 0.30)") : null;
+  const histCutoff = values.length - estCount;
+
+  const bgColors = values.map((v, idx) => {
+    if (estCount > 0 && idx >= histCutoff && hatchPat) return hatchPat;
+    return (v !== null && v < 0) ? negGrad : posGrad;
+  });
 
   const maxV = Math.max(...valid, 0);
   const minV = Math.min(...valid, 0);
@@ -2105,9 +2264,9 @@ function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot)
       datasets: [{
         data: values,
         backgroundColor: bgColors,
-        borderRadius: 6,
+        borderRadius: 5,
         borderSkipped: false,
-        maxBarThickness: 36
+        maxBarThickness: 32
       }]
     },
     plugins: [makeBarValuePlugin(fmtLabel)],
@@ -2117,15 +2276,63 @@ function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot)
       layout: { padding: { top: 20, bottom: 2, left: 2, right: 2 } },
       plugins: {
         legend: { display: false },
-        tooltip: { callbacks: { label: c => fmtLabel(c.raw) } }
+        tooltip: { callbacks: { label: c => fmtTooltip(c.raw) } }
       },
       scales: {
-        x: { ticks: { color: "#94A3B8", font: { size: 10, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" }, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 }, grid: { display: false }, border: { display: false } },
         y: {
-          suggestedMax: maxV + span * 0.16,
-          suggestedMin: minV < 0 ? minV - span * 0.14 : 0,
-          ticks: { color: "#64748B", font: { size: 9 }, maxTicksLimit: 4, callback: fmtTick },
-          grid: { color: "rgba(148,163,184,0.10)" },
+          display: false,
+          suggestedMax: maxV + span * 0.18,
+          suggestedMin: minV < 0 ? minV - span * 0.20 : 0
+        }
+      }
+    }
+  }));
+}
+
+function renderQuantMultiLineChart(canvasId, labels, seriesList) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const activeSeries = seriesList.filter(s => Array.isArray(s.data) && s.data.some(v => v !== null && v !== undefined && isFinite(v)));
+  if (!activeSeries.length) return;
+  const allVals = activeSeries.flatMap(s => s.data.filter(v => v !== null && v !== undefined && isFinite(v)));
+  const maxV = Math.max(...allVals), minV = Math.min(...allVals);
+  const span = Math.max(maxV - minV, 4);
+
+  activeCharts.push(new Chart(canvas, {
+    type: "line",
+    data: {
+      labels,
+      datasets: activeSeries.map(s => ({
+        label: s.label,
+        data: s.data,
+        borderColor: s.color,
+        backgroundColor: s.color,
+        borderWidth: 2.2,
+        pointRadius: 2.8,
+        pointHoverRadius: 4.5,
+        tension: 0.32,
+        spanGaps: true
+      }))
+    },
+    plugins: [makeMultiLineLabelPlugin(v => Math.round(v) + "%")],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 18, bottom: 6, left: 6, right: 8 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => `${c.dataset.label} : ${Number(c.raw).toFixed(1).replace(".", ",")}%` } }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" }, maxRotation: 0 }, grid: { display: false }, border: { color: "rgba(148,163,184,0.14)" } },
+        y: {
+          display: true,
+          suggestedMax: maxV + span * 0.22,
+          suggestedMin: minV - span * 0.18,
+          ticks: { display: false },
+          grid: { color: "rgba(148,163,184,0.08)" },
           border: { display: false }
         }
       }
@@ -2133,14 +2340,170 @@ function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot)
   }));
 }
 
+function renderQuantRoicWaccChart(canvasId, labels, roicArr, waccArr, spreadArr) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const waccNeg = (waccArr || []).map(v => (v !== null && v !== undefined && isFinite(v)) ? -Math.abs(v) : null);
+  const validPos = (roicArr || []).filter(v => v !== null && isFinite(v));
+  const validNeg = waccNeg.filter(v => v !== null && isFinite(v));
+  if (!validPos.length && !validNeg.length) return;
+
+  const maxV = Math.max(...validPos, 10);
+  const minV = Math.min(...validNeg, -8);
+
+  const roicWaccPlugin = {
+    id: "roicWaccLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      // ROIC bars (dataset 0)
+      const m0 = chart.getDatasetMeta(0);
+      if (m0 && m0.data) {
+        ctx.fillStyle = "#E2E8F0";
+        m0.data.forEach((b, i) => {
+          const v = roicArr[i];
+          if (v !== null && v !== undefined && isFinite(v)) {
+            ctx.fillText(Math.round(v) + "%", b.x, v >= 0 ? b.y - 5 : b.y + 11);
+          }
+        });
+      }
+      // WACC negative bars (dataset 1 -> display positive %)
+      const m1 = chart.getDatasetMeta(1);
+      if (m1 && m1.data) {
+        ctx.fillStyle = "#FCA5A5";
+        m1.data.forEach((b, i) => {
+          const v = waccArr[i];
+          if (v !== null && v !== undefined && isFinite(v)) {
+            ctx.fillText(Math.round(v) + "%", b.x, b.y + 11);
+          }
+        });
+      }
+      ctx.restore();
+    }
+  };
+
+  activeCharts.push(new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        { label: "ROIC %", data: roicArr, backgroundColor: "#34D399", borderRadius: 4, maxBarThickness: 18, order: 2 },
+        { label: "WACC %", data: waccNeg, backgroundColor: "#E8786E", borderRadius: 4, maxBarThickness: 18, order: 2 },
+        { type: "line", label: "ROIC - WACC %", data: spreadArr, borderColor: "#5B8DEF", backgroundColor: "#5B8DEF", borderWidth: 2, pointRadius: 2.5, tension: 0.3, spanGaps: true, order: 1 }
+      ]
+    },
+    plugins: [roicWaccPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 18, bottom: 14, left: 2, right: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: c => {
+              const v = c.dataset.label === "WACC %" ? Math.abs(c.raw) : c.raw;
+              return `${c.dataset.label} : ${Number(v).toFixed(1).replace(".", ",")}%`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        y: { display: false, suggestedMax: maxV * 1.22, suggestedMin: minV * 1.35 }
+      }
+    }
+  }));
+}
+
+function renderQuantCashDebtChart(canvasId, labels, cashArr, debtArr, ndEbitdaArr) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const allMoney = [...(cashArr || []), ...(debtArr || [])].filter(v => v !== null && isFinite(v));
+  const allNd = (ndEbitdaArr || []).filter(v => v !== null && isFinite(v));
+  if (!allMoney.length && !allNd.length) return;
+  const isBn = allMoney.length && Math.max(...allMoney.map(Math.abs)) >= 1000;
+  const fmtM = v => isBn ? (v / 1000).toFixed(1).replace(".", ",") : Number(v).toFixed(0);
+
+  const cashDebtPlugin = {
+    id: "cashDebtLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      // Net Debt/EBITDA line labels (dataset 2)
+      const m2 = chart.getDatasetMeta(2);
+      if (m2 && m2.data) {
+        ctx.fillStyle = "#93C5FD";
+        m2.data.forEach((pt, i) => {
+          const v = ndEbitdaArr[i];
+          if (v !== null && v !== undefined && isFinite(v)) {
+            ctx.fillText(Number(v).toFixed(1).replace(".", ","), pt.x, pt.y - 7);
+          }
+        });
+      }
+      ctx.restore();
+    }
+  };
+
+  activeCharts.push(new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        { label: "Trésorerie", data: cashArr, backgroundColor: "#34D399", borderRadius: 4, maxBarThickness: 16, yAxisID: "y", order: 2 },
+        { label: "Dette totale", data: debtArr, backgroundColor: "#E8786E", borderRadius: 4, maxBarThickness: 16, yAxisID: "y", order: 2 },
+        { type: "line", label: "Dette nette/EBITDA", data: ndEbitdaArr, borderColor: "#5B8DEF", backgroundColor: "#5B8DEF", borderWidth: 2, pointRadius: 2.5, tension: 0.3, spanGaps: true, yAxisID: "y1", order: 1 }
+      ]
+    },
+    plugins: [cashDebtPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 18, bottom: 2, left: 2, right: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: c => c.dataset.yAxisID === "y1"
+              ? `${c.dataset.label} : ${Number(c.raw).toFixed(2).replace(".", ",")}x`
+              : `${c.dataset.label} : ${fmtCompactMoneyM(c.raw)}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: "#94A3B8", font: { size: 9.5, weight: "600" } }, grid: { display: false }, border: { display: false } },
+        y: { display: false, beginAtZero: true },
+        y1: { display: false }
+      }
+    }
+  }));
+}
+
 function quantPill(label, val, suffix = "%", invertColor = false) {
   if (val === null || val === undefined || isNaN(val)) {
-    return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400">${label} : N/A</span>`;
+    return `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800/90 text-slate-400 border border-slate-700/60">${label} : N/A</span>`;
   }
-  const good = invertColor ? val <= 1.5 : val >= 0;
-  const cls = good ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" : "bg-rose-500/20 text-rose-300 border border-rose-500/30";
+  const good = invertColor ? val <= 0 : val >= 0;
+  const cls = good ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" : "bg-rose-500/15 text-rose-300 border border-rose-500/30";
   const sign = (!invertColor && val > 0) ? "+" : "";
-  return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${cls}">${label} : ${sign}${val.toFixed(1).replace(".", ",")}${suffix}</span>`;
+  return `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${cls}">${label} : ${sign}${Number(val).toFixed(1).replace(".", ",")}${suffix}</span>`;
+}
+
+function quantColorPill(label, valStr, tone = "blue") {
+  const tones = {
+    blue: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+    gold: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    coral: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+    green: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    slate: "bg-slate-800/90 text-slate-300 border-slate-700/70"
+  };
+  return `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${tones[tone] || tones.slate}">${label}: ${valStr}</span>`;
 }
 
 function avgValid(arr) {
@@ -2156,6 +2519,67 @@ function deltaValid(arr) {
   return v.length >= 2 ? +(v[v.length - 1] - v[0]).toFixed(1) : null;
 }
 
+function normalizeQuantForDisplay(item, analytics) {
+  const q = (analytics && analytics.quant) || {};
+  const bb = (analytics && analytics.buybacks) || {};
+  const cons = getConsensusData(item, analytics);
+  const yrs = Array.isArray(q.years) ? q.years : [];
+  const km = q.key_metrics || {};
+
+  // Rétro-compatibilité propre avec market_data.json v3.x (avant le 1er run update_data.py v4.1)
+  const sharesM = Array.isArray(q.shares_m) && q.shares_m.some(v => v !== null) ? q.shares_m : (Array.isArray(bb.shares_m) ? bb.shares_m : []);
+  const sharesYrs = Array.isArray(q.shares_m) && q.shares_m.some(v => v !== null) ? yrs : (Array.isArray(bb.years) ? bb.years.map(y => String(y).startsWith("FY") ? y : "FY" + String(y).slice(-2)) : yrs);
+  const netMgn = Array.isArray(q.net_margin) ? q.net_margin : (yrs.map((_, i) => (q.revenue_m && q.revenue_m[i] > 0 && q.net_income_m && q.net_income_m[i] != null) ? +((q.net_income_m[i] / q.revenue_m[i]) * 100).toFixed(1) : null));
+  const hasDeepV41 = Array.isArray(q.gross_margin) || Array.isArray(q.wacc) || Array.isArray(q.cash_m) || !!q.key_metrics;
+
+  const last = arr => lastValid(arr || []);
+  const avg5 = arr => avgValid((arr || []).slice(-5));
+
+  return {
+    ...q,
+    years: yrs,
+    fin_currency: q.fin_currency || item.currency,
+    sources: Array.isArray(q.sources) && q.sources.length ? q.sources : [analytics.isPreview ? "Aperçu estimatif" : "Yahoo Finance"],
+    est_years: Array.isArray(q.est_years) ? q.est_years : [],
+    est_revenue_m: Array.isArray(q.est_revenue_m) ? q.est_revenue_m : [],
+    est_net_income_m: Array.isArray(q.est_net_income_m) ? q.est_net_income_m : [],
+    gross_margin: Array.isArray(q.gross_margin) ? q.gross_margin : [],
+    op_margin: Array.isArray(q.op_margin) ? q.op_margin : [],
+    net_margin: netMgn,
+    roe: Array.isArray(q.roe) ? q.roe : [],
+    roic: Array.isArray(q.roic) ? q.roic : [],
+    roce: Array.isArray(q.roce) ? q.roce : [],
+    wacc: Array.isArray(q.wacc) ? q.wacc : [],
+    roic_minus_wacc: Array.isArray(q.roic_minus_wacc) ? q.roic_minus_wacc : [],
+    capex_ocf: Array.isArray(q.capex_ocf) ? q.capex_ocf : [],
+    sbc_fcf: Array.isArray(q.sbc_fcf) ? q.sbc_fcf : [],
+    cash_m: Array.isArray(q.cash_m) ? q.cash_m : [],
+    debt_m: Array.isArray(q.debt_m) ? q.debt_m : [],
+    net_debt_ebitda: Array.isArray(q.net_debt_ebitda) ? q.net_debt_ebitda : [],
+    shares_m: sharesM,
+    shares_years: sharesYrs,
+    shares_perf: q.shares_perf !== undefined ? q.shares_perf : bb.total_change_pct,
+    shares_cagr: q.shares_cagr !== undefined ? q.shares_cagr : bb.annual_rate_pct,
+    employees_k: Array.isArray(q.employees_k) ? q.employees_k : [],
+    hasDeepV41,
+    key_metrics: {
+      ca_1y: km.ca_1y ?? null,
+      ca_5y: km.ca_5y ?? q.rev_cagr ?? null,
+      ca_10y: km.ca_10y ?? null,
+      ca_future: km.ca_future ?? null,
+      eps_1y: km.eps_1y ?? null,
+      eps_5y: km.eps_5y ?? (analytics.fair_value_data ? analytics.fair_value_data.eps_cagr : null),
+      eps_10y: km.eps_10y ?? null,
+      eps_future: km.eps_future ?? (cons && cons.growth_pct && cons.growth_pct[1] != null ? cons.growth_pct[1] : null),
+      gross_margin: km.gross_margin ?? last(q.gross_margin),
+      op_margin: km.op_margin ?? last(q.op_margin),
+      net_margin: km.net_margin ?? last(netMgn),
+      roe_5y: km.roe_5y ?? avg5(q.roe),
+      roic_5y: km.roic_5y ?? avg5(q.roic),
+      roce_5y: km.roce_5y ?? avg5(q.roce)
+    }
+  };
+}
 
 // ============================================================================
 // PAYS (DRAPEAU) & CAPITALISATION + DROITE HIBOO v3.4 (LIGHT MODE, 3 TOGGLES, 25 ANS)
@@ -4029,6 +4453,8 @@ function openStockModal(source, ticker) {
   activeRegFullscreen = false;
   activeShowQualityInfo = false;
   activeShowPotentialInfo = false;
+  activeQuantInfo = null;
+  activeQuantExpand = null;
   const savedStart = (state.regStarts || {})[ticker];
   if (savedStart) {
     activeRegHorizon = "custom";
@@ -4054,7 +4480,7 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "regression" || activeModalTab === "buybacks");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "buybacks");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
   }
   const { source, ticker } = activeModalStock;
@@ -4069,102 +4495,220 @@ function renderStockModal() {
 
   let bodyHtml = "";
   if (activeModalTab === "quant") {
-    const q = analytics.quant || {};
-    const finCurr = q.fin_currency || item.currency;
-    const fcfMAvg = avgValid(q.fcf_margin), fcfMDelta = deltaValid(q.fcf_margin);
-    const roicAvg = avgValid(q.roic), roicLast = lastValid(q.roic);
-    const ndLast = lastValid(q.net_debt_ebitda), ndAvg = avgValid(q.net_debt_ebitda);
-    const ndBadge = ndLast === null ? { txt: "N/A", cls: "bg-slate-800 text-slate-400" }
-      : ndLast < 0 ? { txt: "Bilan : Cash net ✅", cls: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" }
-      : ndLast <= 1.5 ? { txt: "Bilan : Sain ✅", cls: "bg-sky-500/20 text-sky-300 border border-sky-500/30" }
-      : ndLast <= 3.0 ? { txt: "Bilan : Modéré ⚠️", cls: "bg-amber-500/20 text-amber-300 border border-amber-500/30" }
-      : { txt: "Bilan : Endetté 🔴", cls: "bg-rose-500/20 text-rose-300 border border-rose-500/30" };
+    const q = normalizeQuantForDisplay(item, analytics);
+    const finCurr = q.fin_currency;
+    const km = q.key_metrics;
 
-    bodyHtml = `
-      ${analytics.quantIsPreview && !analytics.isPreview ? `
-        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
-          ⏳ <b>Aperçu quantitatif</b> — Relancez le workflow GitHub Actions avec <code>update_data.py v3.2</code> pour charger les historiques annuels réels (Revenus, Bénéfices, FCF, Marge FCF, ROIC, Dette/EBITDA).
+    const fmtKmPct = (v, thresholds = [15, 8]) => {
+      if (v === null || v === undefined || !isFinite(v)) return `<span class="text-slate-500 font-semibold">—</span>`;
+      const cls = v >= thresholds[0] ? "text-emerald-400" : v >= thresholds[1] ? "text-amber-300" : "text-rose-400";
+      return `<span class="font-extrabold ${cls}">${Number(v).toFixed(2).replace(".", ",")}%</span>`;
+    };
+    const fmtPct1 = v => (v !== null && v !== undefined && isFinite(v)) ? Number(v).toFixed(1).replace(".", ",") + "%" : "—";
+
+    const cardHead = (id, title, sub = "") => `
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-sm font-extrabold text-white tracking-tight truncate">${title}</span>
+          <button type="button" onclick="toggleQuantInfo('${id}')" title="Définition" class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[9.5px] font-bold flex items-center justify-center border border-slate-700 shrink-0">?</button>
+          ${sub ? `<span class="text-[9.5px] text-slate-500 font-mono shrink-0">${sub}</span>` : ""}
         </div>
-      ` : ""}
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <!-- 1. REVENUS -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">Revenus</span>
-            <span class="text-[10px] text-slate-400 font-mono">${finCurr}</span>
+        <button type="button" onclick="toggleQuantExpand('${id}')" title="${activeQuantExpand === id ? 'Réduire' : 'Agrandir'}" class="w-6 h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white text-xs flex items-center justify-center border border-slate-700/70 shrink-0">${activeQuantExpand === id ? '✕' : '⤢'}</button>
+      </div>
+      ${activeQuantInfo === id ? `<div class="text-[10px] text-slate-300 bg-slate-900/95 border border-slate-700/80 rounded-xl px-2.5 py-1.5 leading-snug">${QUANT_HELP_TEXTS[id] || ""}</div>` : ""}
+    `;
+
+    const lastGm = lastValid(q.gross_margin), lastOm = lastValid(q.op_margin), lastNm = lastValid(q.net_margin);
+    const lastRoe = lastValid(q.roe), lastRoic = lastValid(q.roic), lastRoce = lastValid(q.roce);
+    const lastWacc = lastValid(q.wacc), lastSpread = lastValid(q.roic_minus_wacc);
+    const lastCapOcf = lastValid(q.capex_ocf), lastSbcFcf = lastValid(q.sbc_fcf);
+    const lastCash = lastValid(q.cash_m), lastDebt = lastValid(q.debt_m), lastNdEb = lastValid(q.net_debt_ebitda);
+    const hasMargins = q.gross_margin.some(v => v !== null) || q.op_margin.some(v => v !== null) || q.net_margin.some(v => v !== null);
+    const hasReturns = q.roe.some(v => v !== null) || q.roic.some(v => v !== null) || q.roce.some(v => v !== null);
+    const hasWacc = q.wacc.some(v => v !== null) && q.roic.some(v => v !== null);
+    const hasCapDisc = q.capex_ocf.some(v => v !== null) || q.sbc_fcf.some(v => v !== null);
+    const hasCashDebt = q.cash_m.some(v => v !== null) || q.debt_m.some(v => v !== null) || q.net_debt_ebitda.some(v => v !== null);
+    const hasShares = q.shares_m.some(v => v !== null && v > 0);
+    const validEmps = q.employees_k.filter(v => v !== null && v > 0);
+    const hasEmpChart = validEmps.length >= 2;
+    const lastEmpK = lastValid(q.employees_k);
+    const lastRevM = lastValid(q.revenue_m);
+
+    const buildCardContent = (id, isExpanded = false) => {
+      const hCls = isExpanded ? "h-[52vh] min-h-[280px]" : "h-48";
+      const cid = (base) => isExpanded ? `${base}Exp` : base;
+
+      if (id === "key") {
+        return `
+          ${cardHead("key", "Métriques clés")}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3 text-xs pt-1">
+            <div class="space-y-1.5">
+              <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">Chiffre d'affaires</div>
+              <div class="flex justify-between"><span class="text-slate-300">CA 1A</span>${fmtKmPct(km.ca_1y, [12, 5])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">CA 5A</span>${fmtKmPct(km.ca_5y, [12, 5])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">CA 10A</span>${fmtKmPct(km.ca_10y, [10, 5])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">Futur CA</span>${fmtKmPct(km.ca_future, [12, 5])}</div>
+            </div>
+            <div class="space-y-1.5">
+              <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">EPS (BNPA)</div>
+              <div class="flex justify-between"><span class="text-slate-300">EPS 1A</span>${fmtKmPct(km.eps_1y, [15, 6])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">EPS 5A</span>${fmtKmPct(km.eps_5y, [15, 6])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">EPS 10A</span>${fmtKmPct(km.eps_10y, [12, 6])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">Futur EPS</span>${fmtKmPct(km.eps_future, [15, 6])}</div>
+            </div>
+            <div class="space-y-1.5 pt-1">
+              <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">Marges (Dernier FY)</div>
+              <div class="flex justify-between"><span class="text-slate-300">Marge brute</span>${fmtKmPct(km.gross_margin, [45, 25])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">Marge opé.</span>${fmtKmPct(km.op_margin, [20, 10])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">Marge nette</span>${fmtKmPct(km.net_margin, [15, 8])}</div>
+            </div>
+            <div class="space-y-1.5 pt-1">
+              <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">Rentabilité (Moy. 5A)</div>
+              <div class="flex justify-between"><span class="text-slate-300">ROE 5A</span>${fmtKmPct(km.roe_5y, [18, 10])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">ROIC 5A</span>${fmtKmPct(km.roic_5y, [15, 9])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">ROCE 5A</span>${fmtKmPct(km.roce_5y, [15, 9])}</div>
+            </div>
           </div>
-          <div class="h-44"><canvas id="qChartRev"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+        `;
+      }
+      if (id === "rev") {
+        return `
+          ${cardHead("rev", "Chiffre d'affaires", finCurr + (q.est_revenue_m.length ? " + est." : ""))}
+          <div class="${hCls}"><canvas id="${cid('qChartRev')}"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
             ${quantPill("Perf", q.rev_perf)}
             ${quantPill("CAGR", q.rev_cagr)}
           </div>
-        </div>
-
-        <!-- 2. BÉNÉFICES NETS -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">Bénéfices nets</span>
-            <span class="text-[10px] text-slate-400 font-mono">${finCurr}</span>
-          </div>
-          <div class="h-44"><canvas id="qChartNi"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+        `;
+      }
+      if (id === "ni") {
+        return `
+          ${cardHead("ni", "Bénéfices nets", finCurr + (q.est_net_income_m.some(v => v !== null) ? " + est." : ""))}
+          <div class="${hCls}"><canvas id="${cid('qChartNi')}"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
             ${quantPill("Perf", q.ni_perf)}
             ${quantPill("CAGR", q.ni_cagr)}
           </div>
-        </div>
-
-        <!-- 3. FREE CASH FLOW -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">Free Cash Flow</span>
-            <span class="text-[10px] text-slate-400 font-mono">${finCurr}</span>
-          </div>
-          <div class="h-44"><canvas id="qChartFcf"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+        `;
+      }
+      if (id === "fcf") {
+        return `
+          ${cardHead("fcf", "Free Cash Flow", finCurr)}
+          <div class="${hCls}"><canvas id="${cid('qChartFcf')}"></canvas></div>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
             ${quantPill("Perf", q.fcf_perf)}
             ${quantPill("CAGR", q.fcf_cagr)}
           </div>
-        </div>
+        `;
+      }
+      if (id === "margins") {
+        return `
+          ${cardHead("margins", "Marges")}
+          ${hasMargins ? `<div class="${hCls}"><canvas id="${cid('qChartMargins')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Données détaillées après MAJ bot v4.1</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("Marge brute", fmtPct1(lastGm), "blue")}
+            ${quantColorPill("Marge opé.", fmtPct1(lastOm), "gold")}
+            ${quantColorPill("Marge nette", fmtPct1(lastNm), "coral")}
+          </div>
+        `;
+      }
+      if (id === "returns") {
+        return `
+          ${cardHead("returns", "Retours sur capitaux")}
+          ${hasReturns ? `<div class="${hCls}"><canvas id="${cid('qChartReturns')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Données détaillées après MAJ bot v4.1</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("ROE", fmtPct1(lastRoe), "blue")}
+            ${quantColorPill("ROIC", fmtPct1(lastRoic), "gold")}
+            ${quantColorPill("ROCE", fmtPct1(lastRoce), "coral")}
+          </div>
+        `;
+      }
+      if (id === "roic_wacc") {
+        return `
+          ${cardHead("roic_wacc", "ROIC vs WACC")}
+          ${hasWacc ? `<div class="${hCls}"><canvas id="${cid('qChartRoicWacc')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Calculé automatiquement au prochain run v4.1</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("ROIC %", fmtPct1(lastRoic), "green")}
+            ${quantColorPill("WACC %", fmtPct1(lastWacc), "coral")}
+            ${quantColorPill("ROIC - WACC %", lastSpread !== null ? (lastSpread > 0 ? "+" : "") + fmtPct1(lastSpread) : "—", "blue")}
+          </div>
+        `;
+      }
+      if (id === "cap_disc") {
+        return `
+          ${cardHead("cap_disc", "CAPEX & SBC")}
+          ${hasCapDisc ? `<div class="${hCls}"><canvas id="${cid('qChartCapDisc')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">CAPEX/OCF & SBC/FCF disponibles au prochain run v4.1</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("CAPEX/OCF", fmtPct1(lastCapOcf), "blue")}
+            ${quantColorPill("SBC/FCF", fmtPct1(lastSbcFcf), "coral")}
+          </div>
+        `;
+      }
+      if (id === "cash_debt") {
+        return `
+          ${cardHead("cash_debt", "Cash & Dette", finCurr)}
+          ${hasCashDebt ? `<div class="${hCls}"><canvas id="${cid('qChartCashDebt')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Trésorerie & Dette détaillées au prochain run v4.1</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("Trésorerie", lastCash !== null ? fmtCompactMoneyM(lastCash) : "—", "green")}
+            ${quantColorPill("Dette", lastDebt !== null ? fmtCompactMoneyM(lastDebt) : "—", "coral")}
+            ${quantColorPill("Dette nette/EBITDA", lastNdEb !== null ? Number(lastNdEb).toFixed(1).replace(".", ",") + "x" : "—", "blue")}
+          </div>
+        `;
+      }
+      if (id === "shares") {
+        return `
+          ${cardHead("shares", "Actions en circulation", "M")}
+          ${hasShares ? `<div class="${hCls}"><canvas id="${cid('qChartShares')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Données d'actions indisponibles</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantPill("Perf", q.shares_perf, "%", true)}
+            ${quantPill("CAGR", q.shares_cagr, "%", true)}
+          </div>
+        `;
+      }
+      if (id === "emp") {
+        const revPerEmp = (lastEmpK && lastEmpK > 0 && lastRevM && lastRevM > 0) ? Math.round((lastRevM * 1000) / lastEmpK) : null;
+        return `
+          ${cardHead("emp", "Employés", "k")}
+          ${hasEmpChart ? `
+            <div class="${hCls}"><canvas id="${cid('qChartEmp')}"></canvas></div>
+            <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+              ${quantPill("Perf", q.emp_perf)}
+              ${quantPill("CAGR", q.emp_cagr)}
+            </div>
+          ` : `
+            <div class="h-40 flex flex-col items-center justify-center text-center gap-2 bg-slate-900/50 rounded-xl p-3">
+              <div class="text-2xl font-extrabold text-white">${lastEmpK ? Math.round(lastEmpK * 1000).toLocaleString("fr-FR") : "N/A"}</div>
+              <div class="text-[11px] text-slate-400">Effectif actuel publié${revPerEmp ? ` • CA / employé : <b class="text-emerald-300">${revPerEmp.toLocaleString("fr-FR")} ${finCurr}</b>` : ""}</div>
+              <div class="text-[10px] text-slate-500">Historique 10 ans complet disponible sur les sociétés déposant en XBRL (SEC EDGAR / 20-F).</div>
+            </div>
+          `}
+        `;
+      }
+      return "";
+    };
 
-        <!-- 4. MARGE FCF (%) -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">Marge FCF</span>
-            <span class="text-[10px] text-slate-400 font-mono">% du CA</span>
-          </div>
-          <div class="h-44"><canvas id="qChartFcfM"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
-            ${quantPill("Moy.", fcfMAvg, "%")}
-            ${quantPill("Évol.", fcfMDelta, " pts")}
-          </div>
-        </div>
+    const cardOrder = ["key", "rev", "ni", "fcf", "margins", "returns", "roic_wacc", "cap_disc", "cash_debt", "shares", "emp"];
 
-        <!-- 5. ROIC (%) -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">ROIC (Rentabilité du capital)</span>
-            <span class="text-[10px] text-slate-400 font-mono">NOPAT / Cap. inv.</span>
-          </div>
-          <div class="h-44"><canvas id="qChartRoic"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
-            ${quantPill("Moy.", roicAvg, "%")}
-            ${quantPill("Dernier", roicLast, "%")}
-          </div>
-        </div>
-
-        <!-- 6. DETTE NETTE / EBITDA -->
-        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">Dette Nette / EBITDA</span>
-            <span class="text-[10px] text-slate-400 font-mono">&lt; 0 = Cash net</span>
-          </div>
-          <div class="h-44"><canvas id="qChartDebt"></canvas></div>
-          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-1">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${ndBadge.cls}">${ndBadge.txt}</span>
-            ${quantPill("Moy.", ndAvg, "x", true)}
-          </div>
-        </div>
+    bodyHtml = `
+      <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300">
+        <span>📚 Profondeur : <b class="text-white">${q.years.length} exercices</b>${q.est_years.length ? ` + <b class="text-sky-300">${q.est_years.length} est.</b>` : ""}</span>
+        <span class="text-slate-400 truncate">Sources : <b class="text-emerald-300">${q.sources.join(" + ")}</b></span>
       </div>
+      ${(!q.hasDeepV41 && !analytics.isPreview) ? `
+        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
+          ⏳ <b>MAJ bot v4.1 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v4.1</code> pour charger jusqu'à 10 ans d'historique profond (SEC EDGAR XBRL US-GAAP/IFRS + WACC + ROCE + CAPEX/SBC + Cash &amp; Dette + Employés).
+        </div>
+      ` : ""}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        ${cardOrder.map(id => `<div class="quant-card">${buildCardContent(id, false)}</div>`).join("")}
+      </div>
+      ${activeQuantExpand ? `
+        <div class="quant-expand-overlay" onclick="if(event.target===this) toggleQuantExpand(null)">
+          <div class="quant-expand-panel">
+            ${buildCardContent(activeQuantExpand, true)}
+          </div>
+        </div>
+      ` : ""}
     `;
   } else if (activeModalTab === "regression") {
     const ser = analytics.reg_series;
@@ -4955,16 +5499,52 @@ function renderStockModal() {
   `;
 
   if (activeModalTab === "quant") {
-    const q = analytics.quant || {};
+    const q = normalizeQuantForDisplay(item, analytics);
     const yrs = q.years || [];
-    if (yrs.length) {
-      renderQuantBarChart("qChartRev", yrs, q.revenue_m || [], "money", "#3B82F6", "#1D4ED8");
-      renderQuantBarChart("qChartNi", yrs, q.net_income_m || [], "money", "#FACC15", "#CA8A04");
-      renderQuantBarChart("qChartFcf", yrs, q.fcf_m || [], "money", "#FB923C", "#C2410C");
-      renderQuantBarChart("qChartFcfM", yrs, q.fcf_margin || [], "pct", "#34D399", "#0F766E");
-      renderQuantBarChart("qChartRoic", yrs, q.roic || [], "pct", "#A78BFA", "#6D28D9");
-      renderQuantBarChart("qChartDebt", yrs, q.net_debt_ebitda || [], "debt", "#38BDF8", "#0284C7");
-    }
+
+    const drawQuantChartsWithSuffix = (sfx = "") => {
+      if (!yrs.length) return;
+      const revLabels = q.est_revenue_m.length ? [...yrs, ...q.est_years.slice(0, q.est_revenue_m.length)] : yrs;
+      const revVals = q.est_revenue_m.length ? [...(q.revenue_m || []), ...q.est_revenue_m] : (q.revenue_m || []);
+      renderQuantBarChart("qChartRev" + sfx, revLabels, revVals, "money", "#5B8DEF", "#3B6FD8", q.est_revenue_m.length);
+
+      const validEstNi = q.est_net_income_m.filter(v => v !== null);
+      const niLabels = validEstNi.length ? [...yrs, ...q.est_years.slice(0, q.est_net_income_m.length)] : yrs;
+      const niVals = validEstNi.length ? [...(q.net_income_m || []), ...q.est_net_income_m] : (q.net_income_m || []);
+      renderQuantBarChart("qChartNi" + sfx, niLabels, niVals, "money", "#E5C278", "#C89D4A", validEstNi.length ? q.est_net_income_m.length : 0);
+
+      renderQuantBarChart("qChartFcf" + sfx, yrs, q.fcf_m || [], "money", "#DE926A", "#BE6C45", 0);
+
+      renderQuantMultiLineChart("qChartMargins" + sfx, yrs, [
+        { label: "Marge brute", data: q.gross_margin, color: "#5B8DEF" },
+        { label: "Marge opé.", data: q.op_margin, color: "#E5C278" },
+        { label: "Marge nette", data: q.net_margin, color: "#D97D6C" }
+      ]);
+
+      renderQuantMultiLineChart("qChartReturns" + sfx, yrs, [
+        { label: "ROE", data: q.roe, color: "#5B8DEF" },
+        { label: "ROIC", data: q.roic, color: "#E5C278" },
+        { label: "ROCE", data: q.roce, color: "#D97D6C" }
+      ]);
+
+      renderQuantRoicWaccChart("qChartRoicWacc" + sfx, yrs, q.roic, q.wacc, q.roic_minus_wacc);
+
+      renderQuantMultiLineChart("qChartCapDisc" + sfx, yrs, [
+        { label: "CAPEX/OCF", data: q.capex_ocf, color: "#5B8DEF" },
+        { label: "SBC/FCF", data: q.sbc_fcf, color: "#D97D6C" }
+      ]);
+
+      renderQuantCashDebtChart("qChartCashDebt" + sfx, yrs, q.cash_m, q.debt_m, q.net_debt_ebitda);
+
+      renderQuantBarChart("qChartShares" + sfx, q.shares_years, q.shares_m, "shares", "#8B8DF2", "#686BD6", 0);
+
+      if (q.employees_k.filter(v => v !== null && v > 0).length >= 2) {
+        renderQuantBarChart("qChartEmp" + sfx, yrs, q.employees_k, "emp", "#D97A6C", "#B8594B", 0);
+      }
+    };
+
+    drawQuantChartsWithSuffix("");
+    if (activeQuantExpand) drawQuantChartsWithSuffix("Exp");
   } else if (activeModalTab === "regression") {
     const ser = analytics.reg_series;
     const cons = getConsensusData(item, analytics);
@@ -5399,6 +5979,11 @@ function resetAllData() {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeQuantExpand) {
+    activeQuantExpand = null;
+    renderStockModal();
+    return;
+  }
   if (e.key === "Escape" && activeRegFullscreen) {
     activeRegFullscreen = false;
     exitForcedLandscape();

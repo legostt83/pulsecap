@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.0 — Moteur multi-sources (Buybacks 13 zones SEC EDGAR/FMP/CVM/AkShare/EODHD + Dividendes + Consensus 3 ans + Quantitatif)
+PulseCap v4.1 — Moteur multi-sources profond (Quantitatif 10 ans SEC XBRL US-GAAP/IFRS + WACC/ROCE/ROE/CAPEX/SBC/Employés + Buybacks 13 zones + Dividendes + Consensus 3 ans)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -857,12 +857,19 @@ def find_row(df, candidates):
     return None
 
 
+def _pick_first_valid(*vals):
+    for v in vals:
+        if v is not None and not (isinstance(v, float) and (math.isnan(v) or math.isinf(v))):
+            return v
+    return None
+
+
 def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
-    """Extrait l'historique PER / P-FCF, buybacks, données Prix Juste et historique Quantitatif annuel (6 indicateurs)."""
+    """Extrait l'historique PER / P-FCF, buybacks, données Prix Juste et les agrégats annuels bruts (yfinance)."""
     val_years, pe_vals, pfcf_vals = [], [], []
     bb_years, shares_m, buyback_m = [], [], []
     fv_years, fv_eps, fv_fcf_ps, fv_prices = [], [], [], []
-    q_years, q_rev_m, q_ni_m, q_fcf_m, q_fcf_margin, q_roic, q_nd_ebitda = [], [], [], [], [], [], []
+    yf_annual_records = {}
     scale = 0.01 if is_pence else 1.0
 
     try:
@@ -874,19 +881,24 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
 
     # Income statement rows
     rev_row = find_row(fin, ["Total Revenue", "Operating Revenue", "Revenue"])
+    gp_row = find_row(fin, ["Gross Profit"])
+    cor_row = find_row(fin, ["Cost Of Revenue", "Reconciled Cost Of Revenue"])
     eps_row = find_row(fin, ["Diluted EPS", "Basic EPS"])
     shares_row = find_row(fin, ["Diluted Average Shares", "Basic Average Shares"])
     net_inc_row = find_row(fin, ["Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"])
     ebit_row = find_row(fin, ["EBIT", "Operating Income", "Total Operating Income As Reported"])
+    op_inc_row = find_row(fin, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
     ebitda_row = find_row(fin, ["EBITDA", "Normalized EBITDA"])
     pretax_row = find_row(fin, ["Pretax Income"])
     tax_row = find_row(fin, ["Tax Provision"])
+    int_row = find_row(fin, ["Interest Expense", "Interest Expense Non Operating", "Net Interest Income"])
     da_row = find_row(fin, ["Reconciled Depreciation", "Depreciation And Amortization In Income Statement"])
 
     # Cash flow rows
     fcf_row = find_row(cf, ["Free Cash Flow"])
     ocf_row = find_row(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
-    capex_row = find_row(cf, ["Capital Expenditure"])
+    capex_row = find_row(cf, ["Capital Expenditure", "Purchase Of PPE"])
+    sbc_row = find_row(cf, ["Stock Based Compensation", "Share Based Compensation"])
     da_cf_row = find_row(cf, ["Depreciation And Amortization", "Depreciation Amortization Depletion"])
     repurchase_row = find_row(cf, [
         "Repurchase Of Capital Stock",
@@ -912,13 +924,14 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "Total Equity Gross Minority Interest",
         "Common Stock Equity",
     ])
+    tot_assets_row = find_row(bs, ["Total Assets"])
+    curr_liab_row = find_row(bs, ["Current Liabilities", "Total Current Liabilities"])
 
     def get_col_val(row, col):
         if row is None:
             return None
         if col in row.index:
             return safe_float(row.get(col))
-        # Match by year if balance sheet / cashflow column timestamps differ slightly
         if hasattr(col, "year"):
             for idx_c in row.index:
                 if hasattr(idx_c, "year") and idx_c.year == col.year:
@@ -933,7 +946,6 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
 
     for col in cols:
         yr_label = str(col.year) if hasattr(col, "year") else str(col)[:4]
-        fy_label = f"FY{yr_label[-2:]}" if len(yr_label) == 4 and yr_label.isdigit() else yr_label
 
         yr_price = None
         if hist_close is not None and not hist_close.empty and hasattr(col, "year"):
@@ -947,6 +959,11 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
                 pass
 
         rev = get_col_val(rev_row, col)
+        gp = get_col_val(gp_row, col)
+        if gp is None and rev is not None:
+            cor = get_col_val(cor_row, col)
+            if cor is not None:
+                gp = rev - abs(cor)
         ni = get_col_val(net_inc_row, col)
         sh = get_col_val(shares_row, col)
         if sh and sh > 0:
@@ -959,69 +976,63 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         if eps is None and ni is not None and sh and sh > 0:
             eps = ni / sh
 
+        ocf = get_col_val(ocf_row, col)
+        capex = get_col_val(capex_row, col)
         fcf = get_col_val(fcf_row, col)
-        if fcf is None:
-            o_v, c_v = get_col_val(ocf_row, col), get_col_val(capex_row, col)
-            if o_v is not None and c_v is not None:
-                fcf = o_v + c_v if c_v < 0 else o_v - c_v
+        if fcf is None and ocf is not None and capex is not None:
+            fcf = ocf + capex if capex < 0 else ocf - capex
 
-        # Quantitative annual history (Revenus, Bénéfices, FCF, Marge FCF, ROIC, Dette Nette/EBITDA)
+        sbc = get_col_val(sbc_row, col)
         ebit = get_col_val(ebit_row, col)
+        op_inc = get_col_val(op_inc_row, col)
+        if op_inc is None:
+            op_inc = ebit
+        if ebit is None:
+            ebit = op_inc
         ebitda = get_col_val(ebitda_row, col)
         if ebitda is None and ebit is not None:
             da = get_col_val(da_row, col) or get_col_val(da_cf_row, col)
             if da is not None:
                 ebitda = ebit + abs(da)
 
-        # Effective tax rate for NOPAT
-        tax_rate = 0.21
         pretax = get_col_val(pretax_row, col)
         tax_prov = get_col_val(tax_row, col)
-        if pretax and pretax > 0 and tax_prov is not None:
-            tr = tax_prov / pretax
-            if 0.0 <= tr <= 0.45:
-                tax_rate = tr
-
-        # Invested Capital for ROIC
+        int_exp = get_col_val(int_row, col)
         tot_debt = get_col_val(tot_debt_row, col)
         cash = get_col_val(cash_row, col)
         equity = get_col_val(equity_row, col)
         inv_cap = get_col_val(inv_cap_row, col)
-        if inv_cap is None and equity is not None:
-            inv_cap = equity + (tot_debt or 0.0) - (cash or 0.0)
-
-        roic_val = None
-        if ebit is not None and inv_cap is not None and inv_cap > 0:
-            nopat = ebit * (1.0 - tax_rate)
-            r_pct = (nopat / inv_cap) * 100.0
-            if -100.0 <= r_pct <= 200.0:
-                roic_val = round(r_pct, 1)
-
-        # Net Debt / EBITDA
         net_debt = get_col_val(net_debt_row, col)
-        if net_debt is None and (tot_debt is not None or cash is not None):
-            net_debt = (tot_debt or 0.0) - (cash or 0.0)
+        tot_assets = get_col_val(tot_assets_row, col)
+        curr_liab = get_col_val(curr_liab_row, col)
 
-        nd_ebitda_val = None
-        if net_debt is not None and ebitda is not None and ebitda > 0:
-            ratio = net_debt / ebitda
-            if -15.0 <= ratio <= 25.0:
-                nd_ebitda_val = round(ratio, 2)
-
-        fcf_margin_val = None
-        if fcf is not None and rev is not None and rev > 0:
-            fm = (fcf / rev) * 100.0
-            if -150.0 <= fm <= 120.0:
-                fcf_margin_val = round(fm, 1)
-
-        if any(v is not None for v in (rev, ni, fcf, roic_val, nd_ebitda_val)):
-            q_years.append(fy_label)
-            q_rev_m.append(round(rev / 1e6, 1) if rev is not None else None)
-            q_ni_m.append(round(ni / 1e6, 1) if ni is not None else None)
-            q_fcf_m.append(round(fcf / 1e6, 1) if fcf is not None else None)
-            q_fcf_margin.append(fcf_margin_val)
-            q_roic.append(roic_val)
-            q_nd_ebitda.append(nd_ebitda_val)
+        if any(v is not None for v in (rev, ni, fcf, equity, tot_debt, cash)):
+            yf_annual_records[yr_label] = {
+                "rev": rev,
+                "gp": gp,
+                "op_inc": op_inc,
+                "ebit": ebit,
+                "ebitda": ebitda,
+                "ni": ni,
+                "eps": eps,
+                "ocf": ocf,
+                "capex": abs(capex) if capex is not None else None,
+                "fcf": fcf,
+                "sbc": abs(sbc) if sbc is not None else None,
+                "pretax": pretax,
+                "tax": tax_prov,
+                "int_exp": abs(int_exp) if int_exp is not None else None,
+                "cash": cash,
+                "debt": tot_debt,
+                "net_debt": net_debt,
+                "equity": equity,
+                "inv_cap": inv_cap,
+                "assets": tot_assets,
+                "curr_liab": curr_liab,
+                "shares": sh,
+                "yr_price": yr_price,
+                "employees": None,
+            }
 
         fcf_ps = (fcf / sh) if (fcf is not None and sh and sh > 0) else None
 
@@ -1147,32 +1158,7 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         "div_yield": div_yield_pct,
     }
 
-    rev_perf, rev_cagr = calc_perf_cagr(q_rev_m)
-    ni_perf, ni_cagr = calc_perf_cagr(q_ni_m)
-    fcf_perf, fcf_cagr_q = calc_perf_cagr(q_fcf_m)
-
-    fin_curr = str(info.get("financialCurrency") or info.get("currency") or "").strip()
-    if fin_curr in ("GBp", "GBX"):
-        fin_curr = "GBP"
-
-    quant = {
-        "years": q_years,
-        "fin_currency": fin_curr or None,
-        "revenue_m": q_rev_m,
-        "net_income_m": q_ni_m,
-        "fcf_m": q_fcf_m,
-        "fcf_margin": q_fcf_margin,
-        "roic": q_roic,
-        "net_debt_ebitda": q_nd_ebitda,
-        "rev_perf": rev_perf,
-        "rev_cagr": rev_cagr,
-        "ni_perf": ni_perf,
-        "ni_cagr": ni_cagr,
-        "fcf_perf": fcf_perf,
-        "fcf_cagr": fcf_cagr_q,
-    }
-
-    return valuation, buybacks, fair_value_data, quant
+    return valuation, buybacks, fair_value_data, yf_annual_records
 
 
 HTTP_HEADERS = {
@@ -1482,7 +1468,23 @@ SEC_HEADERS = {
     "Accept": "application/json",
 }
 _SEC_CIK_CACHE = None
+_SEC_FACTS_CACHE = {}
+_RF_10Y_USD = None
 _API_QUOTA = {"fmp": 0, "eodhd": 0}
+
+# Correspondance des grands groupes européens / internationaux cotés en Europe mais déposant aussi un 20-F officiel à la SEC (10+ ans d'historique XBRL gratuit!)
+SEC_CROSS_TICKERS = {
+    "ASML.AS": "ASML",
+    "SAP.DE": "SAP",
+    "RACE.MI": "RACE",
+    "NOVO-B.CO": "NVO",
+    "ARGX.BR": "ARGX",
+    "TTE.PA": "TTE",
+    "SAN.PA": "SNY",
+    "STMPA.PA": "STM",
+    "EQNR.OL": "EQNR",
+    "ABBN.SW": "ABB",
+}
 
 
 def classify_buyback_zone(mic_ticker, ysym, name=""):
@@ -1720,24 +1722,620 @@ def _load_sec_cik_map():
     return _SEC_CIK_CACHE
 
 
-def fetch_sec_edgar_buybacks(ysym):
-    """Récupère les rachats d'actions exacts (XBRL) + budget restant autorisé depuis SEC EDGAR (100% gratuit)."""
-    if not ysym or "." in ysym:
-        return None
-    sym = ysym.strip().upper()
+def _get_sec_companyfacts(ysym):
+    """Charge et met en cache les faits XBRL SEC EDGAR pour les titres US et les grands émetteurs 20-F."""
+    if not ysym:
+        return None, None
+    up = ysym.strip().upper()
+    lookup_sym = SEC_CROSS_TICKERS.get(up) if "." in up else up
+    if not lookup_sym:
+        return None, None
+    if lookup_sym in _SEC_FACTS_CACHE:
+        return _SEC_FACTS_CACHE[lookup_sym]
+
     cik_map = _load_sec_cik_map()
-    cik = cik_map.get(sym) or cik_map.get(sym.replace("-", ".")) or cik_map.get(sym.replace("-", ""))
+    cik = cik_map.get(lookup_sym) or cik_map.get(lookup_sym.replace("-", ".")) or cik_map.get(lookup_sym.replace("-", ""))
     if not cik:
-        return None
+        _SEC_FACTS_CACHE[lookup_sym] = (None, None)
+        return None, None
 
     try:
         time.sleep(0.12)  # Respect SEC fair-access limit (<10 req/s)
         facts = _http_get_json_custom(
             f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json",
             headers=SEC_HEADERS,
-            timeout=12,
+            timeout=14,
         )
+        _SEC_FACTS_CACHE[lookup_sym] = (cik, facts)
+        return cik, facts
     except Exception:
+        _SEC_FACTS_CACHE[lookup_sym] = (cik, None)
+        return cik, None
+
+
+def _extract_sec_annual_series(facts, namespaces, tag_names, preferred_units, is_duration=True, max_years=11):
+    """Extrait une série annuelle (10-K / 20-F) depuis SEC EDGAR companyfacts (compatible US-GAAP & IFRS)."""
+    if not facts or not isinstance(facts, dict):
+        return {}
+    f_root = facts.get("facts") or {}
+    by_year = {}
+    for ns in namespaces:
+        ns_dict = f_root.get(ns) or {}
+        if not ns_dict:
+            continue
+        for tag in tag_names:
+            node = ns_dict.get(tag)
+            if not node:
+                continue
+            units_dict = node.get("units") or {}
+            chosen_entries = None
+            for uk in preferred_units:
+                if uk in units_dict and units_dict[uk]:
+                    chosen_entries = units_dict[uk]
+                    break
+            if not chosen_entries:
+                continue
+            for e in chosen_entries:
+                form = str(e.get("form") or "")
+                if form not in ("10-K", "10-K/A", "20-F", "20-F/A"):
+                    continue
+                val = safe_float(e.get("val"))
+                if val is None:
+                    continue
+                end_s = str(e.get("end") or "")
+                if len(end_s) < 4 or not end_s[:4].isdigit():
+                    continue
+                if is_duration:
+                    start_s = str(e.get("start") or "")
+                    if len(start_s) == 10 and len(end_s) == 10:
+                        try:
+                            days = (datetime.strptime(end_s, "%Y-%m-%d") - datetime.strptime(start_s, "%Y-%m-%d")).days
+                            if days < 300 or days > 400:
+                                continue
+                        except Exception:
+                            pass
+                yr = end_s[:4]
+                filed = str(e.get("filed") or "")
+                prev = by_year.get(yr)
+                if prev is None or filed >= prev[1]:
+                    by_year[yr] = (val, filed)
+            if len(by_year) >= 4:
+                break
+        if len(by_year) >= 4:
+            break
+    if not by_year:
+        return {}
+    yrs_sorted = sorted(by_year.keys())[-max_years:]
+    return {yr: by_year[yr][0] for yr in yrs_sorted}
+
+
+def fetch_sec_edgar_deep_quant(ysym, fin_currency="USD"):
+    """Extrait jusqu'à 11 exercices annuels complets (CA, Marges, FCF, SBC, Cash, Dette, Capitaux, Actions, Employés) depuis SEC EDGAR."""
+    cik, facts = _get_sec_companyfacts(ysym)
+    if not facts:
+        return None, None
+
+    curr = (fin_currency or "USD").upper()
+    if curr in ("GBP", "GBp", "GBX"):
+        curr = "GBP"
+    money_units = [curr, "USD", "EUR", "DKK", "CHF", "CAD", "JPY", "GBP"]
+    eps_units = [f"{curr}/shares", "USD/shares", "EUR/shares", "DKK/shares", "GBP/shares", "CAD/shares"]
+    gaap_ifrs = ("us-gaap", "ifrs-full")
+
+    rev_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
+        "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet", "Revenue"
+    ], money_units, True)
+    gp_s = _extract_sec_annual_series(facts, gaap_ifrs, ["GrossProfit"], money_units, True)
+    cor_s = _extract_sec_annual_series(facts, gaap_ifrs, ["CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfSales"], money_units, True)
+    op_s = _extract_sec_annual_series(facts, gaap_ifrs, ["OperatingIncomeLoss", "ProfitLossFromOperatingActivities"], money_units, True)
+    ni_s = _extract_sec_annual_series(facts, gaap_ifrs, ["NetIncomeLoss", "ProfitLoss", "ProfitLossAttributableToOwnersOfParent"], money_units, True)
+    eps_s = _extract_sec_annual_series(facts, gaap_ifrs, ["EarningsPerShareDiluted", "DilutedEarningsLossPerShare", "EarningsPerShareBasic", "BasicEarningsLossPerShare"], eps_units, True)
+    ocf_s = _extract_sec_annual_series(facts, gaap_ifrs, ["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"], money_units, True)
+    capex_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
+        "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets"
+    ], money_units, True)
+    sbc_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "ShareBasedCompensation", "AllocatedShareBasedCompensationExpense",
+        "ExpenseFromSharebasedPaymentTransactionsWithEmployees"
+    ], money_units, True)
+    da_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+        "Depreciation", "DepreciationAndAmortisationExpense"
+    ], money_units, True)
+    pretax_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+        "ProfitLossBeforeTax"
+    ], money_units, True)
+    tax_s = _extract_sec_annual_series(facts, gaap_ifrs, ["IncomeTaxExpenseBenefit", "IncomeTaxExpenseContinuingOperations"], money_units, True)
+    int_s = _extract_sec_annual_series(facts, gaap_ifrs, ["InterestExpense", "InterestExpenseDebt", "FinanceCosts"], money_units, True)
+    cash_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "CashCashEquivalentsAndShortTermInvestments", "CashAndCashEquivalentsAtCarryingValue",
+        "CashAndCashEquivalents"
+    ], money_units, False)
+    st_inv_s = _extract_sec_annual_series(facts, gaap_ifrs, ["ShortTermInvestments", "MarketableSecuritiesCurrent"], money_units, False)
+    lt_debt_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent", "LongTermDebt", "NoncurrentFinancialLiabilities"
+    ], money_units, False)
+    st_debt_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "LongTermDebtCurrent", "ShortTermBorrowings", "DebtCurrent", "CurrentPortionOfLongtermBorrowings"
+    ], money_units, False)
+    eq_s = _extract_sec_annual_series(facts, gaap_ifrs, [
+        "StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+        "Equity", "EquityAttributableToOwnersOfParent"
+    ], money_units, False)
+    assets_s = _extract_sec_annual_series(facts, gaap_ifrs, ["Assets"], money_units, False)
+    cur_liab_s = _extract_sec_annual_series(facts, gaap_ifrs, ["LiabilitiesCurrent", "CurrentLiabilities"], money_units, False)
+    sh_s = _extract_sec_annual_series(facts, ("us-gaap", "ifrs-full", "dei"), [
+        "WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic",
+        "CommonStockSharesOutstanding", "EntityCommonStockSharesOutstanding"
+    ], ["shares"], True)
+    if not sh_s:
+        sh_s = _extract_sec_annual_series(facts, ("dei", "us-gaap"), ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"], ["shares"], False)
+    emp_s = _extract_sec_annual_series(facts, ("dei", "us-gaap", "ifrs-full"), ["EntityNumberOfEmployees", "NumberOfEmployees"], ["pure", "employees", "persons"], False)
+
+    all_yrs = sorted(set(rev_s.keys()) | set(ni_s.keys()) | set(ocf_s.keys()) | set(sh_s.keys()))[-11:]
+    if not all_yrs:
+        return None, None
+
+    records = {}
+    for yr in all_yrs:
+        rev = rev_s.get(yr)
+        gp = gp_s.get(yr)
+        if gp is None and rev is not None and cor_s.get(yr) is not None:
+            gp = rev - abs(cor_s[yr])
+        op = op_s.get(yr)
+        ni = ni_s.get(yr)
+        da = da_s.get(yr)
+        ebitda = (op + abs(da)) if (op is not None and da is not None) else None
+        ocf = ocf_s.get(yr)
+        capex = abs(capex_s[yr]) if capex_s.get(yr) is not None else None
+        fcf = (ocf - capex) if (ocf is not None and capex is not None) else None
+        sbc = abs(sbc_s[yr]) if sbc_s.get(yr) is not None else None
+        cash = cash_s.get(yr)
+        if cash is not None and st_inv_s.get(yr) is not None and "CashCashEquivalentsAndShortTermInvestments" not in (facts.get("facts", {}).get("us-gaap") or {}):
+            cash = cash + st_inv_s[yr]
+        debt = None
+        if lt_debt_s.get(yr) is not None or st_debt_s.get(yr) is not None:
+            debt = (lt_debt_s.get(yr) or 0.0) + (st_debt_s.get(yr) or 0.0)
+        sh = sh_s.get(yr)
+        eps = eps_s.get(yr)
+        if eps is None and ni is not None and sh and sh > 0:
+            eps = ni / sh
+        records[yr] = {
+            "rev": rev, "gp": gp, "op_inc": op, "ebit": op, "ebitda": ebitda,
+            "ni": ni, "eps": eps, "ocf": ocf, "capex": capex, "fcf": fcf, "sbc": sbc,
+            "pretax": pretax_s.get(yr), "tax": tax_s.get(yr),
+            "int_exp": abs(int_s[yr]) if int_s.get(yr) is not None else None,
+            "cash": cash, "debt": debt, "net_debt": (debt - cash) if (debt is not None and cash is not None) else None,
+            "equity": eq_s.get(yr), "inv_cap": None,
+            "assets": assets_s.get(yr), "curr_liab": cur_liab_s.get(yr),
+            "shares": sh, "yr_price": None,
+            "employees": emp_s.get(yr),
+        }
+    return records, f"SEC EDGAR (CIK {cik})"
+
+
+def fetch_fmp_deep_quant(ysym):
+    """Optionnel : jusqu'à 10 ans de fondamentaux IFRS via FMP (FMP_API_KEY) pour valeurs hors-US."""
+    api_key = os.environ.get("FMP_API_KEY", "").strip()
+    if not api_key or not ysym or _API_QUOTA["fmp"] >= 195:
+        return None
+    try:
+        _API_QUOTA["fmp"] += 3
+        inc = _http_get_json_custom(f"https://financialmodelingprep.com/api/v3/income-statement/{urllib.parse.quote(ysym)}?limit=10&apikey={urllib.parse.quote(api_key)}", timeout=8)
+        bs = _http_get_json_custom(f"https://financialmodelingprep.com/api/v3/balance-sheet-statement/{urllib.parse.quote(ysym)}?limit=10&apikey={urllib.parse.quote(api_key)}", timeout=8)
+        cf = _http_get_json_custom(f"https://financialmodelingprep.com/api/v3/cash-flow-statement/{urllib.parse.quote(ysym)}?limit=10&apikey={urllib.parse.quote(api_key)}", timeout=8)
+        if not isinstance(inc, list) or not inc:
+            return None
+        bs_map = {str(r.get("calendarYear") or str(r.get("date") or "")[:4]): r for r in (bs if isinstance(bs, list) else [])}
+        cf_map = {str(r.get("calendarYear") or str(r.get("date") or "")[:4]): r for r in (cf if isinstance(cf, list) else [])}
+        records = {}
+        for r in inc:
+            yr = str(r.get("calendarYear") or str(r.get("date") or "")[:4])
+            if not yr.isdigit():
+                continue
+            b = bs_map.get(yr, {})
+            c = cf_map.get(yr, {})
+            ocf = safe_float(c.get("operatingCashFlow"))
+            capex = safe_float(c.get("capitalExpenditure"))
+            fcf = safe_float(c.get("freeCashFlow"))
+            if fcf is None and ocf is not None and capex is not None:
+                fcf = ocf - abs(capex)
+            records[yr] = {
+                "rev": safe_float(r.get("revenue")),
+                "gp": safe_float(r.get("grossProfit")),
+                "op_inc": safe_float(r.get("operatingIncome")),
+                "ebit": safe_float(r.get("operatingIncome")),
+                "ebitda": safe_float(r.get("ebitda")),
+                "ni": safe_float(r.get("netIncome")),
+                "eps": safe_float(r.get("epsdiluted")) or safe_float(r.get("eps")),
+                "ocf": ocf,
+                "capex": abs(capex) if capex is not None else None,
+                "fcf": fcf,
+                "sbc": abs(safe_float(c.get("stockBasedCompensation"))) if safe_float(c.get("stockBasedCompensation")) is not None else None,
+                "pretax": safe_float(r.get("incomeBeforeTax")),
+                "tax": safe_float(r.get("incomeTaxExpense")),
+                "int_exp": abs(safe_float(r.get("interestExpense"))) if safe_float(r.get("interestExpense")) is not None else None,
+                "cash": safe_float(b.get("cashAndShortTermInvestments")) or safe_float(b.get("cashAndCashEquivalents")),
+                "debt": safe_float(b.get("totalDebt")),
+                "net_debt": safe_float(b.get("netDebt")),
+                "equity": safe_float(b.get("totalStockholdersEquity")),
+                "inv_cap": None,
+                "assets": safe_float(b.get("totalAssets")),
+                "curr_liab": safe_float(b.get("totalCurrentLiabilities")),
+                "shares": safe_float(r.get("weightedAverageShsOutDil")) or safe_float(r.get("weightedAverageShsOut")),
+                "yr_price": None,
+                "employees": None,
+            }
+        return records if records else None
+    except Exception:
+        return None
+
+
+def _get_risk_free_rate(currency):
+    global _RF_10Y_USD
+    if _RF_10Y_USD is None:
+        _RF_10Y_USD = 0.042
+        try:
+            h = yf.Ticker("^TNX").history(period="5d")
+            if h is not None and not h.empty:
+                v = safe_float(h["Close"].dropna().iloc[-1])
+                if v and 0.5 <= v <= 12.0:
+                    _RF_10Y_USD = v / 100.0
+        except Exception:
+            pass
+    c = (currency or "USD").upper()
+    rf_map = {
+        "USD": _RF_10Y_USD, "EUR": 0.026, "GBP": 0.041, "CAD": 0.033,
+        "CHF": 0.007, "JPY": 0.011, "DKK": 0.025, "SEK": 0.024,
+        "NOK": 0.038, "AUD": 0.043, "HKD": 0.037, "SGD": 0.030,
+        "KRW": 0.032, "BRL": 0.115, "AED": _RF_10Y_USD,
+    }
+    return rf_map.get(c, 0.035)
+
+
+def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_data, existing_quant=None, is_pence=False):
+    """
+    Assemble l'onglet Quantitatif complet (jusqu'à 11 exercices historiques + 2 années de prévisions analystes) :
+      - Fusionne SEC EDGAR XBRL (US-GAAP + IFRS 20-F), Yahoo Finance annuel, FMP (si clé) et historique persistant
+      - Calcule Marges (Brute, Opé., Nette, FCF), Retours sur capitaux (ROE, ROIC, ROCE),
+        WACC & Spread (ROIC - WACC), Discipline Capital (CAPEX/OCF, SBC/FCF),
+        Cash & Dette + Dette nette/EBITDA, Actions en circulation, Employés, et Métriques clés (1A/5A/10A/Futur).
+    """
+    fin_curr = str(info.get("financialCurrency") or info.get("currency") or "USD").strip()
+    if fin_curr in ("GBp", "GBX"):
+        fin_curr = "GBP"
+
+    merged = {}
+    sources = []
+
+    # 1. Source profonde SEC EDGAR (10-11 ans XBRL pour US & 20-F européens)
+    sec_recs, sec_src = fetch_sec_edgar_deep_quant(ysym, fin_curr)
+    if sec_recs:
+        sources.append(sec_src)
+        for yr, rec in sec_recs.items():
+            merged[yr] = dict(rec)
+
+    # 2. Source FMP optionnelle pour les valeurs non couvertes par la SEC
+    if not sec_recs:
+        fmp_recs = fetch_fmp_deep_quant(ysym)
+        if fmp_recs:
+            sources.append("FMP (IFRS)")
+            for yr, rec in fmp_recs.items():
+                merged[yr] = dict(rec)
+
+    # 3. Source universelle Yahoo Finance (prioritaire pour les années récentes pour cohérence devise/ajustements)
+    if yf_records:
+        sources.append("Yahoo Finance")
+        for yr, rec in yf_records.items():
+            if yr not in merged:
+                merged[yr] = dict(rec)
+            else:
+                for k, v in rec.items():
+                    if v is not None:
+                        merged[yr][k] = v
+
+    # 4. Injecte les employés actuels (info.fullTimeEmployees) sur le dernier exercice si absent
+    cur_emp = safe_float(info.get("fullTimeEmployees"))
+    if cur_emp and cur_emp > 0 and merged:
+        last_yr_k = sorted(merged.keys())[-1]
+        if merged[last_yr_k].get("employees") is None:
+            merged[last_yr_k]["employees"] = cur_emp
+
+    sorted_yrs = sorted([y for y in merged.keys() if y.isdigit()])[-11:]
+
+    # Préparation paramètres WACC
+    rf = _get_risk_free_rate(fin_curr)
+    beta_raw = safe_float(info.get("beta"), 1.0)
+    beta = max(0.45, min(2.2, beta_raw if (beta_raw is not None and beta_raw > 0) else 1.0))
+    erp = 0.065 if fin_curr in ("HKD", "CNY", "KRW", "BRL", "AED") else 0.050
+    ke = rf + beta * erp
+    mcap_now = safe_float(info.get("marketCap"))
+
+    q_years = []
+    q_rev_m, q_ni_m, q_fcf_m, q_eps = [], [], [], []
+    q_gm, q_om, q_nm, q_fcf_mgn = [], [], [], []
+    q_roe, q_roic, q_roce = [], [], []
+    q_wacc, q_spread = [], []
+    q_capex_ocf, q_sbc_fcf = [], []
+    q_cash_m, q_debt_m, q_nd_ebitda = [], [], []
+    q_shares_m, q_emp_k = [], []
+
+    for yr in sorted_yrs:
+        r = merged[yr]
+        fy_lbl = f"FY{yr[-2:]}"
+        rev = r.get("rev")
+        gp = r.get("gp")
+        op = r.get("op_inc")
+        ebit = r.get("ebit") if r.get("ebit") is not None else op
+        ebitda = r.get("ebitda")
+        ni = r.get("ni")
+        eps = r.get("eps")
+        ocf = r.get("ocf")
+        capex = r.get("capex")
+        fcf = r.get("fcf")
+        if fcf is None and ocf is not None and capex is not None:
+            fcf = ocf - abs(capex)
+        sbc = r.get("sbc")
+        cash = r.get("cash")
+        debt = r.get("debt")
+        net_debt = r.get("net_debt")
+        if net_debt is None and (debt is not None or cash is not None):
+            net_debt = (debt or 0.0) - (cash or 0.0)
+        equity = r.get("equity")
+        inv_cap = r.get("inv_cap")
+        if inv_cap is None and equity is not None:
+            inv_cap = equity + (debt or 0.0) - (cash or 0.0)
+        assets = r.get("assets")
+        curr_liab = r.get("curr_liab")
+        cap_emp = (assets - curr_liab) if (assets is not None and curr_liab is not None) else None
+        sh = r.get("shares")
+        emp = r.get("employees")
+
+        # Tax rate effectif
+        tax_rate = 0.21
+        pretax, tax = r.get("pretax"), r.get("tax")
+        if pretax and pretax > 0 and tax is not None:
+            tr = tax / pretax
+            if 0.05 <= tr <= 0.42:
+                tax_rate = tr
+
+        # Marges (%)
+        gm_v = round((gp / rev) * 100.0, 1) if (gp is not None and rev and rev > 0 and -100 <= (gp / rev) * 100 <= 100) else None
+        om_v = round((op / rev) * 100.0, 1) if (op is not None and rev and rev > 0 and -150 <= (op / rev) * 100 <= 100) else None
+        nm_v = round((ni / rev) * 100.0, 1) if (ni is not None and rev and rev > 0 and -150 <= (ni / rev) * 100 <= 100) else None
+        fm_v = round((fcf / rev) * 100.0, 1) if (fcf is not None and rev and rev > 0 and -150 <= (fcf / rev) * 100 <= 120) else None
+
+        # ROE, ROIC, ROCE (%)
+        roe_v = round((ni / equity) * 100.0, 1) if (ni is not None and equity and equity > 0 and -120 <= (ni / equity) * 100 <= 250) else None
+        roic_v = None
+        if ebit is not None and inv_cap is not None and inv_cap > 0:
+            rv = ((ebit * (1.0 - tax_rate)) / inv_cap) * 100.0
+            if -100.0 <= rv <= 200.0:
+                roic_v = round(rv, 1)
+        roce_v = None
+        if ebit is not None and cap_emp is not None and cap_emp > 0:
+            rcv = (ebit / cap_emp) * 100.0
+            if -100.0 <= rcv <= 200.0:
+                roce_v = round(rcv, 1)
+
+        # WACC (%) & ROIC - WACC (%)
+        yr_price = r.get("yr_price")
+        if yr_price is None and hist_close is not None and not hist_close.empty:
+            try:
+                yr_slice = hist_close[hist_close.index.year == int(yr)]
+                if not yr_slice.empty:
+                    yr_price = float(yr_slice.iloc[-1])
+            except Exception:
+                pass
+        eq_val = (yr_price * sh) if (yr_price and yr_price > 0 and sh and sh > 0) else mcap_now
+        d_val = max(0.0, debt or 0.0)
+        int_exp = r.get("int_exp")
+        kd = (int_exp / d_val) if (int_exp is not None and d_val > 0) else (rf + 0.015)
+        kd = max(rf + 0.004, min(0.11, kd))
+        wacc_v = None
+        if eq_val and eq_val > 0:
+            v_tot = eq_val + d_val
+            w_raw = ((eq_val / v_tot) * ke + (d_val / v_tot) * kd * (1.0 - tax_rate)) * 100.0
+            if 3.0 <= w_raw <= 22.0:
+                wacc_v = round(w_raw, 1)
+        spread_v = round(roic_v - wacc_v, 1) if (roic_v is not None and wacc_v is not None) else None
+
+        # Discipline Capital : CAPEX/OCF (%) & SBC/FCF (%)
+        cap_ocf_v = None
+        if capex is not None and ocf is not None and ocf > 0:
+            co = (abs(capex) / ocf) * 100.0
+            if 0.0 <= co <= 300.0:
+                cap_ocf_v = round(co, 1)
+        sbc_fcf_v = None
+        if sbc is not None and fcf is not None and fcf > 0:
+            sf = (abs(sbc) / fcf) * 100.0
+            if 0.0 <= sf <= 300.0:
+                sbc_fcf_v = round(sf, 1)
+
+        # Dette Nette / EBITDA
+        nd_eb_v = None
+        if net_debt is not None and ebitda is not None and ebitda > 0:
+            rat = net_debt / ebitda
+            if -15.0 <= rat <= 25.0:
+                nd_eb_v = round(rat, 2)
+
+        q_years.append(fy_lbl)
+        q_rev_m.append(round(rev / 1e6, 1) if rev is not None else None)
+        q_ni_m.append(round(ni / 1e6, 1) if ni is not None else None)
+        q_fcf_m.append(round(fcf / 1e6, 1) if fcf is not None else None)
+        q_eps.append(round(eps, 2) if eps is not None else None)
+        q_gm.append(gm_v)
+        q_om.append(om_v)
+        q_nm.append(nm_v)
+        q_fcf_mgn.append(fm_v)
+        q_roe.append(roe_v)
+        q_roic.append(roic_v)
+        q_roce.append(roce_v)
+        q_wacc.append(wacc_v)
+        q_spread.append(spread_v)
+        q_capex_ocf.append(cap_ocf_v)
+        q_sbc_fcf.append(sbc_fcf_v)
+        q_cash_m.append(round(cash / 1e6, 1) if cash is not None else None)
+        q_debt_m.append(round(debt / 1e6, 1) if debt is not None else None)
+        q_nd_ebitda.append(nd_eb_v)
+        q_shares_m.append(round(sh / 1e6, 2) if (sh and sh > 0) else None)
+        q_emp_k.append(round(emp / 1000.0, 2) if (emp and emp > 0) else None)
+
+    # 5. Prévisions analystes (FY+1e, FY+2e) pour barres hachurées CA & Bénéfices + Futur CA/EPS
+    est_years, est_rev_m, est_ni_m = [], [], []
+    ca_future_pct, eps_future_pct = None, None
+    last_hist_yr = int(sorted_yrs[-1]) if sorted_yrs else (datetime.now(timezone.utc).year - 1)
+    shares_latest = safe_float(info.get("sharesOutstanding"))
+    if not shares_latest:
+        valid_sh = [s for s in q_shares_m if s is not None and s > 0]
+        shares_latest = (valid_sh[-1] * 1e6) if valid_sh else None
+
+    try:
+        re_df = tk.revenue_estimate
+        if re_df is not None and not re_df.empty:
+            idx_l = {str(k).strip().lower(): k for k in re_df.index}
+            rev_est_vals = []
+            for key_e, yr_off in (("0y", 1), ("+1y", 2)):
+                if key_e in idx_l:
+                    row_e = re_df.loc[idx_l[key_e]]
+                    avg_r = safe_float(row_e.get("avg"))
+                    if avg_r and avg_r > 0:
+                        est_years.append(f"FY{str(last_hist_yr + yr_off)[-2:]}e")
+                        est_rev_m.append(round(avg_r / 1e6, 1))
+                        rev_est_vals.append(avg_r)
+                    if key_e == "0y":
+                        gr_r = safe_float(row_e.get("growth"))
+                        if gr_r is not None and -0.9 <= gr_r <= 3.0:
+                            ca_future_pct = round(gr_r * 100.0, 2)
+            if len(rev_est_vals) == 2 and rev_est_vals[0] > 0:
+                last_r = next((v * 1e6 for v in reversed(q_rev_m) if v is not None and v > 0), None)
+                if last_r and last_r > 0:
+                    ca_future_pct = round((((rev_est_vals[1] / last_r) ** 0.5) - 1.0) * 100.0, 2)
+    except Exception:
+        pass
+
+    if consensus_data and isinstance(consensus_data.get("eps"), list):
+        c_eps = consensus_data["eps"]
+        c_g = consensus_data.get("growth_pct") or []
+        if shares_latest and shares_latest > 0:
+            for idx_e in (1, 2):
+                e_v = c_eps[idx_e] if idx_e < len(c_eps) else None
+                est_ni_m.append(round((e_v * shares_latest) / 1e6, 1) if (e_v is not None) else None)
+            if not est_years and any(v is not None for v in est_ni_m):
+                est_years = [f"FY{str(last_hist_yr + 1)[-2:]}e", f"FY{str(last_hist_yr + 2)[-2:]}e"]
+        g_valid = [g for g in c_g[1:] if g is not None]
+        if g_valid:
+            eps_future_pct = round(sum(g_valid) / len(g_valid), 2)
+
+    # Helpers Perf / CAGR / Moyennes 5A
+    def calc_pc(arr):
+        pos = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
+        if len(pos) < 2:
+            return None, None
+        i0, v0 = pos[0]
+        i1, v1 = pos[-1]
+        n = max(i1 - i0, 1)
+        return round(((v1 - v0) / v0) * 100.0, 2), round((((v1 / v0) ** (1.0 / n)) - 1.0) * 100.0, 2)
+
+    def calc_cagr_window(arr, span):
+        valid = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
+        if len(valid) < 2:
+            return None
+        i_end, v_end = valid[-1]
+        # Cherche le point le plus proche de i_end - span
+        target_i = i_end - span
+        if target_i < valid[0][0]:
+            if span >= 5 and (i_end - valid[0][0]) < max(2, span - 3):
+                return None
+            i_start, v_start = valid[0]
+        else:
+            cand = min(valid[:-1], key=lambda pair: abs(pair[0] - target_i))
+            i_start, v_start = cand
+        n = i_end - i_start
+        if n <= 0 or v_start <= 0:
+            return None
+        return round((((v_end / v_start) ** (1.0 / n)) - 1.0) * 100.0, 2)
+
+    def avg_last_n(arr, n=5):
+        vals = [v for v in arr[-n:] if v is not None]
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    def last_non_null(arr):
+        for v in reversed(arr):
+            if v is not None:
+                return v
+        return None
+
+    rev_perf, rev_cagr = calc_pc(q_rev_m)
+    ni_perf, ni_cagr = calc_pc(q_ni_m)
+    fcf_perf, fcf_cagr = calc_pc(q_fcf_m)
+    sh_perf, sh_cagr = calc_pc(q_shares_m)
+    emp_perf, emp_cagr = calc_pc(q_emp_k)
+
+    key_metrics = {
+        "ca_1y": calc_cagr_window(q_rev_m, 1),
+        "ca_5y": calc_cagr_window(q_rev_m, 5),
+        "ca_10y": calc_cagr_window(q_rev_m, 10),
+        "ca_future": ca_future_pct,
+        "eps_1y": calc_cagr_window(q_eps, 1),
+        "eps_5y": calc_cagr_window(q_eps, 5),
+        "eps_10y": calc_cagr_window(q_eps, 10),
+        "eps_future": eps_future_pct,
+        "gross_margin": last_non_null(q_gm),
+        "op_margin": last_non_null(q_om),
+        "net_margin": last_non_null(q_nm),
+        "roe_5y": avg_last_n(q_roe, 5),
+        "roic_5y": avg_last_n(q_roic, 5),
+        "roce_5y": avg_last_n(q_roce, 5),
+    }
+
+    return {
+        "years": q_years,
+        "fin_currency": fin_curr or None,
+        "sources": sources,
+        "revenue_m": q_rev_m,
+        "net_income_m": q_ni_m,
+        "fcf_m": q_fcf_m,
+        "eps": q_eps,
+        "est_years": est_years,
+        "est_revenue_m": est_rev_m,
+        "est_net_income_m": est_ni_m,
+        "gross_margin": q_gm,
+        "op_margin": q_om,
+        "net_margin": q_nm,
+        "fcf_margin": q_fcf_mgn,
+        "roe": q_roe,
+        "roic": q_roic,
+        "roce": q_roce,
+        "wacc": q_wacc,
+        "roic_minus_wacc": q_spread,
+        "capex_ocf": q_capex_ocf,
+        "sbc_fcf": q_sbc_fcf,
+        "cash_m": q_cash_m,
+        "debt_m": q_debt_m,
+        "net_debt_ebitda": q_nd_ebitda,
+        "shares_m": q_shares_m,
+        "employees_k": q_emp_k,
+        "rev_perf": rev_perf, "rev_cagr": rev_cagr,
+        "ni_perf": ni_perf, "ni_cagr": ni_cagr,
+        "fcf_perf": fcf_perf, "fcf_cagr": fcf_cagr,
+        "shares_perf": sh_perf, "shares_cagr": sh_cagr,
+        "emp_perf": emp_perf, "emp_cagr": emp_cagr,
+        "key_metrics": key_metrics,
+    }
+
+
+def fetch_sec_edgar_buybacks(ysym):
+    """Récupère les rachats d'actions exacts (XBRL) + budget restant autorisé depuis SEC EDGAR (100% gratuit)."""
+    if not ysym or "." in ysym:
+        return None
+    cik, facts = _get_sec_companyfacts(ysym)
+    if not cik or not facts:
         return None
 
     us_gaap = (facts.get("facts") or {}).get("us-gaap") or {}
@@ -2280,11 +2878,16 @@ def fetch_stock_data(mic_ticker, meta):
             "has_dividends": bool(div_count > 0 or abs(div_cagr_boost) >= 0.001),
         }
 
-    valuation, buybacks, fair_value_data, quant = compute_valuation_and_buybacks(
+    valuation, buybacks, fair_value_data, yf_annual_records = compute_valuation_and_buybacks(
         tk, raw_clean if not raw_clean.empty else adj_clean, info, is_pence
     )
-    buybacks = enrich_buybacks_multi_source(mic_ticker, ysym, meta.get("name", ""), buybacks)
     consensus_data = fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence)
+    quant = build_deep_quant_payload(
+        tk, ysym, info, yf_annual_records,
+        raw_clean if not raw_clean.empty else adj_clean,
+        consensus_data, is_pence=is_pence
+    )
+    buybacks = enrich_buybacks_multi_source(mic_ticker, ysym, meta.get("name", ""), buybacks)
     dividends = compute_dividend_history(
         div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")
     )
