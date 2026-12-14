@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.2 — Moteur multi-sources profond (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.6 — Moteur multi-sources profond (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -2084,7 +2084,7 @@ def _get_risk_free_rate(currency):
     return rf_map.get(c, 0.035)
 
 
-def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_data, existing_quant=None, is_pence=False):
+def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_data, existing_quant=None, is_pence=False, out_merged=None):
     """
     Assemble l'onglet Quantitatif complet (jusqu'à 11 exercices historiques + 2 années de prévisions analystes) :
       - Fusionne SEC EDGAR XBRL (US-GAAP + IFRS 20-F), Yahoo Finance annuel, FMP (si clé) et historique persistant
@@ -2131,6 +2131,13 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         last_yr_k = sorted(merged.keys())[-1]
         if merged[last_yr_k].get("employees") is None:
             merged[last_yr_k]["employees"] = cur_emp
+
+    if isinstance(out_merged, dict):
+        out_merged["records"] = merged
+        out_merged["sources"] = list(sources)
+        out_merged["fin_currency"] = fin_curr
+        out_merged["sec_years"] = set(sec_recs.keys()) if sec_recs else set()
+        out_merged["yf_years"] = set(yf_records.keys()) if yf_records else set()
 
     sorted_yrs = sorted([y for y in merged.keys() if y.isdigit()])[-11:]
 
@@ -3077,7 +3084,464 @@ def fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence):
     }
 
 
-def fetch_stock_data(mic_ticker, meta):
+def build_deep_valuation_payload(
+    tk, ysym, info, quant_meta, base_valuation, hist_close, raw_daily,
+    splits_series, dividends, consensus_data, fair_value_data, fx_map=None,
+    trade_curr="USD", is_pence=False
+):
+    """
+    PulseCap v4.6 — Moteur Valorisation profond (5 à 10 ans, 100% sources gratuites : SEC EDGAR XBRL + Yahoo Finance + FMP optionnel).
+    Produit :
+      - Métriques clés actuelles + médianes 10A : P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B, EV/EBITDA, Dividend Yield
+      - Séries bi-hebdomadaires continues (jusqu'à 10 ans, ~250 pts) : P/E, P/FCF, P/OCF, P/S, P/B (ajustées des splits & devises)
+      - Historique EPS 10 ans ajusté des splits (barres dorées) + Perf & CAGR
+      - Repères de valorisation (EPS / FCF / SPS : croissance 5A, multiple médian 10A, prix impliqué)
+    """
+    val = dict(base_valuation or {})
+    scale = 0.01 if is_pence else 1.0
+    t_curr = (trade_curr or str(info.get("currency") or "USD")).strip().upper()
+    if t_curr in ("GBP", "GBX", "GBP"):
+        t_curr = "GBP"
+    if str(info.get("currency") or "").strip() in ("GBp", "GBX"):
+        t_curr = "GBP"
+
+    merged = (quant_meta or {}).get("records") or {}
+    sec_years = (quant_meta or {}).get("sec_years") or set()
+    yf_years = (quant_meta or {}).get("yf_years") or set()
+    fin_curr = str((quant_meta or {}).get("fin_currency") or info.get("financialCurrency") or t_curr).strip().upper()
+    if fin_curr in ("GBX",):
+        fin_curr = "GBP"
+    sources = list((quant_meta or {}).get("sources") or ["Yahoo Finance"])
+
+    # Variation du jour (%)
+    day_chg_pct = None
+    try:
+        if raw_daily is not None and len(raw_daily) >= 2:
+            c_prev = float(raw_daily.iloc[-2])
+            c_last = float(raw_daily.iloc[-1])
+            if c_prev > 0 and c_last > 0:
+                day_chg_pct = round(((c_last - c_prev) / c_prev) * 100.0, 2)
+    except Exception:
+        pass
+    if day_chg_pct is None:
+        rmp = safe_float(info.get("regularMarketChangePercent"))
+        if rmp is not None:
+            day_chg_pct = round(rmp * 100.0 if abs(rmp) < 0.5 else rmp, 2)
+
+    # Cours actuel & Market Cap
+    price_now = safe_float(info.get("currentPrice")) or safe_float(info.get("regularMarketPrice"))
+    if price_now is not None:
+        price_now *= scale
+    elif hist_close is not None and not hist_close.empty:
+        price_now = float(hist_close.iloc[-1])
+
+    mcap_now = safe_float(info.get("marketCap"))
+    shares_out_now = safe_float(info.get("sharesOutstanding"))
+    if (not shares_out_now or shares_out_now <= 0) and mcap_now and price_now and price_now > 0:
+        shares_out_now = mcap_now / price_now
+
+    # Facteur de conversion devise financière -> devise de cotation (et calibration ADR automatique)
+    conv = 1.0
+    if fin_curr != t_curr and fx_map:
+        fx_fin = fx_map.get(fin_curr)
+        fx_trd = fx_map.get(t_curr)
+        if fx_fin and fx_trd and fx_trd > 0:
+            conv = fx_fin / fx_trd
+
+    # Préparation des séries annuelles par action ajustées des stock splits
+    sorted_yrs = sorted([y for y in merged.keys() if str(y).isdigit()])[-11:]
+    yr_anchors = {}  # yr_int -> dict(eps, fcf_ps, ocf_ps, sps, bvps, shares_adj)
+
+    def _cum_split_after(yr_int):
+        if splits_series is None or splits_series.empty:
+            return 1.0
+        try:
+            cutoff = pd.Timestamp(year=yr_int, month=12, day=31)
+            sub = splits_series[splits_series.index > cutoff]
+            if sub.empty:
+                return 1.0
+            prod = float(np.prod(sub.values))
+            return prod if (0.01 < prod < 500.0) else 1.0
+        except Exception:
+            return 1.0
+
+    raw_last_eps_unconv = None
+    for yr in sorted_yrs:
+        yr_int = int(yr)
+        rec = merged[yr]
+        # Les données SEC pures (hors Yahoo) sont publiées au nombre d'actions historique : on les ajuste des splits ultérieurs
+        sp_fac = _cum_split_after(yr_int) if (yr in sec_years and yr not in yf_years) else 1.0
+        sh = rec.get("shares")
+        sh_adj = (sh * sp_fac) if (sh and sh > 0) else None
+
+        eps = rec.get("eps")
+        if eps is not None:
+            eps_adj = eps / sp_fac
+        elif rec.get("ni") is not None and sh_adj and sh_adj > 0:
+            eps_adj = rec["ni"] / sh_adj
+        else:
+            eps_adj = None
+
+        fcf = rec.get("fcf")
+        if fcf is None and rec.get("ocf") is not None and rec.get("capex") is not None:
+            fcf = rec["ocf"] - abs(rec["capex"])
+        ocf = rec.get("ocf")
+        rev = rec.get("rev")
+        eq = rec.get("equity")
+
+        fcf_ps = (fcf / sh_adj) if (fcf is not None and sh_adj and sh_adj > 0) else None
+        ocf_ps = (ocf / sh_adj) if (ocf is not None and sh_adj and sh_adj > 0) else None
+        sps = (rev / sh_adj) if (rev is not None and sh_adj and sh_adj > 0) else None
+        bvps = (eq / sh_adj) if (eq is not None and sh_adj and sh_adj > 0) else None
+
+        if eps_adj is not None and eps_adj > 0:
+            raw_last_eps_unconv = eps_adj
+
+        yr_anchors[yr_int] = {
+            "eps": eps_adj,
+            "fcf_ps": fcf_ps,
+            "ocf_ps": ocf_ps,
+            "sps": sps,
+            "bvps": bvps,
+            "shares_adj": sh_adj,
+        }
+
+    # Calibration ADR / devise exotique (ex: TSMC coté USD mais publiant en TWD avec 1 ADR = 5 actions)
+    info_eps_ttm = safe_float(info.get("trailingEps"))
+    if info_eps_ttm is not None:
+        info_eps_ttm *= scale
+    if info_eps_ttm and info_eps_ttm > 0 and raw_last_eps_unconv and raw_last_eps_unconv > 0:
+        est_conv = info_eps_ttm / raw_last_eps_unconv
+        if fin_curr != t_curr and (conv == 1.0 or abs((raw_last_eps_unconv * conv) / info_eps_ttm - 1.0) > 0.35):
+            if 0.0005 <= est_conv <= 500.0:
+                conv = est_conv
+
+    # Applique la conversion devise sur tous les points annuels
+    for yr_int, a in yr_anchors.items():
+        for k in ("eps", "fcf_ps", "ocf_ps", "sps", "bvps"):
+            if a[k] is not None:
+                a[k] = a[k] * conv
+
+    # Points TTM courants (en devise de cotation)
+    pe_cur = safe_float(info.get("trailingPE"))
+    if pe_cur is not None and not (0 < pe_cur < 250):
+        pe_cur = None
+    fwd_pe_cur = safe_float(info.get("forwardPE"))
+    if fwd_pe_cur is not None and not (0 < fwd_pe_cur < 250):
+        fwd_pe_cur = None
+    ps_cur = safe_float(info.get("priceToSalesTrailing12Months"))
+    if ps_cur is not None and not (0 < ps_cur < 120):
+        ps_cur = None
+    pb_cur = safe_float(info.get("priceToBook"))
+    if pb_cur is not None and not (0 < pb_cur < 150):
+        pb_cur = None
+    ev_eb_cur = safe_float(info.get("enterpriseToEbitda"))
+    if ev_eb_cur is not None and not (0 < ev_eb_cur < 150):
+        ev_eb_cur = None
+
+    # FCF & OCF TTM par action (ajustés devise)
+    fcf_ttm_raw = safe_float(info.get("freeCashflow"))
+    ocf_ttm_raw = safe_float(info.get("operatingCashflow"))
+    rev_ttm_raw = safe_float(info.get("totalRevenue"))
+    bvps_info = safe_float(info.get("bookValue"))
+    if bvps_info is not None:
+        bvps_info *= (scale if fin_curr == t_curr else conv)
+
+    eps_ttm = info_eps_ttm if (info_eps_ttm and info_eps_ttm > 0) else None
+    if eps_ttm is None and price_now and pe_cur and pe_cur > 0:
+        eps_ttm = price_now / pe_cur
+
+    fcf_ps_ttm = (fcf_ttm_raw * conv / shares_out_now) if (fcf_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None
+    ocf_ps_ttm = (ocf_ttm_raw * conv / shares_out_now) if (ocf_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None
+    sps_ttm = (price_now / ps_cur) if (price_now and ps_cur and ps_cur > 0) else ((rev_ttm_raw * conv / shares_out_now) if (rev_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None)
+    bvps_ttm = (price_now / pb_cur) if (price_now and pb_cur and pb_cur > 0) else bvps_info
+
+    # Complète depuis le dernier exercice annuel si TTM manquant
+    if sorted_yrs:
+        last_a = yr_anchors[int(sorted_yrs[-1])]
+        if eps_ttm is None and last_a["eps"] and last_a["eps"] > 0:
+            eps_ttm = last_a["eps"]
+        if fcf_ps_ttm is None and last_a["fcf_ps"] and last_a["fcf_ps"] > 0:
+            fcf_ps_ttm = last_a["fcf_ps"]
+        if ocf_ps_ttm is None and last_a["ocf_ps"] and last_a["ocf_ps"] > 0:
+            ocf_ps_ttm = last_a["ocf_ps"]
+        if sps_ttm is None and last_a["sps"] and last_a["sps"] > 0:
+            sps_ttm = last_a["sps"]
+        if bvps_ttm is None and last_a["bvps"] and last_a["bvps"] > 0:
+            bvps_ttm = last_a["bvps"]
+
+    # Recalcule les multiples actuels manquants depuis price_now / TTM
+    if pe_cur is None and price_now and eps_ttm and eps_ttm > 0:
+        r = price_now / eps_ttm
+        if 0 < r < 250:
+            pe_cur = r
+    pfcf_cur = None
+    if price_now and fcf_ps_ttm and fcf_ps_ttm > 0:
+        r = price_now / fcf_ps_ttm
+        if 0 < r < 250:
+            pfcf_cur = r
+    elif val.get("pfcf_current"):
+        pfcf_cur = val["pfcf_current"]
+
+    pocf_cur = None
+    if price_now and ocf_ps_ttm and ocf_ps_ttm > 0:
+        r = price_now / ocf_ps_ttm
+        if 0 < r < 200:
+            pocf_cur = r
+
+    if ps_cur is None and price_now and sps_ttm and sps_ttm > 0:
+        r = price_now / sps_ttm
+        if 0 < r < 120:
+            ps_cur = r
+    if pb_cur is None and price_now and bvps_ttm and bvps_ttm > 0:
+        r = price_now / bvps_ttm
+        if 0 < r < 150:
+            pb_cur = r
+
+    # ------------------------------------------------------------------
+    # Séries bi-hebdomadaires continues (jusqu'à 10 ans) : P/E, P/FCF, P/OCF, P/S, P/B
+    # ------------------------------------------------------------------
+    ser_dates, ser_pe, ser_pfcf, ser_pocf, ser_ps, ser_pb = [], [], [], [], [], []
+    if hist_close is not None and not hist_close.empty and len(hist_close) >= 12:
+        try:
+            hc = hist_close.copy()
+            if hc.index.tz is not None:
+                hc.index = hc.index.tz_localize(None)
+            cutoff_10y = hc.index[-1] - pd.DateOffset(years=10)
+            hc = hc[hc.index >= cutoff_10y]
+            biwk = hc.resample("2W-FRI").last().dropna()
+            if len(biwk) < 12:
+                biwk = hc
+            last_dt = biwk.index[-1]
+
+            def _build_anchor_arrays(metric_key, ttm_val):
+                pts = []
+                for y_i in sorted(yr_anchors.keys()):
+                    v = yr_anchors[y_i].get(metric_key)
+                    if v is not None and np.isfinite(v):
+                        pts.append((pd.Timestamp(year=y_i, month=12, day=31).value, float(v)))
+                if ttm_val is not None and np.isfinite(ttm_val):
+                    t_now_ns = last_dt.value
+                    if not pts or t_now_ns > pts[-1][0] + 45 * 86400 * 10**9:
+                        pts.append((t_now_ns, float(ttm_val)))
+                    else:
+                        pts[-1] = (t_now_ns, float(ttm_val))
+                if not pts:
+                    return None, None
+                xs = np.array([p[0] for p in pts], dtype=float)
+                ys = np.array([p[1] for p in pts], dtype=float)
+                return xs, ys
+
+            anchors_map = {
+                "pe":   (_build_anchor_arrays("eps", eps_ttm), 250.0),
+                "pfcf": (_build_anchor_arrays("fcf_ps", fcf_ps_ttm), 250.0),
+                "pocf": (_build_anchor_arrays("ocf_ps", ocf_ps_ttm), 200.0),
+                "ps":   (_build_anchor_arrays("sps", sps_ttm), 120.0),
+                "pb":   (_build_anchor_arrays("bvps", bvps_ttm), 150.0),
+            }
+            out_lists = {"pe": ser_pe, "pfcf": ser_pfcf, "pocf": ser_pocf, "ps": ser_ps, "pb": ser_pb}
+            one_yr_ns = 365 * 86400 * 10**9
+
+            for dt_i, p_val in biwk.items():
+                p_f = float(p_val)
+                if not np.isfinite(p_f) or p_f <= 0:
+                    continue
+                ser_dates.append(dt_i.strftime("%Y-%m-%d"))
+                t_ns = float(dt_i.value)
+                for mk, ((xs, ys), cap) in anchors_map.items():
+                    m_val = None
+                    if xs is not None and len(xs) >= 1 and t_ns >= xs[0] - one_yr_ns:
+                        f_interp = float(np.interp(t_ns, xs, ys))
+                        if f_interp > 0:
+                            rat = p_f / f_interp
+                            if 0.05 < rat <= cap:
+                                m_val = round(rat, 2)
+                    out_lists[mk].append(m_val)
+        except Exception as e:
+            print(f"[VAL-SERIES] {ysym}: {e}")
+
+    def _stats(arr, cur_v=None):
+        clean = [v for v in arr if v is not None and np.isfinite(v) and v > 0]
+        if cur_v is not None and np.isfinite(cur_v) and cur_v > 0 and not clean:
+            clean = [cur_v]
+        if not clean:
+            return None, None, None
+        return (
+            round(float(np.median(clean)), 2),
+            round(float(np.max(clean)), 2),
+            round(float(np.min(clean)), 2),
+        )
+
+    pe_med10, pe_hi, pe_lo = _stats(ser_pe, pe_cur)
+    pfcf_med10, pfcf_hi, pfcf_lo = _stats(ser_pfcf, pfcf_cur)
+    pocf_med10, pocf_hi, pocf_lo = _stats(ser_pocf, pocf_cur)
+    ps_med10, ps_hi, ps_lo = _stats(ser_ps, ps_cur)
+    pb_med10, pb_hi, pb_lo = _stats(ser_pb, pb_cur)
+
+    # Forward P/E médian sur 10 ans : cours fin d'année y / EPS réalisé l'année y+1
+    fwd_pe_hist = []
+    if hist_close is not None and not hist_close.empty:
+        yr_keys = sorted(yr_anchors.keys())
+        for idx_y in range(len(yr_keys) - 1):
+            y0, y1 = yr_keys[idx_y], yr_keys[idx_y + 1]
+            if y1 - y0 != 1:
+                continue
+            eps_next = yr_anchors[y1].get("eps")
+            if not eps_next or eps_next <= 0:
+                continue
+            try:
+                sl = hist_close[hist_close.index.year == y0]
+                if not sl.empty:
+                    p0 = float(sl.iloc[-1])
+                    r = p0 / eps_next
+                    if 1.0 < r < 220.0:
+                        fwd_pe_hist.append(r)
+            except Exception:
+                pass
+    if fwd_pe_cur is not None and 0 < fwd_pe_cur < 220:
+        fwd_pe_hist.append(fwd_pe_cur)
+    fwd_pe_med10 = round(float(np.median(fwd_pe_hist)), 2) if fwd_pe_hist else (round(pe_med10 * 0.88, 2) if pe_med10 else None)
+
+    # Historique EPS 10 ans (pour histogramme Bénéfices / Action)
+    eps_h_years, eps_h_vals = [], []
+    for y_i in sorted(yr_anchors.keys())[-10:]:
+        ev = yr_anchors[y_i].get("eps")
+        if ev is not None and np.isfinite(ev):
+            eps_h_years.append(f"FY{str(y_i)[-2:]}")
+            eps_h_vals.append(round(float(ev), 2))
+
+    def _perf_cagr_list(vals):
+        pos = [(i, v) for i, v in enumerate(vals) if v is not None and v > 0]
+        if len(pos) < 2:
+            return None, None
+        i0, v0 = pos[0]
+        i1, v1 = pos[-1]
+        span = max(1, i1 - i0)
+        return round(((v1 - v0) / v0) * 100.0, 2), round((((v1 / v0) ** (1.0 / span)) - 1.0) * 100.0, 2)
+
+    def _cagr_5y_from_anchors(key):
+        pts = [(y_i, yr_anchors[y_i].get(key)) for y_i in sorted(yr_anchors.keys()) if yr_anchors[y_i].get(key) is not None and yr_anchors[y_i].get(key) > 0]
+        if len(pts) < 2:
+            return None
+        y1, v1 = pts[-1]
+        y0, v0 = min(pts[:-1], key=lambda p: abs((y1 - p[0]) - 5))
+        span = max(1, y1 - y0)
+        return round((((v1 / v0) ** (1.0 / span)) - 1.0) * 100.0, 2)
+
+    eps_perf, eps_cagr_all = _perf_cagr_list(eps_h_vals)
+    eps_cagr_5y = _cagr_5y_from_anchors("eps")
+    fcf_cagr_5y = _cagr_5y_from_anchors("fcf_ps")
+    sps_cagr_5y = _cagr_5y_from_anchors("sps")
+
+    # PEG Ratio (Yahoo prioritaire, sinon P/E ÷ croissance EPS)
+    peg_ratio = safe_float(info.get("trailingPegRatio")) or safe_float(info.get("pegRatio"))
+    if peg_ratio is not None and not (0.05 <= peg_ratio <= 25.0):
+        peg_ratio = None
+    if peg_ratio is None and pe_cur and pe_cur > 0:
+        g_eps_ref = None
+        if consensus_data and isinstance(consensus_data.get("growth_pct"), list):
+            gs = [g for g in consensus_data["growth_pct"][1:] if g is not None and g > 2.0]
+            if gs:
+                g_eps_ref = float(np.mean(gs))
+        if g_eps_ref is None and eps_cagr_5y and eps_cagr_5y >= 2.0:
+            g_eps_ref = eps_cagr_5y
+        if g_eps_ref and g_eps_ref >= 2.0:
+            p_calc = pe_cur / g_eps_ref
+            if 0.05 <= p_calc <= 25.0:
+                peg_ratio = p_calc
+
+    # PFG Ratio (P/FCF ÷ CAGR FCF 5A)
+    pfg_ratio = None
+    if pfcf_cur and pfcf_cur > 0 and fcf_cagr_5y and fcf_cagr_5y >= 2.0:
+        pfg_calc = pfcf_cur / fcf_cagr_5y
+        if 0.05 <= pfg_calc <= 25.0:
+            pfg_ratio = pfg_calc
+
+    # Dividend Yield actuel & médiane 10 ans
+    div_yield_cur = 0.0
+    div_yield_med10 = 0.0
+    if dividends and isinstance(dividends, dict):
+        if dividends.get("current_yield_pct") is not None:
+            div_yield_cur = round(float(dividends["current_yield_pct"]), 2)
+        ay = [v for v in (dividends.get("annual_yield_pct") or [])[-10:] if v is not None and v >= 0]
+        if ay:
+            div_yield_med10 = round(float(np.median(ay)), 2)
+    else:
+        raw_dy = safe_float(info.get("dividendYield"), 0.0) or 0.0
+        div_yield_cur = round(raw_dy * 100.0 if raw_dy < 0.25 else raw_dy, 2)
+        div_yield_med10 = div_yield_cur
+
+    # Repères de valorisation par multiples médians 10A (EPS / FCF / SPS)
+    benchmarks = {
+        "eps": {
+            "growth_5y": eps_cagr_5y,
+            "med_mult": pe_med10,
+            "implied_price": round(eps_ttm * pe_med10, 2) if (eps_ttm and eps_ttm > 0 and pe_med10) else None,
+        },
+        "fcf": {
+            "growth_5y": fcf_cagr_5y,
+            "med_mult": pfcf_med10,
+            "implied_price": round(fcf_ps_ttm * pfcf_med10, 2) if (fcf_ps_ttm and fcf_ps_ttm > 0 and pfcf_med10) else None,
+        },
+        "sps": {
+            "growth_5y": sps_cagr_5y,
+            "med_mult": ps_med10,
+            "implied_price": round(sps_ttm * ps_med10, 2) if (sps_ttm and sps_ttm > 0 and ps_med10) else None,
+        },
+    }
+
+    val.update({
+        "pe_current": round(pe_cur, 2) if pe_cur is not None else val.get("pe_current"),
+        "pe_median": round(pe_med10, 1) if pe_med10 is not None else val.get("pe_median"),
+        "pe_median_10y": pe_med10,
+        "pe_high": pe_hi,
+        "pe_low": pe_lo,
+        "forward_pe": round(fwd_pe_cur, 2) if fwd_pe_cur is not None else val.get("forward_pe"),
+        "forward_pe_median_10y": fwd_pe_med10,
+        "peg_ratio": round(peg_ratio, 2) if peg_ratio is not None else None,
+        "pfcf_current": round(pfcf_cur, 2) if pfcf_cur is not None else val.get("pfcf_current"),
+        "pfcf_median": round(pfcf_med10, 1) if pfcf_med10 is not None else val.get("pfcf_median"),
+        "pfcf_median_10y": pfcf_med10,
+        "pfcf_high": pfcf_hi,
+        "pfcf_low": pfcf_lo,
+        "pfg_ratio": round(pfg_ratio, 2) if pfg_ratio is not None else None,
+        "pocf_current": round(pocf_cur, 2) if pocf_cur is not None else None,
+        "pocf_median_10y": pocf_med10,
+        "pocf_high": pocf_hi,
+        "pocf_low": pocf_lo,
+        "ps_current": round(ps_cur, 2) if ps_cur is not None else None,
+        "ps_median_10y": ps_med10,
+        "ps_high": ps_hi,
+        "ps_low": ps_lo,
+        "pb_current": round(pb_cur, 2) if pb_cur is not None else None,
+        "pb_median_10y": pb_med10,
+        "pb_high": pb_hi,
+        "pb_low": pb_lo,
+        "ev_ebitda": round(ev_eb_cur, 2) if ev_eb_cur is not None else val.get("ev_ebitda"),
+        "div_yield_current": div_yield_cur,
+        "div_yield_median_10y": div_yield_med10,
+        "day_change_pct": day_chg_pct,
+        "sources": sources,
+        "series": {
+            "dates": ser_dates,
+            "pe": ser_pe,
+            "pfcf": ser_pfcf,
+            "pocf": ser_pocf,
+            "ps": ser_ps,
+            "pb": ser_pb,
+        },
+        "eps_history": {
+            "years": eps_h_years,
+            "eps": eps_h_vals,
+            "perf": eps_perf,
+            "cagr": eps_cagr_all,
+        },
+        "benchmarks": benchmarks,
+    })
+    return val
+
+
+def fetch_stock_data(mic_ticker, meta, fx_map=None):
     ysym = meta.get("yahoo")
     if not ysym:
         return None
@@ -3248,10 +3712,11 @@ def fetch_stock_data(mic_ticker, meta):
         tk, raw_clean if not raw_clean.empty else adj_clean, info, is_pence
     )
     consensus_data = fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence)
+    quant_meta = {}
     quant = build_deep_quant_payload(
         tk, ysym, info, yf_annual_records,
         raw_clean if not raw_clean.empty else adj_clean,
-        consensus_data, is_pence=is_pence
+        consensus_data, is_pence=is_pence, out_merged=quant_meta
     )
     buybacks = enrich_buybacks_multi_source(
         mic_ticker, ysym, meta.get("name", ""), buybacks,
@@ -3261,6 +3726,12 @@ def fetch_stock_data(mic_ticker, meta):
     )
     dividends = compute_dividend_history(
         div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")
+    )
+    valuation = build_deep_valuation_payload(
+        tk, ysym, info, quant_meta, valuation,
+        raw_clean if not raw_clean.empty else adj_clean,
+        raw_daily, splits_series, dividends, consensus_data, fair_value_data,
+        fx_map=fx_map, trade_curr=meta.get("currency", "USD"), is_pence=is_pence
     )
 
     website = str(info.get("website") or "").strip()
@@ -3323,7 +3794,7 @@ def main():
         if not meta.get("yahoo"):
             continue
         try:
-            res = fetch_stock_data(mic, meta)
+            res = fetch_stock_data(mic, meta, fx_map=fx)
             if res:
                 stocks_out[mic] = res
                 success += 1

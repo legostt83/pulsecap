@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.5 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.6 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -638,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.5</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.6</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1008,6 +1008,10 @@ let activeRegObjRef = null;
 let activeRegWstpRef = null;
 const liveRegCache = {};
 let activeValMetric = "pe";
+let activeValHorizon = "5y";
+let activeValShowSector = true;
+let activeValInfo = null;
+let activeValExpand = null;
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
 let activeFvFullscreen = false;
@@ -5607,6 +5611,518 @@ function toggleFvOption(optKey) {
   renderStockModal();
 }
 
+// ============================================================================
+// VALORISATION PROFONDE (v4.6) — REPÈRES HISTORIQUES 10A & REPÈRES SECTORIELS
+// ============================================================================
+const SECTOR_VAL_BENCHMARKS = {
+  "Semi-conducteurs & Équipements":            { pe: 28.0, forward_pe: 23.0, pfcf: 32.0, pocf: 24.0, ps: 6.5, pb: 6.5, ev_ebitda: 20.0, div_yield: 0.9 },
+  "Optique, Photonique & Réseaux":             { pe: 26.0, forward_pe: 21.0, pfcf: 28.0, pocf: 21.0, ps: 4.5, pb: 5.0, ev_ebitda: 18.0, div_yield: 0.6 },
+  "Logiciels, Cloud & Cybersécurité":          { pe: 32.0, forward_pe: 26.0, pfcf: 28.0, pocf: 23.0, ps: 7.5, pb: 8.5, ev_ebitda: 24.0, div_yield: 0.5 },
+  "Défense, Aérospatiale & Spatial":           { pe: 24.0, forward_pe: 20.5, pfcf: 26.0, pocf: 19.0, ps: 2.8, pb: 4.8, ev_ebitda: 16.5, div_yield: 1.5 },
+  "Industrie, Robotique & Électrification":    { pe: 22.0, forward_pe: 18.5, pfcf: 24.0, pocf: 17.5, ps: 2.5, pb: 4.0, ev_ebitda: 14.5, div_yield: 1.8 },
+  "Nucléaire & Uranium":                       { pe: 25.0, forward_pe: 21.0, pfcf: 28.0, pocf: 18.0, ps: 4.2, pb: 3.6, ev_ebitda: 15.5, div_yield: 1.2 },
+  "Énergie Fossile (Pétrole & Gaz)":           { pe: 11.5, forward_pe: 10.5, pfcf: 12.0, pocf: 7.0,  ps: 1.3, pb: 1.8, ev_ebitda: 6.5,  div_yield: 4.2 },
+  "Matériaux Critiques, Mines & Or":           { pe: 16.5, forward_pe: 14.0, pfcf: 18.5, pocf: 11.5, ps: 2.8, pb: 2.3, ev_ebitda: 9.5,  div_yield: 2.2 },
+  "Chimie de Spécialité & Gaz Industriels":    { pe: 22.0, forward_pe: 19.0, pfcf: 24.0, pocf: 16.0, ps: 2.8, pb: 3.8, ev_ebitda: 14.0, div_yield: 2.1 },
+  "Santé Défensive (Pharma & MedTech)":        { pe: 22.5, forward_pe: 18.5, pfcf: 23.0, pocf: 17.5, ps: 4.2, pb: 4.8, ev_ebitda: 15.5, div_yield: 2.0 },
+  "Biotech & Innovation Thérapeutique":        { pe: 28.0, forward_pe: 22.0, pfcf: 30.0, pocf: 22.0, ps: 6.0, pb: 4.5, ev_ebitda: 19.0, div_yield: 0.2 },
+  "Paiements & Infrastructures Financières":   { pe: 27.0, forward_pe: 23.0, pfcf: 25.0, pocf: 21.0, ps: 7.0, pb: 7.5, ev_ebitda: 19.5, div_yield: 0.9 },
+  "Banques & Assurances":                      { pe: 11.5, forward_pe: 10.2, pfcf: 11.0, pocf: 8.5,  ps: 2.2, pb: 1.35, ev_ebitda: 8.5, div_yield: 4.1 },
+  "Consommation Défensive (Staples)":          { pe: 20.0, forward_pe: 18.0, pfcf: 21.0, pocf: 15.0, ps: 2.0, pb: 4.2, ev_ebitda: 13.0, div_yield: 2.8 },
+  "Consommation Discrétionnaire & Luxe":       { pe: 22.0, forward_pe: 19.0, pfcf: 23.0, pocf: 16.5, ps: 2.8, pb: 4.6, ev_ebitda: 14.0, div_yield: 1.4 },
+  "Immobilier (REITs) & Services Collectifs":  { pe: 16.5, forward_pe: 15.0, pfcf: 17.5, pocf: 11.5, ps: 3.5, pb: 1.8, ev_ebitda: 12.5, div_yield: 4.6 }
+};
+const DEFAULT_SECTOR_VAL_BENCHMARK = { pe: 21.0, forward_pe: 18.0, pfcf: 22.0, pocf: 16.0, ps: 3.2, pb: 3.5, ev_ebitda: 13.5, div_yield: 1.8 };
+
+const VAL_HELP_TEXTS = {
+  v_key: "Synthèse des multiples de valorisation actuels comparés à leur médiane historique 10 ans (propre à l'entreprise) et au repère de son secteur macro. Vert = décote vs médiane/secteur ; Corail = prime élevée.",
+  v_bench: "Repères de valorisation croisés : prix impliqués si le titre revenait sur ses multiples médians 10A (EPS, FCF, SPS), positionnement relatif face aux multiples de son secteur macro et objectif moyen du consensus analystes.",
+  v_eps: "Historique du Bénéfice Net Par Action (BNPA / EPS) sur jusqu'à 10 exercices, ajusté des stock splits (sources SEC EDGAR XBRL + Yahoo Finance).",
+  v_price: "Évolution continue du cours sur l'horizon sélectionné (5A ou 10A), avec performance cumulée, taux annuel moyen (CAGR) et linéarité statistique (R²).",
+  v_reg: "Aperçu de la régression log-linéaire (courbe bleue, droite centrale dorée, enveloppe ±1σ/±2σ et zone de projection +1 an). Ouvrez l'onglet Régression pour le zoom interactif complet.",
+  v_pe: "Price / Earnings (P/E) continu : rapport entre le cours et le bénéfice par action (EPS). La ligne dorée indique la médiane historique de l'entreprise ; la ligne violette indique le repère sectoriel.",
+  v_pfcf: "Price / Free Cash Flow (P/FCF) continu : multiple sur le cash réellement disponible après CapEx. Plus fiable que le P/E sur les entreprises à forte génération de trésorerie.",
+  v_pocf: "Price / Operating Cash Flow (P/OCF) continu : multiple sur le flux de trésorerie d'exploitation avant CapEx. Utile pour les groupes en phase d'investissement lourd.",
+  v_ps: "Price / Sales (P/S) continu : multiple de chiffre d'affaires. Indispensable pour valoriser les croissances rapides ou lisser les cycles de marges.",
+  v_pb: "Price / Book (P/B) continu : multiple d'actif net comptable (capitaux propres). Référence clé sur les banques, assurances, foncières et valeurs industrielles."
+};
+
+function toggleValInfo(cardId) {
+  activeValInfo = (activeValInfo === cardId) ? null : cardId;
+  renderStockModal();
+}
+
+function toggleValExpand(cardId) {
+  activeValExpand = (activeValExpand === cardId) ? null : cardId;
+  renderStockModal();
+}
+
+function getSectorValuationBenchmarks(sector) {
+  const base = SECTOR_VAL_BENCHMARKS[sector] || DEFAULT_SECTOR_VAL_BENCHMARK;
+  const out = { ...base, peerCounts: {}, modeLabel: "Réf. marché" };
+
+  // Enrichissement dynamique : médiane des pairs live de votre univers dans le même secteur si >= 4 valeurs
+  const seen = new Set();
+  const peers = [...state.portfolio, ...state.wl1, ...state.wl2].filter(it => {
+    if (!it || it.sector !== sector || seen.has(it.ticker)) return false;
+    seen.add(it.ticker);
+    return true;
+  });
+
+  const keysMap = [
+    ["pe", "pe_current"],
+    ["forward_pe", "forward_pe"],
+    ["pfcf", "pfcf_current"],
+    ["pocf", "pocf_current"],
+    ["ps", "ps_current"],
+    ["pb", "pb_current"],
+    ["ev_ebitda", "ev_ebitda"],
+    ["div_yield", "div_yield_current"]
+  ];
+
+  let livePeerUsed = 0;
+  let maxPeers = 0;
+  keysMap.forEach(([k, field]) => {
+    const vals = [];
+    peers.forEach(p => {
+      const md = (marketCache.stocks || {})[p.ticker];
+      const v = md && md.live_analytics && md.valuation ? md.valuation[field] : null;
+      if (v !== null && v !== undefined && isFinite(v) && (k === "div_yield" ? v >= 0 : v > 0)) {
+        vals.push(Number(v));
+      }
+    });
+    out.peerCounts[k] = vals.length;
+    if (vals.length >= 4) {
+      vals.sort((a, b) => a - b);
+      const medLive = vals[Math.floor(vals.length / 2)];
+      // Lissage 60% pairs live + 40% référence sectorielle longue durée pour éviter les biais d'échantillon
+      out[k] = +(medLive * 0.60 + base[k] * 0.40).toFixed(2);
+      livePeerUsed++;
+      if (vals.length > maxPeers) maxPeers = vals.length;
+    }
+  });
+
+  if (livePeerUsed >= 2) {
+    out.modeLabel = `Réf. secteur + ${maxPeers} pairs`;
+  }
+  return out;
+}
+
+function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
+  const rawVal = (analytics && analytics.valuation) || {};
+  const q = normalizeQuantForDisplay(item, analytics);
+  const div = (analytics && analytics.dividends) || {};
+  const cons = getConsensusData(item, analytics);
+  const pNow = item.price > 0 ? item.price : 100;
+  const hasDeepV46 = !!(rawVal.series && Array.isArray(rawVal.series.dates) && rawVal.series.dates.length >= 12);
+
+  // 1. Construit ou réutilise les séries bi-hebdomadaires continues (10A max)
+  let fullDates = [], fullPe = [], fullPfcf = [], fullPocf = [], fullPs = [], fullPb = [];
+  if (hasDeepV46) {
+    fullDates = rawVal.series.dates;
+    fullPe = rawVal.series.pe || [];
+    fullPfcf = rawVal.series.pfcf || [];
+    fullPocf = rawVal.series.pocf || [];
+    fullPs = rawVal.series.ps || [];
+    fullPb = rawVal.series.pb || [];
+  } else {
+    // Repli fluide depuis reg_series (cours réels!) + quant (fondamentaux réels!) avant le 1er run update_data.py v4.6
+    const rs = analytics.reg_series;
+    const rawDates = (rs && Array.isArray(rs.dates)) ? rs.dates : [];
+    const rawPrices = (rs && Array.isArray(rs.raw_prices) && rs.raw_prices.length === rawDates.length) ? rs.raw_prices : ((rs && rs.prices) || []);
+    const lastMs = rawDates.length ? Date.parse(rawDates[rawDates.length - 1]) : Date.now();
+    const cut10Ms = lastMs - 10 * 365.25 * 86400000;
+
+    // Échantillonnage bi-hebdomadaire (1 point sur 2 si hebdo)
+    const step = rawDates.length > 260 ? 2 : 1;
+    const idxList = [];
+    for (let i = 0; i < rawDates.length; i += step) {
+      const ms = Date.parse(rawDates[i]);
+      if (!isNaN(ms) && ms >= cut10Ms && rawPrices[i] > 0) idxList.push(i);
+    }
+    if (rawDates.length && (!idxList.length || idxList[idxList.length - 1] !== rawDates.length - 1)) {
+      if (rawPrices[rawDates.length - 1] > 0) idxList.push(rawDates.length - 1);
+    }
+
+    const curPe = rawVal.pe_current || 22;
+    const curPfcf = rawVal.pfcf_current || (curPe * 1.05);
+    const curPocf = rawVal.pocf_current || +(curPfcf * 0.72).toFixed(2);
+    const secB = getSectorValuationBenchmarks(item.sector);
+    const curPs = rawVal.ps_current || secB.ps || 4.0;
+    const curPb = rawVal.pb_current || secB.pb || 4.5;
+
+    const gEst = Math.max(-0.08, Math.min(0.28, ((q.rev_cagr ?? (analytics.reg_5y ? analytics.reg_5y.cagr * 100 : 10)) || 10) / 100));
+    const epsNow = pNow / Math.max(curPe, 1);
+    const fcfNow = pNow / Math.max(curPfcf, 1);
+    const ocfNow = pNow / Math.max(curPocf, 1);
+    const spsNow = pNow / Math.max(curPs, 0.2);
+    const bvNow = pNow / Math.max(curPb, 0.2);
+
+    idxList.forEach(i => {
+      const dStr = rawDates[i];
+      const pVal = rawPrices[i];
+      const yrsAgo = Math.max(0, (lastMs - Date.parse(dStr)) / (365.25 * 86400000));
+      const fac = Math.pow(1 + gEst, -yrsAgo);
+      fullDates.push(dStr);
+      const clampM = (v, cap) => (isFinite(v) && v > 0.1 && v <= cap) ? +v.toFixed(2) : null;
+      fullPe.push(clampM(pVal / Math.max(epsNow * fac, 1e-4), 220));
+      fullPfcf.push(clampM(pVal / Math.max(fcfNow * fac, 1e-4), 220));
+      fullPocf.push(clampM(pVal / Math.max(ocfNow * fac, 1e-4), 180));
+      fullPs.push(clampM(pVal / Math.max(spsNow * fac, 1e-4), 90));
+      fullPb.push(clampM(pVal / Math.max(bvNow * Math.pow(1 + gEst * 0.75, -yrsAgo), 1e-4), 120));
+    });
+  }
+
+  const calcStats = (arr) => {
+    const clean = (arr || []).filter(v => v !== null && v !== undefined && isFinite(v) && v > 0);
+    if (!clean.length) return { med: null, hi: null, lo: null };
+    const sorted = [...clean].sort((a, b) => a - b);
+    return {
+      med: +sorted[Math.floor(sorted.length / 2)].toFixed(2),
+      hi: +sorted[sorted.length - 1].toFixed(2),
+      lo: +sorted[0].toFixed(2)
+    };
+  };
+
+  // Découpage sur l'horizon affiché (5A ou 10A) pour les 5 graphiques de multiples
+  const yrsWin = horizonKey === "10y" ? 10 : 5;
+  const lastMs = fullDates.length ? Date.parse(fullDates[fullDates.length - 1]) : Date.now();
+  const winCutMs = lastMs - yrsWin * 365.25 * 86400000;
+  let winStartIdx = 0;
+  for (let i = 0; i < fullDates.length; i++) {
+    if (Date.parse(fullDates[i]) >= winCutMs) { winStartIdx = i; break; }
+  }
+  const winDates = fullDates.slice(winStartIdx);
+  const winSeries = {
+    pe: fullPe.slice(winStartIdx),
+    pfcf: fullPfcf.slice(winStartIdx),
+    pocf: fullPocf.slice(winStartIdx),
+    ps: fullPs.slice(winStartIdx),
+    pb: fullPb.slice(winStartIdx)
+  };
+  const winStats = {
+    pe: calcStats(winSeries.pe),
+    pfcf: calcStats(winSeries.pfcf),
+    pocf: calcStats(winSeries.pocf),
+    ps: calcStats(winSeries.ps),
+    pb: calcStats(winSeries.pb)
+  };
+
+  // Médianes 10 ans (pour la carte Métriques clés)
+  const st10Pe = calcStats(fullPe), st10Pfcf = calcStats(fullPfcf), st10Pocf = calcStats(fullPocf), st10Ps = calcStats(fullPs), st10Pb = calcStats(fullPb);
+  const peCur = rawVal.pe_current ?? lastValid(fullPe);
+  const peMed10 = rawVal.pe_median_10y ?? rawVal.pe_median ?? st10Pe.med;
+  const fwdPeCur = rawVal.forward_pe ?? (cons.per && cons.per[1] ? cons.per[1] : null);
+  const fwdPeMed10 = rawVal.forward_pe_median_10y ?? (peMed10 ? +(peMed10 * 0.88).toFixed(2) : null);
+  const pfcfCur = rawVal.pfcf_current ?? lastValid(fullPfcf);
+  const pfcfMed10 = rawVal.pfcf_median_10y ?? rawVal.pfcf_median ?? st10Pfcf.med;
+  const pocfCur = rawVal.pocf_current ?? lastValid(fullPocf);
+  const pocfMed10 = rawVal.pocf_median_10y ?? st10Pocf.med;
+  const psCur = rawVal.ps_current ?? lastValid(fullPs);
+  const psMed10 = rawVal.ps_median_10y ?? st10Ps.med;
+  const pbCur = rawVal.pb_current ?? lastValid(fullPb);
+  const pbMed10 = rawVal.pb_median_10y ?? st10Pb.med;
+  const evEbCur = rawVal.ev_ebitda ?? null;
+
+  // EPS 10 ans pour l'histogramme Bénéfices / Action
+  let epsHist = rawVal.eps_history && Array.isArray(rawVal.eps_history.years) && rawVal.eps_history.years.length >= 2
+    ? rawVal.eps_history
+    : null;
+  if (!epsHist) {
+    const qEpsValid = (q.eps || []).map((v, i) => [q.years[i], v]).filter(([, v]) => v !== null && v !== undefined && isFinite(v));
+    const eYrs = qEpsValid.map(x => x[0]);
+    const eVals = qEpsValid.map(x => +Number(x[1]).toFixed(2));
+    const pos = eVals.map((v, i) => [i, v]).filter(([, v]) => v > 0);
+    let ePerf = null, eCagr = null;
+    if (pos.length >= 2) {
+      const [i0, v0] = pos[0], [i1, v1] = pos[pos.length - 1];
+      ePerf = +(((v1 - v0) / v0) * 100).toFixed(2);
+      eCagr = +((Math.pow(v1 / v0, 1 / Math.max(1, i1 - i0)) - 1) * 100).toFixed(2);
+    }
+    epsHist = { years: eYrs, eps: eVals, perf: ePerf, cagr: eCagr };
+  }
+
+  // PEG & PFG
+  let pegRatio = rawVal.peg_ratio ?? null;
+  const epsG5 = (rawVal.benchmarks && rawVal.benchmarks.eps && rawVal.benchmarks.eps.growth_5y != null)
+    ? rawVal.benchmarks.eps.growth_5y
+    : (q.key_metrics && q.key_metrics.eps_5y != null ? q.key_metrics.eps_5y : epsHist.cagr);
+  if (pegRatio === null && peCur && epsG5 && epsG5 >= 2) {
+    const c = peCur / epsG5;
+    if (c >= 0.05 && c <= 25) pegRatio = +c.toFixed(2);
+  }
+  let pfgRatio = rawVal.pfg_ratio ?? null;
+  const fcfG5 = (rawVal.benchmarks && rawVal.benchmarks.fcf && rawVal.benchmarks.fcf.growth_5y != null)
+    ? rawVal.benchmarks.fcf.growth_5y
+    : q.fcf_cagr;
+  if (pfgRatio === null && pfcfCur && fcfG5 && fcfG5 >= 2) {
+    const c = pfcfCur / fcfG5;
+    if (c >= 0.05 && c <= 25) pfgRatio = +c.toFixed(2);
+  }
+
+  // Dividend Yield actuel & médiane 10A
+  const divYCur = rawVal.div_yield_current !== undefined && rawVal.div_yield_current !== null
+    ? rawVal.div_yield_current
+    : (div.current_yield_pct !== undefined && div.current_yield_pct !== null ? div.current_yield_pct : 0);
+  let divYMed10 = rawVal.div_yield_median_10y;
+  if (divYMed10 === undefined || divYMed10 === null) {
+    const ay = (div.annual_yield_pct || []).filter(v => v !== null && isFinite(v) && v >= 0);
+    divYMed10 = ay.length ? +([...ay].sort((a, b) => a - b)[Math.floor(ay.length / 2)]).toFixed(2) : 0;
+  }
+
+  // Benchmarks (EPS / FCF / SPS)
+  const epsTtm = (peCur && peCur > 0) ? pNow / peCur : null;
+  const fcfPsTtm = (pfcfCur && pfcfCur > 0) ? pNow / pfcfCur : null;
+  const spsTtm = (psCur && psCur > 0) ? pNow / psCur : null;
+  const rawBm = rawVal.benchmarks || {};
+  const benchmarks = {
+    eps: {
+      growth_5y: (rawBm.eps && rawBm.eps.growth_5y != null) ? rawBm.eps.growth_5y : epsG5,
+      med_mult: (rawBm.eps && rawBm.eps.med_mult != null) ? rawBm.eps.med_mult : peMed10,
+      implied_price: (rawBm.eps && rawBm.eps.implied_price != null) ? rawBm.eps.implied_price : (epsTtm && peMed10 ? +(epsTtm * peMed10).toFixed(2) : null)
+    },
+    fcf: {
+      growth_5y: (rawBm.fcf && rawBm.fcf.growth_5y != null) ? rawBm.fcf.growth_5y : fcfG5,
+      med_mult: (rawBm.fcf && rawBm.fcf.med_mult != null) ? rawBm.fcf.med_mult : pfcfMed10,
+      implied_price: (rawBm.fcf && rawBm.fcf.implied_price != null) ? rawBm.fcf.implied_price : (fcfPsTtm && pfcfMed10 ? +(fcfPsTtm * pfcfMed10).toFixed(2) : null)
+    },
+    sps: {
+      growth_5y: (rawBm.sps && rawBm.sps.growth_5y != null) ? rawBm.sps.growth_5y : (q.key_metrics && q.key_metrics.ca_5y != null ? q.key_metrics.ca_5y : q.rev_cagr),
+      med_mult: (rawBm.sps && rawBm.sps.med_mult != null) ? rawBm.sps.med_mult : psMed10,
+      implied_price: (rawBm.sps && rawBm.sps.implied_price != null) ? rawBm.sps.implied_price : (spsTtm && psMed10 ? +(spsTtm * psMed10).toFixed(2) : null)
+    }
+  };
+
+  // Variation du jour
+  let dayChg = rawVal.day_change_pct ?? null;
+  if (dayChg === null && analytics.reg_series && Array.isArray(analytics.reg_series.raw_prices) && analytics.reg_series.raw_prices.length >= 2) {
+    const rp = analytics.reg_series.raw_prices;
+    const prev = rp[rp.length - 2], last = rp[rp.length - 1];
+    if (prev > 0 && last > 0) dayChg = +(((last - prev) / prev) * 100).toFixed(2);
+  }
+
+  return {
+    hasDeepV46,
+    sources: Array.isArray(rawVal.sources) && rawVal.sources.length ? rawVal.sources : q.sources,
+    pe_current: peCur, pe_median_10y: peMed10,
+    forward_pe: fwdPeCur, forward_pe_median_10y: fwdPeMed10,
+    peg_ratio: pegRatio,
+    pfcf_current: pfcfCur, pfcf_median_10y: pfcfMed10,
+    pfg_ratio: pfgRatio,
+    pocf_current: pocfCur, pocf_median_10y: pocfMed10,
+    ps_current: psCur, ps_median_10y: psMed10,
+    pb_current: pbCur, pb_median_10y: pbMed10,
+    ev_ebitda: evEbCur,
+    div_yield_current: divYCur, div_yield_median_10y: divYMed10,
+    day_change_pct: dayChg,
+    winDates, winSeries, winStats,
+    eps_history: epsHist,
+    benchmarks,
+    cons
+  };
+}
+
+function renderValPriceChart(canvasId, dates, prices, currency) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !dates.length || !prices.length) return;
+  const ctx = canvas.getContext("2d");
+  const grad = ctx.createLinearGradient(0, 0, 0, 190);
+  grad.addColorStop(0, "rgba(16, 185, 129, 0.24)");
+  grad.addColorStop(1, "rgba(16, 185, 129, 0.01)");
+  activeCharts.push(new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: dates,
+      datasets: [{
+        label: "Cours",
+        data: prices,
+        borderColor: "#10B981",
+        backgroundColor: grad,
+        fill: true,
+        borderWidth: 2.0,
+        pointRadius: 0,
+        pointHoverRadius: 3.5,
+        tension: 0.15
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => `Cours : ${fmtNum(c.raw)} ${currency}` } }
+      },
+      scales: {
+        x: {
+          ticks: {
+            color: "#94A3B8", font: { size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5,
+            callback: function(v) { const lb = this.getLabelForValue(v); return lb ? String(lb).slice(0, 4) : ""; }
+          },
+          grid: { display: false }, border: { display: false }
+        },
+        y: {
+          display: false
+        }
+      }
+    }
+  }));
+}
+
+function renderValMiniRegChart(canvasId, reg, currency) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !reg) return;
+  const projShadePlugin = {
+    id: "valRegProjShade",
+    beforeDatasetsDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.x || !reg.projSteps) return;
+      const xStart = scales.x.getPixelForValue(reg.histLen - 1);
+      ctx.save();
+      ctx.fillStyle = "rgba(148, 163, 184, 0.08)";
+      ctx.fillRect(xStart, chartArea.top, Math.max(0, chartArea.right - xStart), chartArea.bottom - chartArea.top);
+      ctx.font = "600 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.fillStyle = "#94A3B8";
+      ctx.textAlign = "center";
+      ctx.fillText("Projection", xStart + (chartArea.right - xStart) / 2, chartArea.top + 14);
+      ctx.restore();
+    }
+  };
+  activeCharts.push(new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: reg.allDates,
+      datasets: [
+        { label: "+2σ", data: reg.up2, borderColor: "rgba(148,163,184,0.35)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+        { label: "+1σ", data: reg.up1, borderColor: "rgba(148,163,184,0.28)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+        { label: "Centrale", data: reg.centerFull, borderColor: "#F59E0B", borderWidth: 2, pointRadius: 0 },
+        { label: "-1σ", data: reg.dn1, borderColor: "rgba(148,163,184,0.28)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+        { label: "-2σ", data: reg.dn2, borderColor: "rgba(148,163,184,0.35)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+        { label: "Cours", data: reg.priceSeries, borderColor: "#3B82F6", borderWidth: 1.8, pointRadius: 0, tension: 0.1 }
+      ]
+    },
+    plugins: [projShadePlugin],
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: c => (c.dataset.label === "Cours" || c.dataset.label === "Centrale")
+              ? `${c.dataset.label} : ${fmtNum(c.raw)} ${currency}`
+              : null
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: {
+            color: "#94A3B8", font: { size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5,
+            callback: function(v) { const lb = this.getLabelForValue(v); return lb ? String(lb).slice(0, 4) : ""; }
+          },
+          grid: { display: false }, border: { display: false }
+        },
+        y: { type: "logarithmic", display: false }
+      }
+    }
+  }));
+}
+
+function renderValMultipleLineChart(canvasId, dates, values, medianVal, sectorVal, showSector, labelName) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !dates.length) return;
+  const clean = (values || []).filter(v => v !== null && v !== undefined && isFinite(v) && v > 0);
+  if (!clean.length) return;
+
+  const allVals = [...clean];
+  if (medianVal && isFinite(medianVal)) allVals.push(medianVal);
+  if (showSector && sectorVal && isFinite(sectorVal)) allVals.push(sectorVal);
+  const maxV = Math.max(...allVals), minV = Math.min(...allVals);
+  const pad = Math.max((maxV - minV) * 0.12, 0.8);
+
+  const refPlugin = {
+    id: "valMultRefs",
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.y) return;
+      ctx.save();
+      const drawRef = (val, text, strokeCol, textCol, dashArr, alignLeft = false) => {
+        if (val === null || val === undefined || !isFinite(val)) return;
+        const y = scales.y.getPixelForValue(val);
+        if (y < chartArea.top - 4 || y > chartArea.bottom + 4) return;
+        ctx.beginPath();
+        ctx.setLineDash(dashArr);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.4;
+        ctx.moveTo(chartArea.left, y);
+        ctx.lineTo(chartArea.right, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "700 9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+        const tw = ctx.measureText(text).width;
+        const tx = alignLeft ? (chartArea.left + 4) : (chartArea.right - tw - 4);
+        const ty = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, y - 6));
+        ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+        ctx.fillRect(tx - 3, ty - 7, tw + 6, 13);
+        ctx.fillStyle = textCol;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, tx, ty);
+      };
+      if (medianVal && isFinite(medianVal)) {
+        drawRef(medianVal, `Médiane : ${Number(medianVal).toFixed(2).replace(".", ",")}`, "rgba(234, 179, 8, 0.85)", "#FDE047", [5, 4], false);
+      }
+      if (showSector && sectorVal && isFinite(sectorVal)) {
+        drawRef(sectorVal, `Secteur : ${Number(sectorVal).toFixed(1).replace(".", ",")}`, "rgba(167, 139, 250, 0.82)", "#C4B5FD", [2, 3], true);
+      }
+      ctx.restore();
+    }
+  };
+
+  activeCharts.push(new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: dates,
+      datasets: [{
+        label: labelName,
+        data: values,
+        borderColor: "#3B82F6",
+        backgroundColor: "rgba(59, 130, 246, 0.08)",
+        fill: true,
+        borderWidth: 1.8,
+        pointRadius: 0,
+        pointHoverRadius: 3.5,
+        spanGaps: true,
+        tension: 0.1
+      }]
+    },
+    plugins: [refPlugin],
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      layout: { padding: { top: 8, bottom: 2, left: 2, right: 2 } },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => `${labelName} : ${Number(c.raw).toFixed(2).replace(".", ",")}x` } }
+      },
+      scales: {
+        x: {
+          ticks: {
+            color: "#94A3B8", font: { size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5,
+            callback: function(v) { const lb = this.getLabelForValue(v); return lb ? String(lb).slice(0, 4) : ""; }
+          },
+          grid: { display: false }, border: { display: false }
+        },
+        y: {
+          display: false,
+          suggestedMin: Math.max(0, minV - pad),
+          suggestedMax: maxV + pad
+        }
+      }
+    }
+  }));
+}
+
 function openStockModal(source, ticker) {
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return;
@@ -5623,6 +6139,8 @@ function openStockModal(source, ticker) {
   activeQuantExpand = null;
   activeBbInfo = null;
   activeBbExpand = null;
+  activeValInfo = null;
+  activeValExpand = null;
   const savedStart = (state.regStarts || {})[ticker];
   if (savedStart) {
     activeRegHorizon = "custom";
@@ -5649,7 +6167,7 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "buybacks" || activeModalTab === "fairvalue");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
     panelEl.classList.toggle("landscape-fv-active", activeModalTab === "fairvalue");
   }
@@ -6295,26 +6813,239 @@ function renderStockModal() {
       `;
     }
   } else if (activeModalTab === "valuation") {
-    const val = analytics.valuation || {};
-    const isPe = activeValMetric === "pe";
-    const cur = isPe ? val.pe_current : val.pfcf_current;
-    const med = isPe ? val.pe_median : val.pfcf_median;
-    const diff = (cur && med) ? (cur - med) / med : null;
-    const diffCol = diff === null ? "text-slate-400" : diff <= -0.1 ? "text-emerald-400" : diff >= 0.15 ? "text-rose-400" : "text-sky-300";
-    bodyHtml = `
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-slate-300">Historique des multiples (4–5 ans)</span>
-        <div class="flex gap-1 bg-slate-900 p-0.5 rounded-lg text-[11px]">
-          <button onclick="activeValMetric='pe';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${isPe?'bg-emerald-500 text-slate-950':'text-slate-400'}">PER</button>
-          <button onclick="activeValMetric='pfcf';renderStockModal()" class="px-2.5 py-1 rounded-md font-bold ${!isPe?'bg-emerald-500 text-slate-950':'text-slate-400'}">P / FCF</button>
+    const v = normalizeValuationForDisplay(item, analytics, activeValHorizon);
+    const secB = getSectorValuationBenchmarks(item.sector);
+    const pNow = item.price > 0 ? item.price : 100;
+
+    // Régression log-linéaire pour la carte Prix + la carte Régression linéaire
+    const rs = analytics.reg_series;
+    const allRegDates = (rs && rs.dates) || [];
+    const startH = getDefaultRegStartDate(allRegDates, activeValHorizon);
+    const miniReg = computeHibooRegression(rs, startH, { withDividends: false, projYears: 1 });
+    const pSeriesClean = miniReg ? miniReg.priceSeries.slice(0, miniReg.histLen) : [];
+    const pDatesClean = miniReg ? miniReg.allDates.slice(0, miniReg.histLen) : [];
+    const pricePerfPct = (pSeriesClean.length >= 2 && pSeriesClean[0] > 0)
+      ? +(((pSeriesClean[pSeriesClean.length - 1] - pSeriesClean[0]) / pSeriesClean[0]) * 100).toFixed(2)
+      : null;
+
+    const fmtX = (val, d = 2) => (val !== null && val !== undefined && isFinite(val)) ? Number(val).toFixed(d).replace(".", ",") : "N/A";
+    const fmtPct2 = (val, sign = false) => (val !== null && val !== undefined && isFinite(val))
+      ? `${sign && val > 0 ? "+" : ""}${Number(val).toFixed(2).replace(".", ",")}%`
+      : "—";
+
+    const valToneCls = (cur, med, sec, higherIsBetter = false) => {
+      if (cur === null || cur === undefined || !isFinite(cur)) return "text-slate-400";
+      const ref = (med && sec) ? (med * 0.55 + sec * 0.45) : (med || sec);
+      if (!ref || ref <= 0) return "text-slate-100";
+      if (higherIsBetter) return cur >= ref * 1.08 ? "text-emerald-400" : cur >= ref * 0.85 ? "text-amber-300" : "text-rose-400";
+      return cur <= ref * 0.90 ? "text-emerald-400" : cur <= ref * 1.15 ? "text-amber-300" : "text-rose-400";
+    };
+
+    const valCardHead = (id, title, extraRight = "") => `
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-sm font-extrabold text-white tracking-tight truncate">${title}</span>
+          <button type="button" onclick="toggleValInfo('${id}')" title="Définition" class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[9.5px] font-bold flex items-center justify-center border border-slate-700 shrink-0">?</button>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${extraRight}
+          <button type="button" onclick="toggleValExpand('${id}')" title="${activeValExpand === id ? 'Réduire' : 'Agrandir'}" class="w-6 h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white text-xs flex items-center justify-center border border-slate-700/70 shrink-0">${activeValExpand === id ? '✕' : '⤢'}</button>
         </div>
       </div>
-      <div class="grid grid-cols-3 gap-2 text-center">
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">${isPe?"PER Actuel":"P/FCF Actuel"}</div><div class="text-base font-extrabold text-white">${cur?cur+"x":"N/A"}</div><div class="text-[10px] text-slate-400">Fwd: ${val.forward_pe?val.forward_pe+"x":"—"}</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Médiane hist.</div><div class="text-base font-extrabold text-amber-300">${med?med+"x":"N/A"}</div><div class="text-[10px] text-slate-400">EV/EB: ${val.ev_ebitda?val.ev_ebitda+"x":"—"}</div></div>
-        <div class="bg-slate-900/80 rounded-xl p-2.5"><div class="text-[10px] text-slate-400">Écart / Méd.</div><div class="text-base font-extrabold ${diffCol}">${diff!==null?fmtPct(diff):"N/A"}</div><div class="text-[10px] text-slate-400">${diff!==null?(diff<0?"Décote":"Prime"):"—"}</div></div>
+      ${activeValInfo === id ? `<div class="text-[10px] text-slate-300 bg-slate-900/95 border border-slate-700/80 rounded-xl px-2.5 py-1.5 leading-snug">${VAL_HELP_TEXTS[id] || ""}</div>` : ""}
+    `;
+
+    // Calcul prime / décote moyenne vs secteur sur les multiples disponibles
+    const secComps = [
+      ["P/E", v.pe_current, secB.pe],
+      ["P/FCF", v.pfcf_current, secB.pfcf],
+      ["P/S", v.ps_current, secB.ps],
+      ["P/B", v.pb_current, secB.pb]
+    ].filter(([, c, s]) => c > 0 && s > 0).map(([lbl, c, s]) => ({ lbl, diff: (c - s) / s }));
+    const avgSecDiff = secComps.length ? secComps.reduce((a, b) => a + b.diff, 0) / secComps.length : null;
+    const secDiffCls = avgSecDiff === null ? "text-slate-400" : avgSecDiff <= -0.10 ? "text-emerald-400" : avgSecDiff <= 0.15 ? "text-amber-300" : "text-rose-400";
+
+    const impliedPrices = [v.benchmarks.eps.implied_price, v.benchmarks.fcf.implied_price, v.benchmarks.sps.implied_price].filter(x => x !== null && isFinite(x) && x > 0);
+    const avgImplied = impliedPrices.length ? impliedPrices.reduce((a, b) => a + b, 0) / impliedPrices.length : null;
+
+    const kmRow = (lbl, cur, med10, secVal, suffix = "", higherIsBetter = false) => {
+      const col = valToneCls(cur, med10, secVal, higherIsBetter);
+      const curStr = cur !== null && cur !== undefined && isFinite(cur) ? fmtX(cur, 2) + suffix : "N/A";
+      const medStr = med10 !== null && med10 !== undefined && isFinite(med10) ? fmtX(med10, 2) + suffix : "—";
+      const secStr = secVal !== null && secVal !== undefined && isFinite(secVal) ? fmtX(secVal, 1) + suffix : "—";
+      return `
+        <div class="py-1 border-b border-slate-800/70 last:border-b-0">
+          <div class="text-[9.5px] font-bold tracking-wider uppercase text-slate-400">${lbl}</div>
+          <div class="flex items-baseline gap-1.5 flex-wrap mt-0.5">
+            <span class="text-xs sm:text-sm font-extrabold ${col}">${curStr}</span>
+            ${(med10 !== null && med10 !== undefined) ? `<span class="text-[9.5px] text-slate-400">méd. 10A : <b class="text-slate-200">${medStr}</b></span>` : ""}
+            ${(activeValShowSector && secVal !== null && secVal !== undefined) ? `<span class="text-[9.5px] text-violet-300/90">• sect. : <b>${secStr}</b></span>` : ""}
+          </div>
+        </div>
+      `;
+    };
+
+    const buildValCard = (id, isExpanded = false) => {
+      const hCls = isExpanded ? "h-[50vh] min-h-[280px]" : "h-44";
+      const cid = (base) => isExpanded ? `${base}Exp` : base;
+
+      if (id === "v_key") {
+        return `
+          ${valCardHead("v_key", "Métriques clés")}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
+            <div>
+              ${kmRow("P/E", v.pe_current, v.pe_median_10y, secB.pe)}
+              ${kmRow("FORWARD P/E", v.forward_pe, v.forward_pe_median_10y, secB.forward_pe)}
+              ${kmRow("PEG RATIO", v.peg_ratio, 1.5, null)}
+              ${kmRow("P/FCF", v.pfcf_current, v.pfcf_median_10y, secB.pfcf)}
+              ${kmRow("PFG RATIO", v.pfg_ratio, 1.8, null)}
+            </div>
+            <div>
+              ${kmRow("P/OCF", v.pocf_current, v.pocf_median_10y, secB.pocf)}
+              ${kmRow("P/S", v.ps_current, v.ps_median_10y, secB.ps)}
+              ${kmRow("P/B", v.pb_current, v.pb_median_10y, secB.pb)}
+              ${kmRow("DIVIDEND YIELD", v.div_yield_current, v.div_yield_median_10y, secB.div_yield, "%", true)}
+              ${kmRow("EV / EBITDA", v.ev_ebitda, null, secB.ev_ebitda)}
+            </div>
+          </div>
+        `;
+      }
+
+      if (id === "v_bench") {
+        const subBox = (title, tag, g5, mult, secM, impP) => {
+          const impCol = (impP && pNow > 0) ? (impP >= pNow * 1.1 ? "text-emerald-400" : impP >= pNow * 0.92 ? "text-sky-300" : "text-rose-400") : "text-slate-400";
+          return `
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2 space-y-1 text-[10px]">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-1">
+                <span class="font-extrabold text-white">${title}</span>
+                <span class="text-[9px] text-slate-400">${tag}</span>
+              </div>
+              <div class="flex justify-between"><span class="text-slate-400">Croiss. 5A :</span><b class="text-slate-100">${fmtPct2(g5)}</b></div>
+              <div class="flex justify-between"><span class="text-slate-400">Méd. 10A :</span><b class="text-amber-300">${fmtX(mult, 2)}x</b></div>
+              ${secM ? `<div class="flex justify-between"><span class="text-violet-300/85">Secteur :</span><b class="text-violet-300">${fmtX(secM, 1)}x</b></div>` : ""}
+              <div class="flex justify-between pt-0.5 border-t border-slate-800/70"><span class="text-slate-400">Prix méd. :</span><b class="${impCol}">${impP ? fmtNum(impP) + " " + item.currency : "—"}</b></div>
+            </div>
+          `;
+        };
+        return `
+          ${valCardHead("v_bench", "Repères de Valorisation")}
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] bg-slate-900/60 rounded-xl px-2.5 py-1.5 border border-slate-800/80">
+            <span>Prix médian moy. : <b class="${avgImplied && avgImplied >= pNow ? 'text-emerald-300' : 'text-sky-300'}">${avgImplied ? fmtNum(avgImplied) + " " + item.currency : "—"}</b></span>
+            <span>vs Secteur : <b class="${secDiffCls}">${avgSecDiff !== null ? fmtPct(avgSecDiff) : "—"}</b></span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            ${subBox("EPS", "Méd. P/E 10A", v.benchmarks.eps.growth_5y, v.benchmarks.eps.med_mult, secB.pe, v.benchmarks.eps.implied_price)}
+            ${subBox("FCF", "Méd. P/FCF 10A", v.benchmarks.fcf.growth_5y, v.benchmarks.fcf.med_mult, secB.pfcf, v.benchmarks.fcf.implied_price)}
+            ${subBox("SPS", "Méd. P/S 10A", v.benchmarks.sps.growth_5y, v.benchmarks.sps.med_mult, secB.ps, v.benchmarks.sps.implied_price)}
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2 flex flex-col justify-between space-y-1 text-[10px]">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-1">
+                <span class="font-extrabold text-violet-300">Secteur &amp; Cons.</span>
+                <span class="text-[9px] text-slate-400">${v.cons.analyst_count ? v.cons.analyst_count + " avis" : secB.modeLabel}</span>
+              </div>
+              <div class="space-y-0.5">
+                <div class="flex justify-between"><span class="text-slate-400">Consensus :</span><b class="text-sky-300">${v.cons.target_mean ? fmtNum(v.cons.target_mean) + " " + item.currency : "—"}</b></div>
+                <div class="flex justify-between"><span class="text-slate-400">Potentiel :</span><b class="${v.cons.upside_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${v.cons.upside_pct !== null ? fmtPct(v.cons.upside_pct) : "—"}</b></div>
+                <div class="flex justify-between"><span class="text-violet-300/85">Prime sect. :</span><b class="${secDiffCls}">${avgSecDiff !== null ? fmtPct(avgSecDiff) : "—"}</b></div>
+              </div>
+              <button type="button" onclick="activeModalTab='fairvalue';renderStockModal()" class="w-full py-1 mt-0.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-[9.5px] border border-sky-500/30">🧮 Simuler Prix Juste →</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (id === "v_eps") {
+        return `
+          ${valCardHead("v_eps", "Bénéfices / Action (EPS)")}
+          ${v.eps_history.eps.length >= 2 ? `<div class="${hCls}"><canvas id="${cid('vChartEps')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Historique EPS insuffisant</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantPill("Perf", v.eps_history.perf)}
+            ${quantPill("CAGR", v.eps_history.cagr)}
+          </div>
+        `;
+      }
+
+      if (id === "v_price") {
+        const chgCls = v.day_change_pct === null ? "text-slate-400" : v.day_change_pct >= 0 ? "text-emerald-400" : "text-rose-400";
+        const priceTitle = `${fmtNum(pNow)} ${item.currency}` + (v.day_change_pct !== null ? ` <span class="text-xs font-bold ${chgCls}">↗ ${fmtPct2(v.day_change_pct, true)}</span>` : "");
+        return `
+          ${valCardHead("v_price", priceTitle)}
+          ${pSeriesClean.length >= 4 ? `<div class="${hCls}"><canvas id="${cid('vChartPrice')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Historique cours indisponible</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantPill("Perf", pricePerfPct)}
+            ${quantPill("CAGR", miniReg ? +(miniReg.cagr * 100).toFixed(1) : null)}
+            ${quantColorPill("Linéarité", miniReg ? miniReg.r2.toFixed(2).replace(".", ",") : "—", "green")}
+          </div>
+        `;
+      }
+
+      if (id === "v_reg") {
+        return `
+          ${valCardHead("v_reg", "Régression linéaire", `<button type="button" onclick="activeModalTab='regression';renderStockModal()" class="px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[9.5px] font-bold text-sky-300 border border-slate-700">Détail →</button>`)}
+          ${miniReg ? `<div class="${hCls}"><canvas id="${cid('vChartReg')}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Historique insuffisant</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("Prix", `${fmtNum(pNow)} ${item.currency}`, "blue")}
+            ${quantColorPill("Régression", miniReg ? `${fmtNum(miniReg.centerNow)} ${item.currency}` : "—", "gold")}
+            ${quantColorPill("Pente", miniReg ? `${(miniReg.cagr * 100).toFixed(1).replace(".", ",")}%/an` : "—", "coral")}
+          </div>
+        `;
+      }
+
+      const multMap = {
+        v_pe:   { title: "Price / Earnings (P/E)", key: "pe", sec: secB.pe, cid: "vChartPe" },
+        v_pfcf: { title: "Price / Free Cash Flow (P/FCF)", key: "pfcf", sec: secB.pfcf, cid: "vChartPfcf" },
+        v_pocf: { title: "Price / Operating Cash Flow (P/OCF)", key: "pocf", sec: secB.pocf, cid: "vChartPocf" },
+        v_ps:   { title: "Price / Sales (P/S)", key: "ps", sec: secB.ps, cid: "vChartPs" },
+        v_pb:   { title: "Price / Book (P/B)", key: "pb", sec: secB.pb, cid: "vChartPb" }
+      };
+      const mc = multMap[id];
+      if (mc) {
+        const st = v.winStats[mc.key];
+        const hasSeries = (v.winSeries[mc.key] || []).some(x => x !== null && isFinite(x));
+        return `
+          ${valCardHead(id, mc.title)}
+          ${hasSeries ? `<div class="${hCls}"><canvas id="${cid(mc.cid)}"></canvas></div>` : `<div class="h-36 flex items-center justify-center text-xs text-slate-500">Multiple non significatif (bénéfices/flux négatifs)</div>`}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+            ${quantColorPill("High", fmtX(st.hi, 2), "coral")}
+            ${quantColorPill("Médiane", fmtX(st.med, 2), "gold")}
+            ${quantColorPill("Low", fmtX(st.lo, 2), "green")}
+            ${activeValShowSector ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-violet-500/15 text-violet-300 border-violet-500/35">Secteur: ${fmtX(mc.sec, 1)}</span>` : ""}
+          </div>
+        `;
+      }
+      return "";
+    };
+
+    const valCardOrder = ["v_key", "v_bench", "v_eps", "v_price", "v_reg", "v_pe", "v_pfcf", "v_pocf", "v_ps", "v_pb"];
+
+    bodyHtml = `
+      <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] px-3 py-2 rounded-xl bg-slate-900/85 border border-slate-800 text-slate-300">
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+            <button type="button" onclick="activeValHorizon='5y';renderStockModal()" class="px-2.5 py-0.5 rounded-md font-bold ${activeValHorizon==='5y'?'bg-emerald-500 text-slate-950':'text-slate-400'}">5 ans</button>
+            <button type="button" onclick="activeValHorizon='10y';renderStockModal()" class="px-2.5 py-0.5 rounded-md font-bold ${activeValHorizon==='10y'?'bg-emerald-500 text-slate-950':'text-slate-400'}">10 ans</button>
+          </div>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <span class="hiboo-switch"><input type="checkbox" ${activeValShowSector ? "checked" : ""} onchange="activeValShowSector=this.checked;renderStockModal()" /><span class="hiboo-slider"></span></span>
+            <span class="text-violet-300 font-semibold">Repères secteur (${secB.modeLabel})</span>
+          </label>
+        </div>
+        <span class="text-[10px] text-slate-400 truncate">Sources : <b class="text-emerald-300">${v.sources.join(" + ")}</b></span>
       </div>
-      <div class="bg-slate-900/70 rounded-2xl p-3 h-60"><canvas id="modalValChart"></canvas></div>
+      ${(!v.hasDeepV46 && !analytics.isPreview) ? `
+        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
+          ⏳ <b>MAJ bot v4.6 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v4.6</code> pour calculer les séries bi-hebdomadaires 10 ans exactes (P/E, Forward P/E, P/FCF, P/OCF, P/S, P/B, PEG, PFG).
+        </div>
+      ` : ""}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        ${valCardOrder.map(id => `<div class="quant-card">${buildValCard(id, false)}</div>`).join("")}
+      </div>
+      ${activeValExpand ? `
+        <div class="quant-expand-overlay" onclick="if(event.target===this) toggleValExpand(null)">
+          <div class="quant-expand-panel">
+            ${buildValCard(activeValExpand, true)}
+          </div>
+        </div>
+      ` : ""}
     `;
   } else if (activeModalTab === "fairvalue") {
     const base = getFvBaseline(item, analytics);
@@ -6920,7 +7651,7 @@ function renderStockModal() {
     <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-6 gap-1 bg-slate-900 p-1 rounded-xl text-[11px] font-bold">
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quantitatif</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
-      <button onclick="activeModalTab='valuation';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='valuation'?'bg-emerald-500 text-slate-950':'text-slate-400'}">💎 Multiples</button>
+      <button onclick="activeModalTab='valuation';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='valuation'?'bg-emerald-500 text-slate-950':'text-slate-400'}">💎 Valorisation</button>
       <button onclick="activeModalTab='fairvalue';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='fairvalue'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧮 Prix Juste</button>
       <button onclick="activeModalTab='buybacks';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='buybacks'?'bg-emerald-500 text-slate-950':'text-slate-400'}">🔄 Buybacks &amp; Div.</button>
       <button onclick="activeModalTab='edit';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='edit'?'bg-emerald-500 text-slate-950':'text-slate-400'}">✏️ Éditer</button>
@@ -7122,21 +7853,30 @@ function renderStockModal() {
       }
     }
   } else if (activeModalTab === "valuation") {
-    const val = analytics.valuation || {};
-    const isPe = activeValMetric === "pe";
-    const series = isPe ? (val.pe || []) : (val.pfcf || []);
-    const med = isPe ? val.pe_median : val.pfcf_median;
-    activeCharts.push(new Chart(document.getElementById("modalValChart"), {
-      type: "bar",
-      data: {
-        labels: val.years || [],
-        datasets: [
-          { label: isPe ? "PER (x)" : "P/FCF (x)", data: series, backgroundColor: series.map((_, i) => i === series.length - 1 ? "#34D399" : "#3B82F6"), borderRadius: 6 },
-          ...(med ? [{ type: "line", label: `Médiane (${med}x)`, data: (val.years || []).map(() => med), borderColor: "#F59E0B", borderDash: [6,4], borderWidth: 2, pointRadius: 0 }] : [])
-        ]
-      },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { y: { ticks: { color: "#94A3B8", callback: v => v + "x" }, grid: { color: "rgba(148,163,184,0.1)" } }, x: { ticks: { color: "#CBD5E1" }, grid: { display: false } } } }
-    }));
+    const v = normalizeValuationForDisplay(item, analytics, activeValHorizon);
+    const secB = getSectorValuationBenchmarks(item.sector);
+    const rs = analytics.reg_series;
+    const allRegDates = (rs && rs.dates) || [];
+    const startH = getDefaultRegStartDate(allRegDates, activeValHorizon);
+    const miniReg = computeHibooRegression(rs, startH, { withDividends: false, projYears: 1 });
+
+    const drawValChartsWithSuffix = (sfx = "") => {
+      if (v.eps_history.eps.length >= 2) {
+        renderQuantBarChart("vChartEps" + sfx, v.eps_history.years, v.eps_history.eps, "shares", "#EAB308", "#CA8A04", 0);
+      }
+      if (miniReg) {
+        renderValPriceChart("vChartPrice" + sfx, miniReg.allDates.slice(0, miniReg.histLen), miniReg.priceSeries.slice(0, miniReg.histLen), item.currency);
+        renderValMiniRegChart("vChartReg" + sfx, miniReg, item.currency);
+      }
+      renderValMultipleLineChart("vChartPe" + sfx, v.winDates, v.winSeries.pe, v.winStats.pe.med, secB.pe, activeValShowSector, "P/E");
+      renderValMultipleLineChart("vChartPfcf" + sfx, v.winDates, v.winSeries.pfcf, v.winStats.pfcf.med, secB.pfcf, activeValShowSector, "P/FCF");
+      renderValMultipleLineChart("vChartPocf" + sfx, v.winDates, v.winSeries.pocf, v.winStats.pocf.med, secB.pocf, activeValShowSector, "P/OCF");
+      renderValMultipleLineChart("vChartPs" + sfx, v.winDates, v.winSeries.ps, v.winStats.ps.med, secB.ps, activeValShowSector, "P/S");
+      renderValMultipleLineChart("vChartPb" + sfx, v.winDates, v.winSeries.pb, v.winStats.pb.med, secB.pb, activeValShowSector, "P/B");
+    };
+
+    drawValChartsWithSuffix("");
+    if (activeValExpand) drawValChartsWithSuffix("Exp");
   } else if (activeModalTab === "fairvalue" && activeFvViewMode === "chart") {
     const base = getFvBaseline(item, analytics);
     const sim = initFvDraft(item, analytics);
