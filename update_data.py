@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.12 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.13 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -5830,6 +5830,238 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
         "items": combined,
     }
 
+
+def _calc_sma_list(vals, period):
+    n = len(vals)
+    out = [None] * n
+    if period <= 0 or n < period:
+        return out
+    csum = 0.0
+    for i, v in enumerate(vals):
+        csum += v
+        if i >= period:
+            csum -= vals[i - period]
+        if i >= period - 1:
+            out[i] = round(csum / period, 3)
+    return out
+
+
+def _calc_rsi_series(closes, period=14):
+    n = len(closes)
+    out = [None] * n
+    if n <= period:
+        return out
+    gains = [0.0] * n
+    losses = [0.0] * n
+    for i in range(1, n):
+        d = closes[i] - closes[i - 1]
+        if d > 0:
+            gains[i] = d
+        else:
+            losses[i] = -d
+    avg_g = sum(gains[1:period + 1]) / period
+    avg_l = sum(losses[1:period + 1]) / period
+    out[period] = 100.0 if avg_l == 0 else round(100.0 - (100.0 / (1.0 + avg_g / avg_l)), 2)
+    for i in range(period + 1, n):
+        avg_g = (avg_g * (period - 1) + gains[i]) / period
+        avg_l = (avg_l * (period - 1) + losses[i]) / period
+        out[i] = 100.0 if avg_l == 0 else round(100.0 - (100.0 / (1.0 + avg_g / avg_l)), 2)
+    return out
+
+
+def _calc_stoch_rsi_series(rsi_vals, period=14, smooth_k=3):
+    n = len(rsi_vals)
+    raw = [None] * n
+    for i in range(n):
+        if rsi_vals[i] is None:
+            continue
+        window = [x for x in rsi_vals[max(0, i - period + 1):i + 1] if x is not None]
+        if len(window) < max(5, period // 2):
+            continue
+        lo, hi = min(window), max(window)
+        raw[i] = 50.0 if (hi - lo) < 1e-6 else ((rsi_vals[i] - lo) / (hi - lo)) * 100.0
+    out = [None] * n
+    for i in range(n):
+        w = [x for x in raw[max(0, i - smooth_k + 1):i + 1] if x is not None]
+        if w:
+            out[i] = round(sum(w) / len(w), 1)
+    return out
+
+
+def compute_tech_chart_payload(hist_d, scale=1.0, max_bars=320):
+    """
+    PulseCap v4.13 — Série journalière OHLCV + MM20/MM50/MM100/MM200 + Bollinger + RSI(14) + StochRSI(14)
+    + Tendances CT/MT/LT (Supports/Résistances) + Ratings Analyse Technique (6 jauges 1..10).
+    """
+    if hist_d is None or hist_d.empty or "Close" not in hist_d.columns:
+        return None
+    df = hist_d.copy()
+    if df.index.tz is not None:
+        df.index = df.index.tz_localize(None)
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    df = df[pd.to_numeric(df["Close"], errors="coerce").notna()]
+    df = df[df["Close"] > 0]
+    if len(df) < 25:
+        return None
+
+    # Garde jusqu'à 550 séances (~2,2 ans) pour chauffer MM200 avant de découper aux 320 dernières séances
+    df = df.tail(550)
+    dates = [d.strftime("%Y-%m-%d") for d in df.index]
+    closes = [round(float(v) * scale, 3) for v in df["Close"].values]
+    opens = [round(float(v) * scale, 3) if pd.notna(v) and v > 0 else closes[i] for i, v in enumerate(df["Open"].values)] if "Open" in df.columns else list(closes)
+    highs = [round(float(v) * scale, 3) if pd.notna(v) and v > 0 else max(opens[i], closes[i]) for i, v in enumerate(df["High"].values)] if "High" in df.columns else list(closes)
+    lows = [round(float(v) * scale, 3) if pd.notna(v) and v > 0 else min(opens[i], closes[i]) for i, v in enumerate(df["Low"].values)] if "Low" in df.columns else list(closes)
+    vols = [int(max(0, float(v))) if pd.notna(v) else 0 for v in df["Volume"].values] if "Volume" in df.columns else [0] * len(closes)
+
+    n = len(closes)
+    mm20 = _calc_sma_list(closes, 20)
+    mm50 = _calc_sma_list(closes, 50)
+    mm100 = _calc_sma_list(closes, 100)
+    mm200 = _calc_sma_list(closes, 200)
+    rsi14 = _calc_rsi_series(closes, 14)
+    stoch_rsi = _calc_stoch_rsi_series(rsi14, 14, 3)
+
+    # Bandes de Bollinger (20, 2σ)
+    bb_up = [None] * n
+    bb_dn = [None] * n
+    for i in range(19, n):
+        win = closes[i - 19:i + 1]
+        m = sum(win) / 20.0
+        var = sum((x - m) ** 2 for x in win) / 20.0
+        sd = math.sqrt(max(0.0, var))
+        bb_up[i] = round(m + 2.0 * sd, 3)
+        bb_dn[i] = round(max(0.001, m - 2.0 * sd), 3)
+
+    p_now = closes[-1]
+
+    def _horizon_sr(win_bars):
+        sl_h = highs[-min(n, win_bars):]
+        sl_l = lows[-min(n, win_bars):]
+        # Cherche pivots locaux au-dessus (résistance) et en dessous (support)
+        res_cands = []
+        sup_cands = []
+        ln = len(sl_h)
+        for j in range(1, ln - 1):
+            if sl_h[j] >= sl_h[j - 1] and sl_h[j] >= sl_h[j + 1] and sl_h[j] >= p_now * 1.005:
+                res_cands.append(sl_h[j])
+            if sl_l[j] <= sl_l[j - 1] and sl_l[j] <= sl_l[j + 1] and sl_l[j] <= p_now * 0.995:
+                sup_cands.append(sl_l[j])
+        res = max(sl_h) if not res_cands else (min(res_cands) if win_bars <= 30 else max(res_cands))
+        if res < p_now:
+            res = max(sl_h)
+        sup = min(sl_l) if not sup_cands else (max(sup_cands) if win_bars <= 30 else min(sup_cands))
+        if sup > p_now:
+            sup = min(sl_l)
+        dist_r = round(((p_now - res) / res) * 100.0, 2) if res > 0 else 0.0
+        dist_s = round(((p_now - sup) / sup) * 100.0, 2) if sup > 0 else 0.0
+        return round(res, 2), round(sup, 2), dist_r, dist_s
+
+    def _trend_label(ma_fast, ma_slow, lookback=10):
+        mf = ma_fast[-1]
+        ms = ma_slow[-1]
+        mf_prev = ma_fast[-min(n, lookback + 1)] if n > lookback else None
+        pts = 0
+        if mf is not None:
+            pts += 1 if p_now > mf * 1.005 else (-1 if p_now < mf * 0.995 else 0)
+            if mf_prev is not None:
+                pts += 1 if mf > mf_prev * 1.003 else (-1 if mf < mf_prev * 0.997 else 0)
+        if ms is not None:
+            pts += 1 if p_now > ms * 1.005 else (-1 if p_now < ms * 0.995 else 0)
+            if mf is not None:
+                pts += 1 if mf > ms else -1
+        if pts >= 2:
+            return "Haussière"
+        if pts <= -2:
+            return "Baissière"
+        return "Neutre"
+
+    ct_r, ct_s, ct_dr, ct_ds = _horizon_sr(25)
+    mt_r, mt_s, mt_dr, mt_ds = _horizon_sr(75)
+    lt_r, lt_s, lt_dr, lt_ds = _horizon_sr(220)
+
+    ct_tr = _trend_label(mm20, mm50, 5)
+    mt_tr = _trend_label(mm50, mm100, 10)
+    lt_tr = _trend_label(mm100, mm200, 20)
+
+    def _clamp10(v):
+        return max(1, min(10, int(round(v))))
+
+    def _timing_score(tr, dist_r, dist_s, ref_ma):
+        base = 7.2 if tr == "Haussière" else (5.0 if tr == "Neutre" else 3.2)
+        if ref_ma and ref_ma > 0:
+            diff_pct = ((p_now - ref_ma) / ref_ma) * 100.0
+            base += max(-1.5, min(1.5, diff_pct / 8.0))
+        # Bonus proximité support / potentiel vers résistance
+        if dist_s <= 4.0 and abs(dist_r) >= 8.0:
+            base += 1.2
+        elif abs(dist_r) <= 2.5:
+            base -= 0.8
+        return _clamp10(base)
+
+    rsi_now = rsi14[-1] if rsi14[-1] is not None else 50.0
+    # Score RSI (1..10 : zone saine/opportunité 30-55 ou momentum contrôlé 55-68 bien noté, extrêmes pénalisés)
+    if rsi_now <= 30:
+        rsi_score = 9
+    elif rsi_now <= 45:
+        rsi_score = 8
+    elif rsi_now <= 58:
+        rsi_score = 7
+    elif rsi_now <= 68:
+        rsi_score = 5
+    elif rsi_now <= 75:
+        rsi_score = 3
+    else:
+        rsi_score = 2
+
+    bb_pos = 50.0
+    if bb_up[-1] is not None and bb_dn[-1] is not None and (bb_up[-1] - bb_dn[-1]) > 1e-6:
+        bb_pos = round(((p_now - bb_dn[-1]) / (bb_up[-1] - bb_dn[-1])) * 100.0, 1)
+    # Écart Bollinger (1..10 : proche bande basse = meilleur timing d'entrée)
+    bb_score = _clamp10(9.5 - (max(0.0, min(100.0, bb_pos)) / 100.0) * 7.5)
+
+    vol_avg20 = sum(vols[-20:]) / max(1, len(vols[-20:]))
+    vol_avg5 = sum(vols[-5:]) / max(1, len(vols[-5:]))
+    vol_ratio = round(vol_avg5 / vol_avg20, 2) if vol_avg20 > 0 else 1.0
+    # Volumes anormaux (1..10)
+    vol_score = _clamp10(min(10.0, max(1.0, vol_ratio * 4.5)))
+
+    sl = slice(-max_bars, None)
+    return {
+        "dates": dates[sl],
+        "o": opens[sl],
+        "h": highs[sl],
+        "l": lows[sl],
+        "c": closes[sl],
+        "v": vols[sl],
+        "mm20": mm20[sl],
+        "mm50": mm50[sl],
+        "mm100": mm100[sl],
+        "mm200": mm200[sl],
+        "bb_up": bb_up[sl],
+        "bb_dn": bb_dn[sl],
+        "stoch_rsi": stoch_rsi[sl],
+        "summary": {
+            "ct": {"trend": ct_tr, "res": ct_r, "sup": ct_s, "dist_res": ct_dr, "dist_sup": ct_ds},
+            "mt": {"trend": mt_tr, "res": mt_r, "sup": mt_s, "dist_res": mt_dr, "dist_sup": mt_ds},
+            "lt": {"trend": lt_tr, "res": lt_r, "sup": lt_s, "dist_res": lt_dr, "dist_sup": lt_ds},
+            "ratings": {
+                "timing_ct": _timing_score(ct_tr, ct_dr, ct_ds, mm20[-1]),
+                "timing_mt": _timing_score(mt_tr, mt_dr, mt_ds, mm50[-1]),
+                "timing_lt": _timing_score(lt_tr, lt_dr, lt_ds, mm200[-1]),
+                "rsi": rsi_score,
+                "rsi_val": round(rsi_now, 1),
+                "bollinger": bb_score,
+                "bb_pos_pct": bb_pos,
+                "vol_anormaux": vol_score,
+                "vol_ratio": vol_ratio,
+            },
+            "mm200_now": mm200[-1],
+            "mm50_now": mm50[-1],
+            "mm20_now": mm20[-1],
+            "stoch_rsi_now": stoch_rsi[-1],
+        },
+    }
+
 def fetch_stock_data(mic_ticker, meta, fx_map=None):
     ysym = meta.get("yahoo")
     if not ysym:
@@ -6022,6 +6254,7 @@ def fetch_stock_data(mic_ticker, meta, fx_map=None):
         raw_daily, splits_series, dividends, consensus_data, fair_value_data,
         fx_map=fx_map, trade_curr=meta.get("currency", "USD"), is_pence=is_pence
     )
+    tech_chart = compute_tech_chart_payload(hist_d, scale=scale, max_bars=320) if is_daily_fetched else None
     news_flow = fetch_stock_news_flow(mic_ticker, ysym, meta.get("name", ""), tk=tk, currency=meta.get("currency", "USD"), price_now=price)
 
     website = str(info.get("website") or "").strip()
@@ -6050,6 +6283,7 @@ def fetch_stock_data(mic_ticker, meta, fx_map=None):
         "quant": quant,
         "consensus_data": consensus_data,
         "dividends": dividends,
+        "tech_chart": tech_chart,
         "news_flow": news_flow,
         "live_analytics": True,
     }

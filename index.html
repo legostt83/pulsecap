@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.12 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.13 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -345,7 +345,7 @@
       display: none !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid {
-      grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+      grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
       padding: 2px !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid button {
@@ -587,6 +587,133 @@
       gap: 5px !important;
       padding-right: 2px;
     }
+    /* ======================================================================
+       VOLET COURS & ANALYSE TECHNIQUE (MM200, VOLUME, STOCH RSI, PAYSAGE ⛶)
+       ====================================================================== */
+    .cours-workspace-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+      align-items: start;
+    }
+    .cours-area-chart { min-width: 0; }
+    .cours-area-bottom { min-width: 0; }
+    .cours-canvas-wrap {
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+      position: relative;
+    }
+    .cours-fs-overlay {
+      position: fixed !important;
+      z-index: 80 !important;
+      background: #0B1020 !important;
+      display: grid !important;
+      grid-template-rows: auto minmax(0, 1fr) !important;
+      grid-template-columns: minmax(0, 2.35fr) minmax(0, 1fr) !important;
+      grid-template-areas:
+        "toolbar toolbar"
+        "chart side" !important;
+      gap: 6px !important;
+      padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) !important;
+      overflow: hidden !important;
+    }
+    .cours-fs-overlay.reg-fs-no-side {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-areas:
+        "toolbar"
+        "chart" !important;
+    }
+    .cours-fs-overlay.reg-fs-native {
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+    }
+    .cours-fs-overlay.reg-fs-forced-rotate {
+      top: 50% !important;
+      left: 50% !important;
+      width: 100dvh !important;
+      height: 100dvw !important;
+      transform: translate(-50%, -50%) rotate(90deg) !important;
+      transform-origin: center center !important;
+      padding: max(5px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-top)) !important;
+    }
+    .cours-fs-overlay .cours-area-chart {
+      grid-area: chart;
+      display: flex !important;
+      flex-direction: column !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      padding: 6px 8px !important;
+      gap: 4px !important;
+      border-radius: 14px !important;
+      overflow: hidden !important;
+    }
+    .cours-fs-overlay .cours-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    .cours-fs-overlay .cours-area-bottom {
+      grid-area: side;
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      padding-right: 2px;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active {
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 0 !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active #stockModalContent {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .modal-price-banner,
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .modal-preview-banner {
+      display: none !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .cours-workspace-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      grid-template-columns: minmax(0, 2.25fr) minmax(0, 1fr) !important;
+      gap: 6px !important;
+      align-items: stretch !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .cours-area-chart {
+      display: flex !important;
+      flex-direction: column !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      padding: 6px 8px !important;
+      gap: 4px !important;
+      overflow: hidden !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .cours-canvas-wrap {
+      flex: 1 1 auto !important;
+      height: auto !important;
+      min-height: 130px !important;
+    }
+    html.mobile-landscape-mode #stockModalPanel.landscape-cours-active .cours-area-bottom {
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      padding-right: 2px;
+    }
     .quant-card {
       background: linear-gradient(180deg, rgba(19, 25, 40, 0.96), rgba(13, 18, 32, 0.98));
       border: 1px solid rgba(148, 163, 184, 0.14);
@@ -638,7 +765,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.12</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.13</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -992,7 +1119,22 @@ let discoverDraft = null;
 
 // Stock detail modal state
 let activeModalStock = null;
-let activeModalTab = "quant";
+let activeModalTab = "cours";
+let activeCoursHorizon = "1y";
+let activeCoursStyle = "line";
+let activeCoursMM200 = true;
+let activeCoursMM50 = true;
+let activeCoursMM20 = false;
+let activeCoursMM100 = false;
+let activeCoursBB = false;
+let activeCoursSR = false;
+let activeCoursFullscreen = false;
+let activeCoursFsShowSide = true;
+let activeCoursZoom = null;
+let activeCoursCanvasRef = null;
+let activeCoursDataRef = null;
+let activeCoursCurrRef = "EUR";
+const liveTechCache = {};
 let activeRegHorizon = "max";
 let activeRegStartDate = null;
 let activeRegWithDiv = true;
@@ -2366,7 +2508,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               </div>
             </div>
           `;
-        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.12.</p>`}
+        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.13.</p>`}
       </div>
     </section>
 
@@ -6409,7 +6551,7 @@ function renderValMultipleLineChart(canvasId, dates, values, medianVal, sectorVa
 }
 
 // ============================================================================
-// CENTRE DE GESTION DES NEWS v4.12
+// CENTRE DE GESTION DES NEWS v4.13
 // - Recommandations 3 mois (90j) multi-sources + parseur structuré FR/EN
 // - Earnings récents uniquement (trimestriels année en cours + annuel N-1/N, filtre anti-2020/2021)
 // - Onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes)
@@ -7381,11 +7523,963 @@ function closeNewsDetail() {
   renderStockModal();
 }
 
-function openStockModal(source, ticker, initialTab = "quant") {
+
+// ============================================================================
+// VOLET COURS & ANALYSE TECHNIQUE v4.13
+// - Courbe / Chandeliers + MM200 (pointillés verts) + MM50 / MM20 / MM100 / Bollinger / S&R
+// - 3 volets synchronisés : Cours + Volume + Stochastique RSI (14)
+// - Zoom aux doigts (pinch 2 doigts) + glisser 1 doigt • ZERO encart/popup au toucher
+// - Volets inférieurs : Tendances analyse technique (CT/MT/LT) + Ratings Analyse Technique (6 jauges)
+// - Mode paysage plein écran forcé via ⛶
+// ============================================================================
+function calcSmaArrJS(vals, period) {
+  const n = vals.length;
+  const out = new Array(n).fill(null);
+  if (period <= 0 || n < period) return out;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += vals[i];
+    if (i >= period) sum -= vals[i - period];
+    if (i >= period - 1) out[i] = +(sum / period).toFixed(3);
+  }
+  return out;
+}
+
+function calcRsiArrJS(closes, period = 14) {
+  const n = closes.length;
+  const out = new Array(n).fill(null);
+  if (n <= period) return out;
+  const gains = new Array(n).fill(0), losses = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d > 0) gains[i] = d; else losses[i] = -d;
+  }
+  let avgG = 0, avgL = 0;
+  for (let i = 1; i <= period; i++) { avgG += gains[i]; avgL += losses[i]; }
+  avgG /= period; avgL /= period;
+  out[period] = avgL === 0 ? 100 : +(100 - 100 / (1 + avgG / avgL)).toFixed(2);
+  for (let i = period + 1; i < n; i++) {
+    avgG = (avgG * (period - 1) + gains[i]) / period;
+    avgL = (avgL * (period - 1) + losses[i]) / period;
+    out[i] = avgL === 0 ? 100 : +(100 - 100 / (1 + avgG / avgL)).toFixed(2);
+  }
+  return out;
+}
+
+function calcStochRsiArrJS(rsiVals, period = 14, smoothK = 3) {
+  const n = rsiVals.length;
+  const raw = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    if (rsiVals[i] === null) continue;
+    let lo = Infinity, hi = -Infinity, cnt = 0;
+    for (let j = Math.max(0, i - period + 1); j <= i; j++) {
+      if (rsiVals[j] !== null) {
+        if (rsiVals[j] < lo) lo = rsiVals[j];
+        if (rsiVals[j] > hi) hi = rsiVals[j];
+        cnt++;
+      }
+    }
+    if (cnt < Math.max(5, Math.floor(period / 2))) continue;
+    raw[i] = (hi - lo) < 1e-6 ? 50 : ((rsiVals[i] - lo) / (hi - lo)) * 100;
+  }
+  const out = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    let s = 0, c = 0;
+    for (let j = Math.max(0, i - smoothK + 1); j <= i; j++) {
+      if (raw[j] !== null) { s += raw[j]; c++; }
+    }
+    if (c > 0) out[i] = +(s / c).toFixed(1);
+  }
+  return out;
+}
+
+function buildTechChartFromOHLCV(dates, o, h, l, c, v, maxBars = 320, isDaily = true) {
+  const n = c.length;
+  if (n < 15) return null;
+  const p20 = isDaily ? 20 : 4;
+  const p50 = isDaily ? 50 : 10;
+  const p100 = isDaily ? 100 : 20;
+  const p200 = isDaily ? 200 : 40;
+
+  const mm20 = calcSmaArrJS(c, p20);
+  const mm50 = calcSmaArrJS(c, p50);
+  const mm100 = calcSmaArrJS(c, p100);
+  const mm200 = calcSmaArrJS(c, p200);
+  const rsi14 = calcRsiArrJS(c, 14);
+  const stoch_rsi = calcStochRsiArrJS(rsi14, 14, 3);
+
+  const bb_up = new Array(n).fill(null), bb_dn = new Array(n).fill(null);
+  for (let i = p20 - 1; i < n; i++) {
+    let m = 0;
+    for (let j = i - p20 + 1; j <= i; j++) m += c[j];
+    m /= p20;
+    let vr = 0;
+    for (let j = i - p20 + 1; j <= i; j++) vr += (c[j] - m) * (c[j] - m);
+    const sd = Math.sqrt(Math.max(0, vr / p20));
+    bb_up[i] = +(m + 2 * sd).toFixed(3);
+    bb_dn[i] = +Math.max(0.001, m - 2 * sd).toFixed(3);
+  }
+
+  const pNow = c[n - 1];
+  const horizonSR = (winBars) => {
+    const start = Math.max(0, n - winBars);
+    const slH = h.slice(start), slL = l.slice(start);
+    const resC = [], supC = [];
+    for (let j = 1; j < slH.length - 1; j++) {
+      if (slH[j] >= slH[j - 1] && slH[j] >= slH[j + 1] && slH[j] >= pNow * 1.005) resC.push(slH[j]);
+      if (slL[j] <= slL[j - 1] && slL[j] <= slL[j + 1] && slL[j] <= pNow * 0.995) supC.push(slL[j]);
+    }
+    let res = resC.length ? (winBars <= 30 ? Math.min(...resC) : Math.max(...resC)) : Math.max(...slH);
+    if (res < pNow) res = Math.max(...slH);
+    let sup = supC.length ? (winBars <= 30 ? Math.max(...supC) : Math.min(...supC)) : Math.min(...slL);
+    if (sup > pNow) sup = Math.min(...slL);
+    const dist_res = res > 0 ? +(((pNow - res) / res) * 100).toFixed(2) : 0;
+    const dist_sup = sup > 0 ? +(((pNow - sup) / sup) * 100).toFixed(2) : 0;
+    return { res: +res.toFixed(2), sup: +sup.toFixed(2), dist_res, dist_sup };
+  };
+
+  const trendLabel = (maFast, maSlow, lb) => {
+    const mf = maFast[n - 1], ms = maSlow[n - 1];
+    const mfPrev = n > lb ? maFast[n - 1 - lb] : null;
+    let pts = 0;
+    if (mf !== null) {
+      pts += pNow > mf * 1.005 ? 1 : pNow < mf * 0.995 ? -1 : 0;
+      if (mfPrev !== null) pts += mf > mfPrev * 1.003 ? 1 : mf < mfPrev * 0.997 ? -1 : 0;
+    }
+    if (ms !== null) {
+      pts += pNow > ms * 1.005 ? 1 : pNow < ms * 0.995 ? -1 : 0;
+      if (mf !== null) pts += mf > ms ? 1 : -1;
+    }
+    return pts >= 2 ? "Haussière" : pts <= -2 ? "Baissière" : "Neutre";
+  };
+
+  const ctSR = horizonSR(isDaily ? 25 : 6);
+  const mtSR = horizonSR(isDaily ? 75 : 16);
+  const ltSR = horizonSR(isDaily ? 220 : 52);
+
+  const ctTr = trendLabel(mm20, mm50, isDaily ? 5 : 2);
+  const mtTr = trendLabel(mm50, mm100, isDaily ? 10 : 4);
+  const ltTr = trendLabel(mm100, mm200, isDaily ? 20 : 8);
+
+  const clamp10 = x => Math.max(1, Math.min(10, Math.round(x)));
+  const timingScore = (tr, dr, ds, refMa) => {
+    let base = tr === "Haussière" ? 7.2 : tr === "Neutre" ? 5.0 : 3.2;
+    if (refMa && refMa > 0) base += Math.max(-1.5, Math.min(1.5, (((pNow - refMa) / refMa) * 100) / 8));
+    if (ds <= 4.0 && Math.abs(dr) >= 8.0) base += 1.2;
+    else if (Math.abs(dr) <= 2.5) base -= 0.8;
+    return clamp10(base);
+  };
+
+  const rsiNow = rsi14[n - 1] !== null ? rsi14[n - 1] : 50;
+  const rsiScore = rsiNow <= 30 ? 9 : rsiNow <= 45 ? 8 : rsiNow <= 58 ? 7 : rsiNow <= 68 ? 5 : rsiNow <= 75 ? 3 : 2;
+
+  let bbPos = 50;
+  if (bb_up[n - 1] !== null && bb_dn[n - 1] !== null && (bb_up[n - 1] - bb_dn[n - 1]) > 1e-6) {
+    bbPos = +(((pNow - bb_dn[n - 1]) / (bb_up[n - 1] - bb_dn[n - 1])) * 100).toFixed(1);
+  }
+  const bbScore = clamp10(9.5 - (Math.max(0, Math.min(100, bbPos)) / 100) * 7.5);
+
+  const v20 = v.slice(-20), v5 = v.slice(-5);
+  const avg20 = v20.reduce((a, b) => a + b, 0) / Math.max(1, v20.length);
+  const avg5 = v5.reduce((a, b) => a + b, 0) / Math.max(1, v5.length);
+  const volRatio = avg20 > 0 ? +(avg5 / avg20).toFixed(2) : 1.0;
+  const volScore = clamp10(Math.min(10, Math.max(1, volRatio * 4.5)));
+
+  const sl = Math.max(0, n - maxBars);
+  return {
+    isDaily,
+    dates: dates.slice(sl),
+    o: o.slice(sl), h: h.slice(sl), l: l.slice(sl), c: c.slice(sl), v: v.slice(sl),
+    mm20: mm20.slice(sl), mm50: mm50.slice(sl), mm100: mm100.slice(sl), mm200: mm200.slice(sl),
+    bb_up: bb_up.slice(sl), bb_dn: bb_dn.slice(sl), stoch_rsi: stoch_rsi.slice(sl),
+    summary: {
+      ct: { trend: ctTr, ...ctSR },
+      mt: { trend: mtTr, ...mtSR },
+      lt: { trend: ltTr, ...ltSR },
+      ratings: {
+        timing_ct: timingScore(ctTr, ctSR.dist_res, ctSR.dist_sup, mm20[n - 1]),
+        timing_mt: timingScore(mtTr, mtSR.dist_res, mtSR.dist_sup, mm50[n - 1]),
+        timing_lt: timingScore(ltTr, ltSR.dist_res, ltSR.dist_sup, mm200[n - 1]),
+        rsi: rsiScore, rsi_val: +rsiNow.toFixed(1),
+        bollinger: bbScore, bb_pos_pct: bbPos,
+        vol_anormaux: volScore, vol_ratio: volRatio
+      },
+      mm200_now: mm200[n - 1],
+      mm50_now: mm50[n - 1],
+      mm20_now: mm20[n - 1],
+      stoch_rsi_now: stoch_rsi[n - 1]
+    }
+  };
+}
+
+async function hydrateLiveDailyTechSeries(item) {
+  if (!item || !item.yahoo) return;
+  const cur = liveTechCache[item.ticker];
+  if (cur && (cur.loading || cur.done)) return;
+  liveTechCache[item.ticker] = { loading: true, done: false, data: null };
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.yahoo)}?range=2y&interval=1d`;
+    const json = await fetchJsonWithProxy(url, 8000);
+    const res = json && json.chart && json.chart.result && json.chart.result[0];
+    const q = res && res.indicators && res.indicators.quote && res.indicators.quote[0];
+    if (!res || !Array.isArray(res.timestamp) || !q || !Array.isArray(q.close)) {
+      liveTechCache[item.ticker] = { loading: false, done: true, data: null };
+      return;
+    }
+    const rawCurr = (res.meta && res.meta.currency) || item.currency || "EUR";
+    const scale = (rawCurr === "GBp" || rawCurr === "GBX") ? 0.01 : 1.0;
+    const dates = [], o = [], h = [], l = [], c = [], v = [];
+    for (let i = 0; i < res.timestamp.length; i++) {
+      const cv = q.close[i];
+      if (cv === null || cv === undefined || !isFinite(cv) || cv <= 0) continue;
+      const d = new Date(res.timestamp[i] * 1000);
+      dates.push(d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0"));
+      const cl = +(cv * scale).toFixed(3);
+      const op = (q.open && isFinite(q.open[i]) && q.open[i] > 0) ? +(q.open[i] * scale).toFixed(3) : cl;
+      const hi = (q.high && isFinite(q.high[i]) && q.high[i] > 0) ? +(q.high[i] * scale).toFixed(3) : Math.max(op, cl);
+      const lo = (q.low && isFinite(q.low[i]) && q.low[i] > 0) ? +(q.low[i] * scale).toFixed(3) : Math.min(op, cl);
+      const vo = (q.volume && isFinite(q.volume[i]) && q.volume[i] > 0) ? Math.round(q.volume[i]) : 0;
+      o.push(op); h.push(hi); l.push(lo); c.push(cl); v.push(vo);
+    }
+    const built = buildTechChartFromOHLCV(dates, o, h, l, c, v, 320, true);
+    liveTechCache[item.ticker] = { loading: false, done: true, data: built };
+    if (activeModalStock && activeModalStock.ticker === item.ticker && activeModalTab === "cours") {
+      activeCoursZoom = null;
+      renderStockModal();
+    }
+  } catch (e) {
+    liveTechCache[item.ticker] = { loading: false, done: true, data: null };
+  }
+}
+
+function getTechChartData(item, analytics) {
+  const md = (marketCache.stocks || {})[item.ticker];
+  if (md && md.tech_chart && Array.isArray(md.tech_chart.dates) && md.tech_chart.dates.length >= 20) {
+    return { ...md.tech_chart, isDaily: true, sourceLabel: "Données journalières" };
+  }
+  const live = liveTechCache[item.ticker];
+  if (live && live.data && Array.isArray(live.data.dates) && live.data.dates.length >= 20) {
+    return { ...live.data, isDaily: true, sourceLabel: "Yahoo Live 1j" };
+  }
+  // Repli immédiat basé sur reg_series (hebdo) pendant que le flux journalier 2 ans charge en arrière-plan
+  const rs = analytics && analytics.reg_series;
+  if (rs && Array.isArray(rs.dates) && rs.dates.length >= 20) {
+    const rawP = (Array.isArray(rs.raw_prices) && rs.raw_prices.length === rs.dates.length) ? rs.raw_prices : rs.prices;
+    const len = rawP.length;
+    const sl = Math.max(0, len - 130);
+    const dates = rs.dates.slice(sl);
+    const c = rawP.slice(sl).map(x => +Number(x).toFixed(3));
+    const o = c.map((x, i) => i > 0 ? c[i - 1] : x);
+    const h = c.map((x, i) => +(Math.max(x, o[i]) * 1.012).toFixed(3));
+    const l = c.map((x, i) => +(Math.min(x, o[i]) * 0.988).toFixed(3));
+    const v = c.map(() => 0);
+    const built = buildTechChartFromOHLCV(dates, o, h, l, c, v, 110, false);
+    if (built) return { ...built, sourceLabel: (live && live.loading) ? "⏳ Chargement 1j..." : "Hebdo (aperçu)" };
+  }
+  return null;
+}
+
+function isCoursForcedCssRotate() {
+  return !!(activeCoursFullscreen && window.innerHeight > window.innerWidth);
+}
+
+function clientToCoursCanvasXY(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (isCoursForcedCssRotate()) {
+    return { x: clientY - rect.top, y: rect.right - clientX, visWidth: rect.height || canvas.clientWidth || 1 };
+  }
+  return { x: clientX - rect.left, y: clientY - rect.top, visWidth: rect.width || canvas.clientWidth || 1 };
+}
+
+function getCoursHorizonRange(data, horizon) {
+  const n = data.dates.length;
+  if (horizon === "max") return { minIdx: 0, maxIdx: n - 1 };
+  const bars = data.isDaily
+    ? (horizon === "3m" ? 65 : horizon === "6m" ? 130 : 252)
+    : (horizon === "3m" ? 13 : horizon === "6m" ? 26 : 52);
+  return { minIdx: Math.max(0, n - bars), maxIdx: n - 1 };
+}
+
+function fmtVolCompact(v) {
+  if (!v || !isFinite(v)) return "0";
+  if (v >= 1e9) return (v / 1e9).toFixed(1).replace(".", ",") + "Md";
+  if (v >= 1e6) return (v / 1e6).toFixed(1).replace(".", ",") + "M";
+  if (v >= 1e3) return (v / 1e3).toFixed(0) + "k";
+  return String(Math.round(v));
+}
+
+function drawCoursTechCanvas(canvas, data, currency) {
+  if (!canvas || !data || !data.dates.length) return;
+  const rect = canvas.getBoundingClientRect();
+  const rot90 = isCoursForcedCssRotate();
+  const cssW = Math.max(220, Math.round(rot90 ? rect.height : rect.width));
+  const cssH = Math.max(220, Math.round(rot90 ? rect.width : rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  // Fond sombre épuré
+  ctx.fillStyle = "#0D1426";
+  ctx.fillRect(0, 0, cssW, cssH);
+
+  const n = data.dates.length;
+  const defR = getCoursHorizonRange(data, activeCoursHorizon);
+  const lo = Math.max(0, Math.min(n - 2, activeCoursZoom ? activeCoursZoom.minIdx : defR.minIdx));
+  const hi = Math.max(lo + 1, Math.min(n - 1, activeCoursZoom ? activeCoursZoom.maxIdx : defR.maxIdx));
+  const span = hi - lo;
+
+  const padL = 8;
+  const padR = 54;
+  const padT = 22;
+  const padB = 20;
+  const plotW = Math.max(80, cssW - padL - padR);
+  const totalH = Math.max(160, cssH - padT - padB);
+
+  const hasVol = data.v && data.v.some(x => x > 0);
+  const p1H = Math.round(totalH * (hasVol ? 0.62 : 0.75));
+  const p2H = hasVol ? Math.round(totalH * 0.16) : 0;
+  const p3H = totalH - p1H - p2H;
+
+  const p1Top = padT, p1Bot = p1Top + p1H;
+  const p2Top = p1Bot, p2Bot = p2Top + p2H;
+  const p3Top = p2Bot, p3Bot = p3Top + p3H;
+
+  const xOf = idx => padL + ((idx - lo) / Math.max(1, span)) * plotW;
+
+  // 1. Bornes Y du volet Cours (prix + MAs + BB visibles)
+  let yLo = Infinity, yHi = -Infinity;
+  for (let i = lo; i <= hi; i++) {
+    const vals = [data.h[i], data.l[i], data.c[i]];
+    if (activeCoursMM200 && data.mm200[i] != null) vals.push(data.mm200[i]);
+    if (activeCoursMM50 && data.mm50[i] != null) vals.push(data.mm50[i]);
+    if (activeCoursMM20 && data.mm20[i] != null) vals.push(data.mm20[i]);
+    if (activeCoursMM100 && data.mm100[i] != null) vals.push(data.mm100[i]);
+    if (activeCoursBB && data.bb_up[i] != null) { vals.push(data.bb_up[i], data.bb_dn[i]); }
+    for (const val of vals) {
+      if (val != null && isFinite(val) && val > 0) {
+        if (val < yLo) yLo = val;
+        if (val > yHi) yHi = val;
+      }
+    }
+  }
+  if (!isFinite(yLo) || !isFinite(yHi) || yHi <= yLo) { yLo = 1; yHi = 100; }
+  const yPad = (yHi - yLo) * 0.08;
+  yLo = Math.max(0.0001, yLo - yPad);
+  yHi = yHi + yPad;
+  const y1Of = v => p1Top + (1 - (v - yLo) / (yHi - yLo)) * (p1H - 8) + 4;
+
+  // 2. Grille verticale & labels dates en bas
+  const monthsFr = ["Janv.","Févr.","Mars","Avr.","Mai","Juin","Juil.","Août","Sept.","Oct.","Nov.","Déc."];
+  ctx.font = "600 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+  let lastLabelX = -100;
+  let prevYm = "", prevYr = "";
+  for (let i = lo; i <= hi; i++) {
+    const dStr = data.dates[i];
+    const yr = dStr.slice(0, 4), ym = dStr.slice(0, 7);
+    if (ym !== prevYm) {
+      const x = xOf(i);
+      if (x - lastLabelX >= 44 && x >= padL + 4 && x <= padL + plotW - 14) {
+        ctx.strokeStyle = "rgba(148,163,184,0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, p1Top); ctx.lineTo(x, p3Bot); ctx.stroke();
+        const mIdx = parseInt(dStr.slice(5, 7), 10) - 1;
+        const lbl = (yr !== prevYr && prevYr !== "") ? yr : (monthsFr[mIdx] || ym);
+        ctx.fillStyle = (yr !== prevYr && prevYr !== "") ? "#E2E8F0" : "#94A3B8";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(lbl, x, p3Bot + 5);
+        lastLabelX = x;
+      }
+      prevYm = ym;
+      prevYr = yr;
+    }
+  }
+
+  // 3. Grille horizontale & axe Y droit du Volet Cours
+  const ySteps = 4;
+  ctx.font = "500 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+  for (let s = 0; s <= ySteps; s++) {
+    const val = yLo + (s / ySteps) * (yHi - yLo);
+    const y = y1Of(val);
+    ctx.strokeStyle = "rgba(148,163,184,0.09)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+    ctx.fillStyle = "#64748B";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const dec = val >= 100 ? 0 : val >= 10 ? 1 : 2;
+    ctx.fillText(val.toFixed(dec).replace(".", ","), padL + plotW + 5, y);
+  }
+
+  // 4. Bandes de Bollinger optionnelles
+  if (activeCoursBB && data.bb_up) {
+    ctx.save();
+    ctx.beginPath();
+    let started = false;
+    for (let i = lo; i <= hi; i++) {
+      if (data.bb_up[i] == null) continue;
+      const x = xOf(i), y = y1Of(data.bb_up[i]);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    for (let i = hi; i >= lo; i--) {
+      if (data.bb_dn[i] == null) continue;
+      ctx.lineTo(xOf(i), y1Of(data.bb_dn[i]));
+    }
+    ctx.closePath();
+    ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 5. Lignes Support & Résistance optionnelles
+  if (activeCoursSR && data.summary) {
+    const srLines = [
+      { v: data.summary.ct.res, col: "rgba(244,63,94,0.6)", lbl: "R.CT" },
+      { v: data.summary.ct.sup, col: "rgba(16,185,129,0.6)", lbl: "S.CT" },
+      { v: data.summary.mt.res, col: "rgba(251,146,60,0.5)", lbl: "R.MT" }
+    ];
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    srLines.forEach(ln => {
+      if (ln.v >= yLo && ln.v <= yHi) {
+        const y = y1Of(ln.v);
+        ctx.strokeStyle = ln.col;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+        ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+        ctx.fillStyle = ln.col;
+        ctx.textAlign = "left";
+        ctx.fillText(`${ln.lbl} ${ln.v.toFixed(2)}`, padL + 4, y - 5);
+      }
+    });
+    ctx.restore();
+  }
+
+  // 6. Tracé du Cours : Courbe (par défaut) OU Chandeliers
+  if (activeCoursStyle === "candle") {
+    const barW = Math.max(1.5, Math.min(9, (plotW / Math.max(1, span)) * 0.65));
+    for (let i = lo; i <= hi; i++) {
+      const x = xOf(i);
+      const isUp = data.c[i] >= data.o[i];
+      const col = isUp ? "#22C55E" : "#EF4444";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y1Of(data.h[i]));
+      ctx.lineTo(x, y1Of(data.l[i]));
+      ctx.stroke();
+      const yO = y1Of(data.o[i]), yC = y1Of(data.c[i]);
+      const top = Math.min(yO, yC), bh = Math.max(1.2, Math.abs(yC - yO));
+      ctx.fillStyle = col;
+      ctx.fillRect(x - barW / 2, top, barW, bh);
+    }
+  } else {
+    // Courbe du cours avec léger dégradé
+    const grad = ctx.createLinearGradient(0, p1Top, 0, p1Bot);
+    grad.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+    grad.addColorStop(1, "rgba(56, 189, 248, 0.01)");
+    ctx.beginPath();
+    for (let i = lo; i <= hi; i++) {
+      const x = xOf(i), y = y1Of(data.c[i]);
+      if (i === lo) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.lineTo(xOf(hi), p1Bot - 2);
+    ctx.lineTo(xOf(lo), p1Bot - 2);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = lo; i <= hi; i++) {
+      const x = xOf(i), y = y1Of(data.c[i]);
+      if (i === lo) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+  }
+
+  // 7. Moyennes mobiles (MM200 en pointillés verts, MM50 orange, MM100 rose, MM20 bleu)
+  const drawMA = (arr, color, width, dash = []) => {
+    if (!arr) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    let started = false;
+    for (let i = lo; i <= hi; i++) {
+      const v = arr[i];
+      if (v == null || !isFinite(v)) continue;
+      const x = xOf(i), y = y1Of(v);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+  if (activeCoursMM200) drawMA(data.mm200, "#22C55E", 2.0, [5, 4]);
+  if (activeCoursMM100) drawMA(data.mm100, "#F472B6", 1.35, []);
+  if (activeCoursMM50) drawMA(data.mm50, "#F59E0B", 1.55, []);
+  if (activeCoursMM20) drawMA(data.mm20, "#60A5FA", 1.25, []);
+
+  // 8. Tags de prix colorés sur l'axe droit (Cours actuel en jaune, MM200 en vert, MM50 en orange)
+  const rightTags = [];
+  const lastC = data.c[hi];
+  if (lastC != null) rightTags.push({ val: lastC, bg: "#FACC15", fg: "#0F172A", bold: true });
+  if (activeCoursMM200 && data.mm200[hi] != null) rightTags.push({ val: data.mm200[hi], bg: "#166534", fg: "#BBF7D0", bold: false });
+  if (activeCoursMM50 && data.mm50[hi] != null) rightTags.push({ val: data.mm50[hi], bg: "#92400E", fg: "#FDE68A", bold: false });
+  if (activeCoursMM100 && data.mm100[hi] != null) rightTags.push({ val: data.mm100[hi], bg: "#831843", fg: "#FBCFE8", bold: false });
+  if (activeCoursMM20 && data.mm20[hi] != null) rightTags.push({ val: data.mm20[hi], bg: "#1E3A8A", fg: "#BFDBFE", bold: false });
+
+  rightTags.forEach(t => { t.y = y1Of(t.val); });
+  rightTags.sort((a, b) => a.y - b.y);
+  for (let k = 1; k < rightTags.length; k++) {
+    if (rightTags[k].y - rightTags[k - 1].y < 14) rightTags[k].y = rightTags[k - 1].y + 14;
+  }
+  rightTags.forEach(t => {
+    const ty = Math.max(p1Top + 7, Math.min(p1Bot - 7, t.y));
+    const dec = t.val >= 100 ? 1 : 2;
+    const txt = t.val.toFixed(dec).replace(".", ",");
+    ctx.fillStyle = t.bg;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(padL + plotW + 2, ty - 7, padR - 4, 14, 3);
+    else ctx.rect(padL + plotW + 2, ty - 7, padR - 4, 14);
+    ctx.fill();
+    ctx.fillStyle = t.fg;
+    ctx.font = (t.bold ? "800 " : "700 ") + "9px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(txt, padL + plotW + padR / 2, ty);
+  });
+
+  // Légende statique discrète en haut à gauche du volet Cours (pas de popup au toucher!)
+  const mm200Last = data.mm200[n - 1];
+  const diff200 = (mm200Last && mm200Last > 0) ? (((data.c[n - 1] - mm200Last) / mm200Last) * 100) : null;
+  ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  let lx = padL + 4;
+  const drawChip = (txt, col) => {
+    ctx.fillStyle = col;
+    ctx.fillText(txt, lx, 11);
+    lx += ctx.measureText(txt).width + 10;
+  };
+  drawChip(`Cours ${data.c[n - 1].toFixed(2).replace(".", ",")} ${currency}`, "#38BDF8");
+  if (activeCoursMM200 && mm200Last != null) {
+    drawChip(`MM200 ${mm200Last.toFixed(2).replace(".", ",")} (${diff200 >= 0 ? "+" : ""}${diff200.toFixed(1).replace(".", ",")}%)`, "#4ADE80");
+  }
+  if (activeCoursMM50 && data.mm50[n - 1] != null && cssW >= 390) {
+    drawChip(`MM50 ${data.mm50[n - 1].toFixed(2).replace(".", ",")}`, "#FBBF24");
+  }
+
+  // Séparateurs entre volets
+  ctx.strokeStyle = "rgba(148,163,184,0.22)";
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, p1Bot); ctx.lineTo(cssW - 2, p1Bot); ctx.stroke();
+
+  // 9. Volet 2 : Volume
+  if (hasVol && p2H > 10) {
+    let maxV = 1;
+    for (let i = lo; i <= hi; i++) if (data.v[i] > maxV) maxV = data.v[i];
+    const barW = Math.max(1.2, Math.min(7, (plotW / Math.max(1, span)) * 0.65));
+    for (let i = lo; i <= hi; i++) {
+      const bh = (data.v[i] / maxV) * (p2H - 8);
+      if (bh <= 0.3) continue;
+      const isUp = i === 0 ? data.c[i] >= data.o[i] : data.c[i] >= data.c[i - 1];
+      ctx.fillStyle = isUp ? "rgba(34, 197, 94, 0.70)" : "rgba(239, 68, 68, 0.70)";
+      ctx.fillRect(xOf(i) - barW / 2, p2Bot - 2 - bh, barW, bh);
+    }
+    // Badge Volume gauche + dernier volume droite
+    ctx.fillStyle = "rgba(15,23,42,0.85)";
+    ctx.fillRect(padL + 3, p2Top + 2, 46, 12);
+    ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+    ctx.fillStyle = "#CBD5E1";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText("Volume", padL + 7, p2Top + 8);
+    ctx.fillStyle = "#94A3B8";
+    ctx.fillText(fmtVolCompact(maxV), padL + plotW + 5, p2Top + 8);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fillText(fmtVolCompact(data.v[hi]), padL + plotW + 5, p2Bot - 8);
+
+    ctx.strokeStyle = "rgba(148,163,184,0.22)";
+    ctx.beginPath(); ctx.moveTo(padL, p2Bot); ctx.lineTo(cssW - 2, p2Bot); ctx.stroke();
+  }
+
+  // 10. Volet 3 : Stochastique RSI (14)
+  if (p3H > 16 && data.stoch_rsi) {
+    const y3Of = v => p3Top + 6 + (1 - Math.max(0, Math.min(100, v)) / 100) * (p3H - 12);
+    const y80 = y3Of(80), y20 = y3Of(20);
+
+    // Zones surachat (>80 rouge) et survente (<20 vert)
+    ctx.fillStyle = "rgba(239, 68, 68, 0.11)";
+    ctx.fillRect(padL, p3Top + 6, plotW, Math.max(0, y80 - (p3Top + 6)));
+    ctx.fillStyle = "rgba(34, 197, 94, 0.12)";
+    ctx.fillRect(padL, y20, plotW, Math.max(0, (p3Bot - 6) - y20));
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(148,163,184,0.26)";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padL, y80); ctx.lineTo(padL + plotW, y80);
+    ctx.moveTo(padL, y20); ctx.lineTo(padL + plotW, y20);
+    ctx.stroke();
+    ctx.restore();
+
+    // Courbe StochRSI(14)
+    ctx.beginPath();
+    let started = false;
+    for (let i = lo; i <= hi; i++) {
+      const sv = data.stoch_rsi[i];
+      if (sv == null || !isFinite(sv)) continue;
+      const x = xOf(i), y = y3Of(sv);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#E2E8F0";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Badge titre gauche + valeur courante droite
+    ctx.fillStyle = "rgba(15,23,42,0.85)";
+    ctx.fillRect(padL + 3, p3Top + 2, 100, 12);
+    ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+    ctx.fillStyle = "#CBD5E1";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText("Stochastique RSI (14)", padL + 7, p3Top + 8);
+
+    const lastS = data.stoch_rsi[hi];
+    if (lastS != null) {
+      const sy = y3Of(lastS);
+      ctx.fillStyle = lastS >= 80 ? "#991B1B" : lastS <= 20 ? "#166534" : "#334155";
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(padL + plotW + 2, sy - 6.5, padR - 4, 13, 3);
+      else ctx.rect(padL + plotW + 2, sy - 6.5, padR - 4, 13);
+      ctx.fill();
+      ctx.fillStyle = "#F8FAFC";
+      ctx.font = "700 8.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(lastS.toFixed(1).replace(".", ","), padL + plotW + padR / 2, sy);
+    }
+  }
+
+  // Bordure droite axe prix
+  ctx.strokeStyle = "rgba(148,163,184,0.16)";
+  ctx.beginPath(); ctx.moveTo(padL + plotW, p1Top); ctx.lineTo(padL + plotW, p3Bot); ctx.stroke();
+
+  updateCoursZoomToolbar(data);
+}
+
+function updateCoursZoomToolbar(data) {
+  if (!data) return;
+  const defR = getCoursHorizonRange(data, activeCoursHorizon);
+  const isZoomed = !!(activeCoursZoom && (activeCoursZoom.minIdx !== defR.minIdx || activeCoursZoom.maxIdx !== defR.maxIdx));
+  const wrap = document.getElementById("coursCanvasWrap");
+  if (wrap) wrap.style.touchAction = isZoomed ? "none" : "pan-y";
+  const resetBtn = document.getElementById("coursResetZoomBtn");
+  if (resetBtn) resetBtn.classList.toggle("hidden", !isZoomed);
+  const statusEl = document.getElementById("coursZoomStatus");
+  if (statusEl) {
+    if (isZoomed) {
+      const d1 = data.dates[activeCoursZoom.minIdx] || "";
+      const d2 = data.dates[activeCoursZoom.maxIdx] || "";
+      statusEl.textContent = `🔍 ${d1.slice(0, 7)} → ${d2.slice(0, 7)}`;
+      statusEl.classList.remove("hidden");
+    } else {
+      statusEl.classList.add("hidden");
+    }
+  }
+}
+
+function applyCoursViewport(newMin, newMax) {
+  const canvas = activeCoursCanvasRef, data = activeCoursDataRef;
+  if (!canvas || !data) return;
+  const lastIdx = data.dates.length - 1;
+  const minSpan = Math.min(15, lastIdx);
+  let span = Math.max(minSpan, Math.min(lastIdx, newMax - newMin));
+  let lo = Math.max(0, Math.min(lastIdx - span, newMin));
+  let hi = lo + span;
+  activeCoursZoom = { minIdx: Math.round(lo), maxIdx: Math.round(hi) };
+  drawCoursTechCanvas(canvas, data, activeCoursCurrRef);
+}
+
+function stepCoursZoom(direction) {
+  const data = activeCoursDataRef;
+  if (!data) return;
+  const defR = getCoursHorizonRange(data, activeCoursHorizon);
+  const curMin = activeCoursZoom ? activeCoursZoom.minIdx : defR.minIdx;
+  const curMax = activeCoursZoom ? activeCoursZoom.maxIdx : defR.maxIdx;
+  const curSpan = curMax - curMin;
+  const center = (curMin + curMax) / 2;
+  const newSpan = curSpan * (direction > 0 ? 0.65 : 1.45);
+  applyCoursViewport(center - newSpan / 2, center + newSpan / 2);
+}
+
+function resetCoursZoom() {
+  activeCoursZoom = null;
+  if (activeCoursCanvasRef && activeCoursDataRef) {
+    drawCoursTechCanvas(activeCoursCanvasRef, activeCoursDataRef, activeCoursCurrRef);
+  }
+}
+
+function setCoursHorizon(h) {
+  activeCoursHorizon = h;
+  activeCoursZoom = null;
+  renderStockModal();
+}
+
+function toggleCoursOption(optKey) {
+  if (optKey === "mm200") activeCoursMM200 = !activeCoursMM200;
+  else if (optKey === "mm50") activeCoursMM50 = !activeCoursMM50;
+  else if (optKey === "mm20") activeCoursMM20 = !activeCoursMM20;
+  else if (optKey === "mm100") activeCoursMM100 = !activeCoursMM100;
+  else if (optKey === "bb") activeCoursBB = !activeCoursBB;
+  else if (optKey === "sr") activeCoursSR = !activeCoursSR;
+  else if (optKey === "style") activeCoursStyle = (activeCoursStyle === "line" ? "candle" : "line");
+  else if (optKey === "fsSide") activeCoursFsShowSide = !activeCoursFsShowSide;
+  else if (optKey === "fullscreen") {
+    activeCoursFullscreen = !activeCoursFullscreen;
+    if (activeCoursFullscreen) {
+      enterForcedLandscape().then(() => {
+        if (activeModalStock && activeModalTab === "cours" && activeCoursFullscreen) renderStockModal();
+      });
+    } else {
+      exitForcedLandscape();
+    }
+  }
+  renderStockModal();
+}
+
+function attachCoursGestures(canvas, data) {
+  // Gestes dédiés : pincer à 2 doigts = zoom, glisser 1 doigt = déplacer, ZERO encart/popup au toucher !
+  const lastIdx = data.dates.length - 1;
+  let pinchState = null;
+  let panState = null;
+
+  const getCurRange = () => {
+    const defR = getCoursHorizonRange(data, activeCoursHorizon);
+    return {
+      min: activeCoursZoom ? activeCoursZoom.minIdx : defR.minIdx,
+      max: activeCoursZoom ? activeCoursZoom.maxIdx : defR.maxIdx
+    };
+  };
+
+  canvas.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      panState = null;
+      const t0 = e.touches[0], t1 = e.touches[1];
+      const midPt = clientToCoursCanvasXY(canvas, (t0.clientX + t1.clientX) / 2, (t0.clientY + t1.clientY) / 2);
+      const plotW = Math.max(40, midPt.visWidth - 62);
+      const anchorFrac = Math.max(0, Math.min(1, (midPt.x - 8) / plotW));
+      const cur = getCurRange();
+      pinchState = {
+        startDist: Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)),
+        startMin: cur.min, startMax: cur.max, anchorFrac
+      };
+    } else if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const cur = getCurRange();
+      const defR = getCoursHorizonRange(data, activeCoursHorizon);
+      panState = {
+        startX: t.clientX, startY: t.clientY,
+        startMin: cur.min, startMax: cur.max,
+        canPan: (cur.max - cur.min) < lastIdx || (cur.min !== defR.minIdx),
+        moved: false, lockMode: null
+      };
+    }
+  }, { passive: false });
+
+  canvas.addEventListener("touchmove", (e) => {
+    if (e.touches.length === 2 && pinchState) {
+      e.preventDefault();
+      const t0 = e.touches[0], t1 = e.touches[1];
+      const curDist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const scaleRatio = pinchState.startDist / curDist;
+      const oldSpan = pinchState.startMax - pinchState.startMin;
+      const anchorIdx = pinchState.startMin + oldSpan * pinchState.anchorFrac;
+      const newSpan = Math.max(Math.min(15, lastIdx), Math.min(lastIdx, oldSpan * scaleRatio));
+      const newMin = anchorIdx - newSpan * pinchState.anchorFrac;
+      applyCoursViewport(newMin, newMin + newSpan);
+      return;
+    }
+    if (e.touches.length === 1 && panState) {
+      const t = e.touches[0];
+      const rawDx = t.clientX - panState.startX;
+      const rawDy = t.clientY - panState.startY;
+      const rot90 = isCoursForcedCssRotate();
+      const dx = rot90 ? rawDy : rawDx;
+      const dy = rot90 ? -rawDx : rawDy;
+      if (!panState.moved && Math.hypot(dx, dy) > 8) {
+        panState.moved = true;
+        panState.lockMode = Math.abs(dx) >= Math.abs(dy) * 0.85 ? "h" : "v";
+      }
+      if (panState.canPan && panState.lockMode === "h") {
+        e.preventDefault();
+        const pt = clientToCoursCanvasXY(canvas, t.clientX, t.clientY);
+        const plotW = Math.max(40, pt.visWidth - 62);
+        const span = panState.startMax - panState.startMin;
+        const deltaIdx = -(dx / plotW) * span;
+        applyCoursViewport(panState.startMin + deltaIdx, panState.startMax + deltaIdx);
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener("touchend", (e) => {
+    if (pinchState && e.touches.length < 2) pinchState = null;
+    if (panState && e.touches.length === 0) panState = null;
+  }, { passive: true });
+
+  // Desktop molette & glisser (toujours sans aucun encart/tooltip au clic/survol)
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const pt = clientToCoursCanvasXY(canvas, e.clientX, e.clientY);
+    const plotW = Math.max(40, pt.visWidth - 62);
+    const anchorFrac = Math.max(0, Math.min(1, (pt.x - 8) / plotW));
+    const cur = getCurRange();
+    const oldSpan = cur.max - cur.min;
+    const anchorIdx = cur.min + oldSpan * anchorFrac;
+    const newSpan = Math.max(Math.min(15, lastIdx), Math.min(lastIdx, oldSpan * (e.deltaY < 0 ? 0.80 : 1.25)));
+    const newMin = anchorIdx - newSpan * anchorFrac;
+    applyCoursViewport(newMin, newMin + newSpan);
+  }, { passive: false });
+
+  let mousePan = null;
+  canvas.addEventListener("mousedown", (e) => {
+    const cur = getCurRange();
+    if ((cur.max - cur.min) < lastIdx) {
+      mousePan = { startX: e.clientX, startY: e.clientY, startMin: cur.min, startMax: cur.max };
+    }
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!mousePan || activeCoursCanvasRef !== canvas) return;
+    const rot90 = isCoursForcedCssRotate();
+    const dx = rot90 ? (e.clientY - mousePan.startY) : (e.clientX - mousePan.startX);
+    const pt = clientToCoursCanvasXY(canvas, e.clientX, e.clientY);
+    const plotW = Math.max(40, pt.visWidth - 62);
+    const span = mousePan.startMax - mousePan.startMin;
+    const deltaIdx = -(dx / plotW) * span;
+    applyCoursViewport(mousePan.startMin + deltaIdx, mousePan.startMax + deltaIdx);
+  });
+  window.addEventListener("mouseup", () => { mousePan = null; });
+}
+
+function renderTechRatingGauge(score10) {
+  const s = Math.max(1, Math.min(10, Math.round(score10 || 5)));
+  const fillCol = s <= 2 ? "#EF4444" : s <= 4 ? "#F97316" : s <= 6 ? "#EAB308" : s <= 8 ? "#84CC16" : "#22C55E";
+  let segs = "";
+  for (let i = 1; i <= 10; i++) {
+    segs += `<span class="inline-block w-2.5 h-2 rounded-[2px]" style="background:${i <= s ? fillCol : 'rgba(148,163,184,0.22)'}"></span>`;
+  }
+  return `<div class="inline-flex items-center gap-[3px]">${segs}</div>`;
+}
+
+function renderCoursBottomPanelsHtml(data, currency, compact = false) {
+  if (!data || !data.summary) return "";
+  const { ct, mt, lt, ratings } = data.summary;
+  const trendBadge = (t) => {
+    if (t === "Haussière") return `<span class="inline-block w-full text-center px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-emerald-600/90 text-white">Haussière</span>`;
+    if (t === "Baissière") return `<span class="inline-block w-full text-center px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-rose-600/90 text-white">Baissière</span>`;
+    return `<span class="inline-block w-full text-center px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-sky-600/90 text-white">Neutre</span>`;
+  };
+  const fmtD = v => (v > 0 ? "+" : "") + Number(v || 0).toFixed(2).replace(".", ",") + " %";
+  const fmtP = v => Number(v || 0).toFixed(v >= 100 ? 1 : 2).replace(".", ",");
+
+  const ratingRows = [
+    ["Timing Court Terme", ratings.timing_ct, ""],
+    ["Timing Moyen Terme", ratings.timing_mt, ""],
+    ["Timing Long Terme", ratings.timing_lt, ""],
+    ["RSI (14)", ratings.rsi, ratings.rsi_val != null ? String(ratings.rsi_val).replace(".", ",") : ""],
+    ["Écart Bollinger", ratings.bollinger, ratings.bb_pos_pct != null ? `${Math.round(ratings.bb_pos_pct)}%` : ""],
+    ["Volumes Anormaux", ratings.vol_anormaux, ratings.vol_ratio != null ? `${String(ratings.vol_ratio).replace(".", ",")}x` : ""]
+  ];
+
+  const padCls = compact ? "p-2.5" : "p-3.5";
+  return `
+    <!-- VOLET 1 : TENDANCES ANALYSE TECHNIQUE -->
+    <div class="glass-card ${padCls} space-y-2">
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-extrabold text-white tracking-tight">Tendances analyse technique</h3>
+        <span class="text-[9.5px] text-slate-400 font-mono">${currency}</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-[11px] border-collapse">
+          <thead>
+            <tr class="text-[10px] text-slate-400 border-b border-slate-800">
+              <th class="text-left py-1.5 font-semibold pr-2"></th>
+              <th class="text-center py-1.5 font-bold px-1">Court Terme</th>
+              <th class="text-center py-1.5 font-bold px-1">Moyen Terme</th>
+              <th class="text-center py-1.5 font-bold px-1">Long Terme</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">
+            <tr>
+              <td class="py-1.5 pr-2 font-semibold text-slate-300">Tendance</td>
+              <td class="py-1.5 px-1">${trendBadge(ct.trend)}</td>
+              <td class="py-1.5 px-1">${trendBadge(mt.trend)}</td>
+              <td class="py-1.5 px-1">${trendBadge(lt.trend)}</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-2 font-semibold text-slate-300">Résistance</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(ct.res)}</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(mt.res)}</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(lt.res)}</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-2 font-semibold text-slate-300">Écart / Rés.</td>
+              <td class="py-1.5 px-1 text-center font-bold ${ct.dist_res < 0 ? 'text-rose-400' : 'text-emerald-400'}">${fmtD(ct.dist_res)}</td>
+              <td class="py-1.5 px-1 text-center font-bold ${mt.dist_res < 0 ? 'text-rose-400' : 'text-emerald-400'}">${fmtD(mt.dist_res)}</td>
+              <td class="py-1.5 px-1 text-center font-bold ${lt.dist_res < 0 ? 'text-rose-400' : 'text-emerald-400'}">${fmtD(lt.dist_res)}</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-2 font-semibold text-slate-300">Écart / Supp.</td>
+              <td class="py-1.5 px-1 text-center font-bold ${ct.dist_sup >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtD(ct.dist_sup)}</td>
+              <td class="py-1.5 px-1 text-center font-bold ${mt.dist_sup >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtD(mt.dist_sup)}</td>
+              <td class="py-1.5 px-1 text-center font-bold ${lt.dist_sup >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtD(lt.dist_sup)}</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-2 font-semibold text-slate-300">Support</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(ct.sup)}</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(mt.sup)}</td>
+              <td class="py-1.5 px-1 text-center font-bold text-white">${fmtP(lt.sup)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- VOLET 2 : RATINGS ANALYSE TECHNIQUE -->
+    <div class="glass-card ${padCls} space-y-2">
+      <div class="flex items-center justify-between">
+        <h3 class="text-xs font-extrabold text-white tracking-tight">Ratings Analyse Technique</h3>
+        <span class="text-[9.5px] text-slate-400">Jauge 1–10</span>
+      </div>
+      <div class="divide-y divide-slate-800/70">
+        ${ratingRows.map(([lbl, sc, extra]) => `
+          <div class="py-2 flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-semibold text-slate-200 truncate">${lbl}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              ${renderTechRatingGauge(sc)}
+              ${extra ? `<span class="text-[10px] font-mono text-slate-400 w-9 text-right">${extra}</span>` : `<span class="text-[10px] font-mono text-slate-400 w-9 text-right">${sc}/10</span>`}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function openStockModal(source, ticker, initialTab = "cours") {
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return;
   activeModalStock = { source, ticker };
-  activeModalTab = initialTab || "quant";
+  activeModalTab = initialTab || "cours";
+  activeCoursHorizon = "1y";
+  activeCoursZoom = null;
+  activeCoursFullscreen = false;
+  activeCoursFsShowSide = true;
   activeNewsFilter = "HIGHLIGHTS";
   activeNewsFormOpen = false;
   activeNewsDetailId = null;
@@ -7415,11 +8509,14 @@ function openStockModal(source, ticker, initialTab = "quant") {
   renderStockModal();
 }
 function closeStockModal() {
-  if (activeRegFullscreen || activeFvFullscreen) exitForcedLandscape();
+  if (activeRegFullscreen || activeFvFullscreen || activeCoursFullscreen) exitForcedLandscape();
   document.getElementById("stockModal").classList.add("hidden");
   activeModalStock = null;
   activeRegFullscreen = false;
   activeFvFullscreen = false;
+  activeCoursFullscreen = false;
+  activeCoursZoom = null;
+  activeCoursCanvasRef = null;
   activeNewsDetailId = null;
   destroyCharts();
   render();
@@ -7430,7 +8527,8 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "cours" || activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
+    panelEl.classList.toggle("landscape-cours-active", activeModalTab === "cours");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
     panelEl.classList.toggle("landscape-fv-active", activeModalTab === "fairvalue");
   }
@@ -7444,7 +8542,97 @@ function renderStockModal() {
   const p52 = pos52(item);
 
   let bodyHtml = "";
-  if (activeModalTab === "quant") {
+  if (activeModalTab === "cours") {
+    const mdRaw = (marketCache.stocks || {})[item.ticker];
+    if (!(mdRaw && mdRaw.tech_chart && Array.isArray(mdRaw.tech_chart.dates) && mdRaw.tech_chart.dates.length >= 20) && item.yahoo) {
+      hydrateLiveDailyTechSeries(item);
+    }
+    const tech = getTechChartData(item, analytics);
+    if (!tech) {
+      bodyHtml = `<div class="glass-card p-5 text-center text-xs text-slate-400">Données de cours indisponibles pour cette valeur (non cotée ou historique insuffisant).</div>`;
+    } else {
+      const lastC = tech.c[tech.c.length - 1];
+      const mm200Now = tech.summary.mm200_now;
+      const diff200 = (mm200Now && mm200Now > 0) ? ((lastC - mm200Now) / mm200Now) * 100 : null;
+      const isFs = activeCoursFullscreen;
+      const fsCls = isFs ? `cours-fs-overlay ${isCoursForcedCssRotate() ? "reg-fs-forced-rotate" : "reg-fs-native"} ${activeCoursFsShowSide ? "" : "reg-fs-no-side"}` : "cours-workspace-grid";
+      const hBtn = (k, lbl) => `<button type="button" onclick="setCoursHorizon('${k}')" class="px-2 py-0.5 rounded-md text-[10px] font-bold transition ${activeCoursHorizon===k?'bg-sky-500 text-slate-950':'bg-slate-800/90 text-slate-300 hover:bg-slate-700'}">${lbl}</button>`;
+      const indBtn = (k, lbl, active, colCls) => `<button type="button" onclick="toggleCoursOption('${k}')" class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${active ? colCls : 'bg-slate-900 text-slate-400 border-slate-800'}">${lbl}</button>`;
+
+      bodyHtml = `
+        <div class="${fsCls}">
+          ${isFs ? `
+            <div class="reg-fs-toolbar">
+              <div class="flex items-center gap-2 min-w-0 shrink-0">
+                <span class="font-extrabold text-xs text-white truncate max-w-[140px]">${item.name}</span>
+                <span class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 font-extrabold text-[10px]">${fmtNum(lastC)} ${item.currency}</span>
+                ${mm200Now ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[10px]">MM200 ${fmtNum(mm200Now)} (${diff200>=0?'+':''}${diff200.toFixed(1).replace('.',',')}%)</span>` : ""}
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${hBtn("3m","3M")}${hBtn("6m","6M")}${hBtn("1y","1A")}${hBtn("max","Max")}
+                <span class="h-3.5 w-px bg-slate-700 mx-0.5"></span>
+                <button type="button" onclick="stepCoursZoom(-1)" class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[11px] font-extrabold">−</button>
+                <button type="button" onclick="stepCoursZoom(1)" class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[11px] font-extrabold">+</button>
+                <button id="coursResetZoomBtn" type="button" onclick="resetCoursZoom()" class="hidden px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">↺</button>
+                <button type="button" onclick="toggleCoursOption('fsSide')" class="px-2 py-0.5 rounded text-[10px] font-bold ${activeCoursFsShowSide?'bg-teal-500/25 text-teal-200 border border-teal-400/40':'bg-slate-800 text-slate-300'}">📊 Volets</button>
+                <button type="button" onclick="toggleCoursOption('fullscreen')" class="px-2.5 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40 text-[10px] font-extrabold">✕ Réduire</button>
+              </div>
+            </div>
+          ` : ""}
+
+          <!-- ZONE GRAPHIQUE 3 VOLETS SYNCHRONISÉS (COURS + MM200, VOLUME, STOCH RSI 14) -->
+          <div class="cours-area-chart glass-card p-3 space-y-2">
+            ${!isFs ? `
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1">
+                  ${hBtn("3m","3M")}${hBtn("6m","6M")}${hBtn("1y","1A")}${hBtn("max","Max")}
+                  <span id="coursZoomStatus" class="hidden ml-1 text-[9.5px] font-semibold text-sky-300 bg-sky-500/15 px-1.5 py-0.5 rounded"></span>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="toggleCoursOption('style')" title="Courbe / Chandeliers" class="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold">${activeCoursStyle==='line'?'📈 Courbe':'🕯️ Bougies'}</button>
+                  <button type="button" onclick="stepCoursZoom(-1)" title="Dézoomer" class="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-extrabold">−</button>
+                  <button type="button" onclick="stepCoursZoom(1)" title="Zoomer" class="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-extrabold">+</button>
+                  <button id="coursResetZoomBtn" type="button" onclick="resetCoursZoom()" title="Réinitialiser zoom" class="hidden px-1.5 h-6 rounded-md bg-sky-500/20 text-sky-300 text-[10px] font-bold">↺</button>
+                  <button type="button" onclick="toggleCoursOption('fullscreen')" title="Agrandir en paysage" class="px-2 h-6 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/35 text-xs font-extrabold">⛶</button>
+                </div>
+              </div>
+            ` : ""}
+
+            <div class="flex items-center justify-between gap-2 overflow-x-auto pill-scroll">
+              <div class="flex items-center gap-1.5">
+                ${indBtn("mm200", "MM200", activeCoursMM200, "bg-emerald-500/20 text-emerald-300 border-emerald-500/45")}
+                ${indBtn("mm50", "MM50", activeCoursMM50, "bg-amber-500/20 text-amber-300 border-amber-500/45")}
+                ${indBtn("mm100", "MM100", activeCoursMM100, "bg-pink-500/20 text-pink-300 border-pink-500/45")}
+                ${indBtn("mm20", "MM20", activeCoursMM20, "bg-sky-500/20 text-sky-300 border-sky-500/45")}
+                ${indBtn("bb", "Bollinger", activeCoursBB, "bg-cyan-500/20 text-cyan-200 border-cyan-500/45")}
+                ${indBtn("sr", "S / R", activeCoursSR, "bg-violet-500/20 text-violet-200 border-violet-500/45")}
+                ${isFs ? indBtn("style", activeCoursStyle==='line'?'📈 Courbe':'🕯️ Bougies', true, "bg-slate-800 text-slate-200 border-slate-700") : ""}
+              </div>
+              <span class="shrink-0 text-[9.5px] text-slate-400">${tech.sourceLabel || ""}</span>
+            </div>
+
+            <div id="coursCanvasWrap" class="cours-canvas-wrap w-full rounded-xl overflow-hidden border border-slate-800/90 bg-[#0D1426]" style="height:${isFs ? '100%' : '360px'}">
+              <canvas id="modalCoursCanvas" class="w-full h-full block"></canvas>
+            </div>
+
+            ${!isFs ? `
+              <div class="flex items-center justify-between text-[10px] text-slate-400 px-0.5">
+                <span>🤏 Pincez à 2 doigts pour zoomer • Glissez pour parcourir</span>
+                <span class="${mm200Now ? (lastC >= mm200Now ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold') : ''}">${mm200Now ? (lastC >= mm200Now ? '▲ Au-dessus MM200' : '▼ Sous MM200') : ''}</span>
+              </div>
+            ` : ""}
+          </div>
+
+          <!-- VOLETS INFÉRIEURS (TENDANCES ANALYSE TECHNIQUE + RATINGS ANALYSE TECHNIQUE) -->
+          ${(!isFs || activeCoursFsShowSide) ? `
+            <div class="cours-area-bottom ${isFs ? '' : 'grid grid-cols-1 md:grid-cols-2 gap-3'}">
+              ${renderCoursBottomPanelsHtml(tech, item.currency, isFs)}
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+  } else if (activeModalTab === "quant") {
     const q = normalizeQuantForDisplay(item, analytics);
     const finCurr = q.fin_currency;
     const km = q.key_metrics;
@@ -9103,7 +10291,7 @@ function renderStockModal() {
 
         ${activeNewsHelpOpen ? `
           <div class="rounded-xl bg-slate-900/90 border border-sky-500/30 p-3 text-[10.5px] text-slate-300 space-y-1.5 leading-relaxed">
-            <div class="font-extrabold text-sky-300">📐 Architecture &amp; Barème automatique v4.12 (−10,00 à +10,00 • Zéro bruit)</div>
+            <div class="font-extrabold text-sky-300">📐 Architecture &amp; Barème automatique v4.13 (−10,00 à +10,00 • Zéro bruit)</div>
             <div>• <b>🔥 Marquantes (rubrique principale) :</b> Regroupe automatiquement les actualités les plus décisives (chocs ≥ ±3,00, catalyseurs majeurs, bad news marquantes, impacts macro clés) pour aller à l'essentiel en un coup d'œil.</div>
             <div>• <b>🚀 Catalyseurs (≥ +2,00) :</b> News stratégiques &amp; transformatrices portant une attente élevée (contrats majeurs, partenariats, percées R&amp;D/FDA, feuilles de route IA, plans stratégiques, guidance relevée).</div>
             <div>• <b>⚠️ Bad News :</b> Regroupe <b>toutes les actualités négatives</b> hors publications programmées (dégradations analystes, avertissements marges, litiges/antitrust, pertes clients, risques réglementaires ou géopolitiques).</div>
@@ -9305,7 +10493,8 @@ function renderStockModal() {
       </div>
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
-    <div class="modal-tabs-grid grid grid-cols-4 sm:grid-cols-7 gap-1 bg-slate-900 p-1 rounded-xl text-[10.5px] font-bold">
+    <div class="modal-tabs-grid grid grid-cols-4 sm:grid-cols-8 gap-1 bg-slate-900 p-1 rounded-xl text-[10.5px] font-bold">
+      <button onclick="activeModalTab='cours';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='cours'?'bg-cyan-400 text-slate-950':'text-slate-400'}">🕯️ Cours</button>
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quant.</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
       <button onclick="activeModalTab='valuation';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='valuation'?'bg-emerald-500 text-slate-950':'text-slate-400'}">💎 Valo.</button>
@@ -9317,7 +10506,19 @@ function renderStockModal() {
     ${bodyHtml}
   `;
 
-  if (activeModalTab === "quant") {
+  if (activeModalTab === "cours") {
+    const tech = getTechChartData(item, analytics);
+    const cEl = document.getElementById("modalCoursCanvas");
+    if (cEl && tech) {
+      activeCoursCanvasRef = cEl;
+      activeCoursDataRef = tech;
+      activeCoursCurrRef = item.currency;
+      requestAnimationFrame(() => {
+        drawCoursTechCanvas(cEl, tech, item.currency);
+        attachCoursGestures(cEl, tech);
+      });
+    }
+  } else if (activeModalTab === "quant") {
     const q = normalizeQuantForDisplay(item, analytics);
     const yrs = q.years || [];
     const qReg = (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10)
@@ -10765,14 +11966,16 @@ const handleViewportRotate = () => {
   clearTimeout(_orientTimer2);
   _orientTimer = setTimeout(() => {
     syncLandscapeClass();
-    if ((layoutChanged || activeRegFullscreen || activeFvFullscreen) && activeModalStock && (activeModalTab === "regression" || activeModalTab === "fairvalue")) {
+    if ((layoutChanged || activeRegFullscreen || activeFvFullscreen || activeCoursFullscreen) && activeModalStock && (activeModalTab === "regression" || activeModalTab === "fairvalue" || activeModalTab === "cours")) {
       renderStockModal();
     } else {
+      if (activeModalTab === "cours" && activeCoursCanvasRef && activeCoursDataRef) drawCoursTechCanvas(activeCoursCanvasRef, activeCoursDataRef, activeCoursCurrRef);
       activeCharts.forEach(c => { try { c.resize(); } catch (e) {} }); compareCharts.forEach(c => { try { c.resize(); } catch (e) {} });
     }
   }, 180);
   _orientTimer2 = setTimeout(() => {
     syncLandscapeClass();
+    if (activeModalTab === "cours" && activeCoursCanvasRef && activeCoursDataRef) drawCoursTechCanvas(activeCoursCanvasRef, activeCoursDataRef, activeCoursCurrRef);
     activeCharts.forEach(c => { try { c.resize(); } catch (e) {} }); compareCharts.forEach(c => { try { c.resize(); } catch (e) {} });
   }, 420);
 };
