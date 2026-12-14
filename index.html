@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.8 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.9 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -638,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.8</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.9</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -2366,7 +2366,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               </div>
             </div>
           `;
-        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.8.</p>`}
+        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.9.</p>`}
       </div>
     </section>
 
@@ -6321,13 +6321,18 @@ function renderValMultipleLineChart(canvasId, dates, values, medianVal, sectorVa
 }
 
 // ============================================================================
-// CENTRE DE GESTION DES NEWS v4.8 (Recommandations + Earnings + Presse + Pas 0,10 + Encart Unique)
+// CENTRE DE GESTION DES NEWS v4.9
+// - Recommandations 3 mois (90j) multi-sources + parseur structuré FR/EN
+// - Earnings récents uniquement (trimestriels année en cours + annuel N-1/N, filtre anti-2020/2021)
+// - Onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes)
+// - Points positifs / Points négatifs + Note d'impact moyenne + pas 0,10
 // ============================================================================
 const NEWS_CAT_WEIGHTS_JS = {
   "Résultats & Guidance": 1.5,
   "Contrats & Carnet": 1.5,
   "FDA / Réglem.": 1.5,
   "M&A & Stratégie": 1.4,
+  "Communication": 1.2,
   "Gouvernance": 1.1,
   "Recommandations": 1.0,
   "Analystes": 1.0,
@@ -6335,8 +6340,8 @@ const NEWS_CAT_WEIGHTS_JS = {
 };
 
 const NEWS_CAT_LIST = [
-  "Recommandations", "Résultats & Guidance", "Contrats & Carnet",
-  "FDA / Réglem.", "M&A & Stratégie", "Gouvernance", "Marché & Secteur"
+  "Recommandations", "Résultats & Guidance", "Communication",
+  "Contrats & Carnet", "FDA / Réglem.", "M&A & Stratégie", "Gouvernance", "Marché & Secteur"
 ];
 
 const TIER1_FIRMS_JS = [
@@ -6345,8 +6350,53 @@ const TIER1_FIRMS_JS = [
   "bernstein", "evercore", "bnp paribas", "exane", "oddo", "kepler",
   "deutsche bank", "hsbc", "morningstar", "wells fargo", "rbc", "stifel",
   "needham", "raymond james", "piper sandler", "wolfe", "td cowen", "berenberg",
-  "societe generale", "cic", "bryan garnier", "redburn", "cantor", "wedbush",
-  "mizuho", "macquarie", "nomura", "bmo", "truist", "keybanc", "oppenheimer"
+  "societe generale", "société générale", "cic", "bryan garnier", "redburn", "cantor", "wedbush",
+  "mizuho", "macquarie", "nomura", "bmo", "truist", "keybanc", "oppenheimer",
+  "portzamparc", "gilbert dupont", "tp icap", "midcap partners", "invest securities", "alphavalue"
+];
+
+const KNOWN_FIRMS_JS = [
+  ["Goldman Sachs", ["goldman sachs", "goldman"]],
+  ["Morgan Stanley", ["morgan stanley"]],
+  ["JPMorgan", ["jpmorgan", "jp morgan", "j.p. morgan"]],
+  ["Bank of America", ["bank of america", "bofa"]],
+  ["Citigroup", ["citigroup", "citi "]],
+  ["UBS", ["ubs"]],
+  ["Barclays", ["barclays"]],
+  ["Jefferies", ["jefferies"]],
+  ["Bernstein", ["bernstein"]],
+  ["Evercore ISI", ["evercore"]],
+  ["BNP Paribas Exane", ["bnp paribas", "exane"]],
+  ["Oddo BHF", ["oddo bhf", "oddo"]],
+  ["Kepler Cheuvreux", ["kepler cheuvreux", "kepler"]],
+  ["Deutsche Bank", ["deutsche bank"]],
+  ["HSBC", ["hsbc"]],
+  ["Morningstar", ["morningstar"]],
+  ["Wells Fargo", ["wells fargo"]],
+  ["RBC Capital", ["rbc capital", "rbc "]],
+  ["Stifel", ["stifel"]],
+  ["Berenberg", ["berenberg"]],
+  ["Société Générale", ["société générale", "societe generale"]],
+  ["CIC Market Solutions", ["cic market", "cic "]],
+  ["Bryan Garnier", ["bryan garnier"]],
+  ["Portzamparc", ["portzamparc"]],
+  ["Gilbert Dupont", ["gilbert dupont"]],
+  ["TP ICAP Midcap", ["tp icap", "midcap partners"]],
+  ["Invest Securities", ["invest securities"]],
+  ["AlphaValue", ["alphavalue", "alpha value"]],
+  ["Wedbush", ["wedbush"]],
+  ["Needham", ["needham"]],
+  ["Piper Sandler", ["piper sandler"]],
+  ["Raymond James", ["raymond james"]],
+  ["TD Cowen", ["td cowen", "cowen"]],
+  ["Cantor Fitzgerald", ["cantor"]],
+  ["Mizuho", ["mizuho"]],
+  ["Baird", ["baird"]],
+  ["KeyBanc", ["keybanc"]],
+  ["Oppenheimer", ["oppenheimer"]],
+  ["Truist", ["truist"]],
+  ["Redburn Atlantic", ["redburn"]],
+  ["Rosenblatt", ["rosenblatt"]]
 ];
 
 function fmtNewsScore(v) {
@@ -6358,7 +6408,7 @@ function fmtNewsScore(v) {
 function gradePolarityJS(g) {
   const s = String(g || "").toLowerCase();
   if (!s) return 0;
-  if (/(strong buy|top pick|conviction|buy|outperform|overweight|accumulate|add|achat|surperform|surpondér|positive)/.test(s)) return 1;
+  if (/(strong buy|top pick|conviction|buy|outperform|overweight|accumulate|add|achat|surperform|surpondér|positive|renforcer)/.test(s)) return 1;
   if (/(strong sell|sell|underperform|underweight|reduce|vendre|alléger|sous-perform|sous-pondér|negative)/.test(s)) return -1;
   return 0;
 }
@@ -6442,12 +6492,142 @@ function scoreAnalystRecJS(firm, actionRaw, fromGrade, toGrade, fromTarget, toTa
   return { actionLabel, score, rationale: parts.join(" • ") || "Révision analyste sans variation chiffrée.", tpChg, upPct, tier1 };
 }
 
+function parseAnalystRecFromTextJS(title, summary, source, url, dtIso, name, currency, priceNow) {
+  const full = `${title || ""} ${summary || ""}`;
+  const low = full.toLowerCase();
+  const triggers = ["price target", "objectif de cours", "objectif relevé", "objectif abaissé", "relève son objectif", "abaisse son objectif", "ajuste son objectif", "recommandation", "upgrade", "downgrade", "initiates coverage", "initie le suivi", "maintains ", "reiterates ", "maintient ", "réitère ", "relevé à ", "dégradé à ", "passe à l'achat", "à l'achat", "surperformance", "surpondérer", "outperform", "overweight", "underperform", "underweight", "buy rating", "sell rating", "pt raised", "pt lowered"];
+  if (!triggers.some(k => low.includes(k))) return null;
+
+  let firm = null;
+  for (const [disp, pats] of KNOWN_FIRMS_JS) {
+    if (pats.some(p => low.includes(p))) { firm = disp; break; }
+  }
+  if (!firm) firm = source || "Analyste";
+
+  let actRaw = "rev";
+  if (/(upgrade|relève sa recommandation|relevé à |passe à l'achat|passe à surperformance)/.test(low)) actRaw = "up";
+  else if (/(downgrade|dégrade|abaisse sa recommandation|passe à vendre|passe à neutre|passe à conserver)/.test(low)) actRaw = "down";
+  else if (/(initiates|initiate coverage|initie le suivi|entame le suivi)/.test(low)) actRaw = "init";
+  else if (/(maintains|reiterates|maintient|réitère|confirme son opinion|confirme son conseil|reste à )/.test(low)) actRaw = "reit";
+
+  let toGrade = "";
+  const gChecks = [
+    ["Achat Fort", ["strong buy", "achat fort", "conviction buy", "top pick"]],
+    ["Achat", ["buy rating", "to buy", "at buy", "reiterates buy", "maintains buy", "buy,", "à l'achat", "à achat", "achat sur", "recommande l'achat"]],
+    ["Surperformance", ["outperform", "surperformance", "surperformer"]],
+    ["Surpondérer", ["overweight", "surpondérer", "surpondération"]],
+    ["Renforcer", ["accumulate", "renforcer", "accumuler"]],
+    ["Sous-performance", ["underperform", "sous-performance"]],
+    ["Sous-pondérer", ["underweight", "sous-pondérer"]],
+    ["Vendre", ["sell rating", "to sell", "at sell", "reiterates sell", "maintains sell", "sell,", "à vendre", "alléger", "reduce"]],
+    ["Conserver", ["hold rating", "to hold", "at hold", "reiterates hold", "maintains hold", "hold,", "conserver"]],
+    ["Neutre", ["neutral", "equal-weight", "equal weight", "market perform", "sector perform", "neutre", "en ligne"]]
+  ];
+  for (const [gFr, kws] of gChecks) {
+    if (kws.some(k => low.includes(k))) { toGrade = gFr; break; }
+  }
+
+  let fromTp = null, toTp = null;
+  const mPair = full.match(/(?:from|de)\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|\$|£|eur|usd|gbp|cad|chf|dkk)?\s*(?:to|à|vers|->|→)\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)/i);
+  if (mPair) {
+    const v1 = parseFloat(mPair[1].replace(",", ".")), v2 = parseFloat(mPair[2].replace(",", "."));
+    if (v1 > 0 && v2 > 0 && !(v1 >= 2018 && v1 <= 2032 && v2 >= 2018 && v2 <= 2032 && Math.abs(v2 - v1) <= 2)) {
+      fromTp = v1; toTp = v2;
+    }
+  }
+  if (toTp === null) {
+    const mSingle = full.match(/(?:price target|pt|target|objectif(?:\s+de\s+cours)?|cible|vise)\s*(?:raised|cut|lowered|hiked|trimmed|set|maintained|relevé|abaissé|fixé|porté|maintenu|à|to|at|de)?\s*(?:to|at|à|de)?\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)/i);
+    if (mSingle) {
+      const vs = parseFloat(mSingle[1].replace(",", "."));
+      if (vs > 0 && !(vs >= 2018 && vs <= 2032) && (!priceNow || (vs >= 0.25 * priceNow && vs <= 4.5 * priceNow))) toTp = vs;
+    }
+  }
+
+  const scObj = scoreAnalystRecJS(firm, actRaw, "", toGrade, fromTp, toTp, priceNow);
+  let sc = scObj.score, rat = scObj.rationale;
+  if (fromTp === null) {
+    if (/(raises price target|raises target|target raised|pt raised|relève son objectif|objectif relevé|rehausse son objectif)/.test(low)) {
+      sc = Math.max(-4.5, Math.min(4.5, Math.round((sc + 0.5) * 100) / 100));
+      rat += " • Objectif relevé (+0,50)";
+    } else if (/(lowers price target|cuts target|target cut|pt lowered|abaisse son objectif|objectif abaissé|réduit son objectif)/.test(low)) {
+      sc = Math.max(-4.5, Math.min(4.5, Math.round((sc - 0.5) * 100) / 100));
+      rat += " • Objectif abaissé (-0,50)";
+    }
+  }
+
+  const curr = currency || "USD";
+  const bullets = [
+    `Maison / Source : ${firm}${scObj.tier1 ? " (Tier-1)" : ""} (via ${source || "Presse"})`,
+    `Action / Opinion : ${scObj.actionLabel}${toGrade ? ` — ${toGrade}` : ""}`
+  ];
+  if (fromTp && toTp) bullets.push(`Objectif révisé : ${fromTp.toFixed(2)} → ${toTp.toFixed(2)} ${curr}${scObj.tpChg !== null ? ` (${scObj.tpChg > 0 ? "+" : ""}${scObj.tpChg.toFixed(1).replace(".", ",")}%)` : ""}`);
+  else if (toTp) bullets.push(`Objectif mentionné : ${toTp.toFixed(2)} ${curr}`);
+  if (scObj.upPct !== null && priceNow) bullets.push(`Écart vs cours actuel : ${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}%`);
+
+  const slug = `${firm}_${title}`.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+  return {
+    id: `recp_${dtIso}_${slug}`,
+    item_type: "recommendation",
+    title,
+    summary: summary || `${firm} : ${scObj.actionLabel}${toGrade ? ` (${toGrade})` : ""}${toTp ? ` • Cible ${toTp.toFixed(2)} ${curr}` : ""}`,
+    content: summary || `Note analyste relayée par ${source || "la presse financière"} le ${dtIso} : « ${title} ».`,
+    highlights: bullets,
+    pros: [],
+    cons: [],
+    impact_rationale: rat,
+    source: firm,
+    url: url || "",
+    date: dtIso,
+    category: "Recommandations",
+    score: sc,
+    sources_count: 1,
+    rec_meta: {
+      firm, action: actRaw, action_label: scObj.actionLabel,
+      from_grade: null, to_grade: toGrade || null,
+      from_target: fromTp ? +fromTp.toFixed(2) : null, to_target: toTp ? +toTp.toFixed(2) : null,
+      target_change_pct: scObj.tpChg, upside_pct: scObj.upPct, currency: curr, tier1: scObj.tier1
+    }
+  };
+}
+
+function extractProsConsJS(title, summary = "", category = "Communication", score = 0) {
+  const txt = `${title || ""} ${summary || ""}`.toLowerCase();
+  const pros = [], cons = [];
+  const posRules = [
+    ["Croissance / Demande", ["strong demand", "forte demande", "strong growth", "forte croissance", "accelerates", "accélère", "record revenue", "chiffre d'affaires record", "beats", "dépasse les attentes", "surperformance"]],
+    ["Perspectives / Guidance relevées", ["raises guidance", "raises outlook", "relève ses objectifs", "relève sa guidance", "plan stratégique", "feuille de route", "long-term target", "objectifs moyen terme"]],
+    ["Marges / Rentabilité / Cash", ["margin expansion", "hausse des marges", "amélioration de la marge", "free cash flow", "bénéfice en hausse", "profit jumps", "operating leverage"]],
+    ["Innovation / IA / Produits", ["ai ", "artificial intelligence", "intelligence artificielle", "new product", "nouveau produit", "launch", "lancement", "breakthrough", "roadmap"]],
+    ["Carnet / Contrats / Partenariats", ["backlog", "carnet", "contract", "contrat", "partnership", "partenariat", "deal", "awarded", "remporte"]],
+    ["Retour aux actionnaires", ["buyback", "rachat d'actions", "dividend", "dividende", "capital return"]]
+  ];
+  const negRules = [
+    ["Perspectives prudentes / Guidance abaissée", ["cuts guidance", "lowers guidance", "abaisse ses objectifs", "profit warning", "avertissement", "cautious", "prudent", "soft outlook"]],
+    ["Pression marges / Coûts / CapEx", ["margin pressure", "margin squeeze", "pression sur les marges", "higher costs", "hausse des coûts", "capex surge", "investissements lourds"]],
+    ["Ralentissement / Demande modérée", ["slowdown", "ralentissement", "weak demand", "demande faible", "misses", "déçoit", "inférieur aux attentes", "decline"]],
+    ["Risques macro / Tarifs / Réglem.", ["tariff", "tarifs douaniers", "geopolitical", "export ban", "regulator", "antitrust", "headwind", "vents contraires", "uncertainty", "incertitude"]],
+    ["Retards / Exécution / Concurrence", ["delay", "retard", "competition", "concurrence", "pricing pressure", "guerre des prix", "restructuring", "layoffs"]]
+  ];
+  for (const [lbl, kws] of posRules) {
+    const hits = kws.filter(k => txt.includes(k));
+    if (hits.length) pros.push(`${lbl} : signal positif détecté (${hits.slice(0, 2).join(", ")}).`);
+  }
+  for (const [lbl, kws] of negRules) {
+    const hits = kws.filter(k => txt.includes(k));
+    if (hits.length) cons.push(`${lbl} : point de vigilance (${hits.slice(0, 2).join(", ")}).`);
+  }
+  if (!pros.length) pros.push(score >= 1 ? `Tonalité globale constructive relevée lors de cet événement (${category}).` : "Communication utile permettant d'affiner la visibilité sur la stratégie.");
+  if (!cons.length) cons.push(score <= -1 ? "Signaux prudents nécessitant un suivi sur les prochains trimestres." : "Aucun signal d'alerte majeur détecté dans les extraits ; vérifier les objectifs chiffrés dans la source.");
+  return { pros: pros.slice(0, 3), cons: cons.slice(0, 3) };
+}
+
 function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   const txt = `${title || ""} ${summary || ""}`.toLowerCase();
   const catRules = [
     ["FDA / Réglem.", ["fda", "ema ", "phase 3", "phase iii", "clinical trial", "essai clinique", "approval", "approved", "homologation", "brevet", "patent", "antitrust", "régulateur", "amende", "lawsuit", "procès", "litige", "investigation", "enquête", "sanction", "tariff", "tarif douanier", "export ban", "recall"]],
     ["Contrats & Carnet", ["contract", "contrat", "order", "commande", "backlog", "carnet", "deal", "partenariat", "partnership", "wins ", "remporte", "signed ", "agreement", "accord", "awarded", "lost customer", "perte client", "client clé", "walmart", "nato", "otan", "hyperscaler"]],
     ["Recommandations", ["upgrade", "downgrade", "price target", "objectif de cours", "recommandation", "overweight", "underweight", "outperform", "underperform", "buy rating", "sell rating", "surpondérer", "sous-pondérer", "relève son objectif", "abaisse son objectif", "initie le suivi", "initiates coverage", "raises target", "cuts target", "maintains buy", "reiterates", "goldman sachs", "morgan stanley", "jpmorgan", "ubs ", "jefferies", "bernstein", "oddo", "kepler", "morningstar"]],
+    ["Communication", ["investor day", "capital markets day", "journée investisseurs", "fireside chat", "keynote", "conference transcript", "investor presentation", "présentation stratégique", "plan stratégique", "annual meeting", "assemblée générale", "webcast", "gtc ", "ces ", "reg fd"]],
     ["Résultats & Guidance", ["earnings", "résultats", "chiffre d'affaires", "revenue", "guidance", "outlook", "prévisions", "objectifs", "profit warning", "avertissement", "q1 ", "q2 ", "q3 ", "q4 ", "s1 ", "s2 ", "eps", "bnpa", "margin", "marge", "ebitda", "beats ", "misses ", "dépasse", "déçoit", "quarterly", "trimestriel"]],
     ["M&A & Stratégie", ["acquisition", "acquire", "rachat de", "rachète", "merger", "fusion", "takeover", "opa ", "spinoff", "cession", "divest", "restructuring", "restructuration", "layoff", "licenciement", "buyback", "rachat d'actions", "share repurchase", "dividend", "dividende", "capital raise", "augmentation de capital", "dilution"]],
     ["Gouvernance", ["ceo", "cfo", "pdg", "directeur général", "board", "resigns", "démission", "steps down", "départ", "appoints", "nomme", "insider", "activist", "fraud", "fraude"]]
@@ -6461,14 +6641,14 @@ function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   const posPats = [
     [6.5, ["fda approval", "fda approves", "approbation fda", "mega contract", "contrat majeur", "contrat record", "raises guidance", "relève ses objectifs", "relève sa guidance", "record backlog", "carnet record", "breakthrough"]],
     [4.5, ["beats estimates", "beats expectations", "tops estimates", "dépasse les attentes", "meilleur qu'attendu", "strong growth", "forte croissance", "wins contract", "wins major", "remporte un contrat", "major contract", "major partnership", "partenariat stratégique", "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende", "upgraded to buy", "relevé à achat"]],
-    [2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "positive trial", "résultats positifs"]],
-    [1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "bullish", "optimiste", "strong demand", "forte demande"]]
+    [2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "positive trial", "résultats positifs", "roadmap", "feuille de route", "plan stratégique"]],
+    [1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "bullish", "optimiste", "strong demand", "forte demande", "innovation"]]
   ];
   const negPats = [
     [-7.5, ["profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance", "abaisse ses objectifs", "abaisse sa guidance", "fda rejects", "complete response letter", "clinical failure", "échec clinique", "fraud", "fraude", "sec probe", "enquête sec", "lost major customer", "perte d'un client clé", "bankruptcy", "faillite", "halted trial"]],
     [-5.0, ["misses estimates", "misses expectations", "déçoit", "inférieur aux attentes", "downgraded to sell", "dégradé à vendre", "antitrust lawsuit", "poursuite antitrust", "export ban", "interdiction d'export", "major fine", "lourde amende", "ceo resigns", "démission du pdg", "dilutive offering", "augmentation de capital", "pricing pressure", "guerre des prix", "margin squeeze"]],
     [-2.8, ["downgrade", "cuts target", "lowers target", "target cut", "objectif abaissé", "abaisse son objectif", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints"]],
-    [-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "bearish", "warning", "alerte", "delay", "retard"]]
+    [-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "bearish", "warning", "alerte", "delay", "retard", "cautious", "prudent"]]
   ];
   let posS = 0, negS = 0;
   const mPos = [], mNeg = [];
@@ -6483,6 +6663,7 @@ function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   let raw = posS + negS;
   let mult = 1.0;
   if (cat === "Résultats & Guidance" || cat === "Contrats & Carnet" || cat === "FDA / Réglem.") mult = 1.15;
+  else if (cat === "Communication") mult = 1.05;
   else if (cat === "Marché & Secteur") mult = 0.72;
   else if (cat === "Recommandations") {
     mult = 0.85;
@@ -6513,20 +6694,49 @@ function getStockNewsFlow(item, analytics) {
     content: c.content || c.summary || "",
     impact_rationale: c.impact_rationale || "Note / catalyseur saisi manuellement.",
     highlights: Array.isArray(c.highlights) ? c.highlights : [],
+    pros: Array.isArray(c.pros) ? c.pros : [],
+    cons: Array.isArray(c.cons) ? c.cons : [],
     isCustom: true,
     source: c.source || "Note perso"
   }));
   const overrides = (state.newsOverrides || {})[item.ticker] || {};
 
+  // Filtre anti-données périmées (empêche les vieux earnings 2020/2021 d'un ancien cache + garde recos 90 jours)
+  const nowDt = new Date();
+  const curYr = nowDt.getUTCFullYear();
+  const minRecIso = new Date(Date.now() - 95 * 86400000).toISOString().slice(0, 10);
+  const minEarnQtrIso = (nowDt.getUTCMonth() <= 2) ? `${curYr - 1}-10-01` : `${curYr}-01-01`;
+  const minEarnAnnIso = `${curYr - 1}-01-01`;
+
+  const filteredBase = baseItems.filter(it => {
+    const dt = String(it.date || "").slice(0, 10);
+    if (!dt || dt.length < 10) return true;
+    const cat = it.category === "Analystes" ? "Recommandations" : (it.category || "");
+    if (cat === "Recommandations" || it.item_type === "recommendation") return dt >= minRecIso;
+    if (it.item_type === "earnings" || it.item_type === "earnings_transcript") {
+      const isAnnual = /fy\d{4}|annuel|annual/i.test(it.title || "") || (it.earnings_meta && String(it.earnings_meta.quarter_label || "").startsWith("FY"));
+      return dt >= (isAnnual ? minEarnAnnIso : minEarnQtrIso);
+    }
+    if (cat === "Communication" || it.item_type === "communication") return dt >= minEarnAnnIso;
+    return dt >= `${curYr - 1}-01-01`;
+  });
+
   const combined = [
     ...customList,
-    ...baseItems.map(it => {
+    ...filteredBase.map(it => {
       const ov = overrides[it.id];
       const normCat = it.category === "Analystes" ? "Recommandations" : (it.category || "Marché & Secteur");
       const rawSc = Number(it.score || 0);
       const sc = (ov !== undefined && ov !== null && isFinite(ov)) ? Number(ov) : rawSc;
       const cleanSc = Math.max(-10, Math.min(10, Math.round(sc * 100) / 100));
       const fallbackRat = it.impact_rationale || scoreNewsRuleJS(it.title, it.summary || "", normCat).rationale;
+      let pros = Array.isArray(it.pros) ? it.pros : [];
+      let cons = Array.isArray(it.cons) ? it.cons : [];
+      if (!pros.length && !cons.length && (normCat === "Communication" || normCat === "Résultats & Guidance" || it.item_type === "earnings" || it.item_type === "earnings_transcript" || it.item_type === "communication")) {
+        const pc = extractProsConsJS(it.title, it.summary || it.content || "", normCat, cleanSc);
+        pros = pc.pros;
+        cons = pc.cons;
+      }
       return {
         ...it,
         category: normCat,
@@ -6534,6 +6744,8 @@ function getStockNewsFlow(item, analytics) {
         score: cleanSc,
         content: it.content || it.summary || `Dépêche ${it.source || "Presse"} du ${it.date || ""} : « ${it.title || ""} ».`,
         highlights: Array.isArray(it.highlights) ? it.highlights : [],
+        pros,
+        cons,
         impact_rationale: fallbackRat,
         isOverridden: ov !== undefined && ov !== null,
         isCustom: false
@@ -6542,7 +6754,7 @@ function getStockNewsFlow(item, analytics) {
   ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
 
   const nowMs = Date.now();
-  let wSum = 0, wTot = 0, pos = 0, neu = 0, neg = 0, rec = 0, earnings = 0, crit = 0;
+  let wSum = 0, wTot = 0, pos = 0, neu = 0, neg = 0, rec = 0, earnings = 0, comm = 0, crit = 0;
   const sourcesSet = new Set();
   combined.forEach(it => {
     const sc = Number(it.score || 0);
@@ -6558,7 +6770,8 @@ function getStockNewsFlow(item, analytics) {
     else neu++;
     if (Math.abs(sc) >= 4.0) crit++;
     if (it.category === "Recommandations") rec++;
-    if (it.item_type === "earnings" || it.category === "Résultats & Guidance") earnings++;
+    if (it.item_type === "earnings" || it.item_type === "earnings_transcript" || it.category === "Résultats & Guidance") earnings++;
+    if (it.category === "Communication" || it.item_type === "communication") comm++;
     if (it.source) sourcesSet.add(it.source);
   });
 
@@ -6568,7 +6781,7 @@ function getStockNewsFlow(item, analytics) {
     items: combined,
     avgScore,
     score10,
-    counts: { pos, neu, neg, rec, earnings, crit, total: combined.length },
+    counts: { pos, neu, neg, rec, earnings, comm, crit, total: combined.length },
     sources: Array.from(sourcesSet).slice(0, 6),
     hasCustom: customList.length > 0,
     aiMode: !!(mdNews && mdNews.ai_mode),
@@ -6590,155 +6803,93 @@ async function fetchLiveNewsForStock(item, force = false) {
   const symQ = baseSym && baseSym.length >= 2 && !/^\d+$/.test(baseSym) ? ` OR "${baseSym}"` : "";
   const curr = item.currency || "USD";
   const pNow = item.price > 0 ? item.price : null;
+  const nowDt = new Date();
+  const curYr = nowDt.getUTCFullYear();
+  const cutoff90 = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const qCutoff = (nowDt.getUTCMonth() <= 2) ? `${curYr - 1}-10-01` : `${curYr}-01-01`;
+  const annCutoff = `${curYr - 1}-01-01`;
 
-  const structuredItems = [];
-  const rawItems = [];
+  const recItems = [];
+  const earnItems = [];
+  const commItems = [];
+  const rawGeneral = [];
 
-  // 1) Tentative récupération structurée Yahoo v10 (Recommandations analystes + Historique Earnings)
-  if (item.yahoo) {
+  // 1) Finnhub live optionnel (News + Upgrades/Downgrades 90j)
+  const fhKey = (state.apiConfig && state.apiConfig.finnhubKey || "").trim();
+  if (fhKey && item.yahoo && !item.yahoo.includes(".")) {
     try {
-      const qsUrl = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(item.yahoo)}?modules=upgradeDowngradeHistory,earningsHistory,incomeStatementHistoryQuarterly`;
-      const qsData = await fetchJsonWithProxy(qsUrl, 6000);
-      const qRes = qsData && qsData.quoteSummary && qsData.quoteSummary.result && qsData.quoteSummary.result[0];
-      if (qRes) {
-        // 1a. Recommandations analystes
-        const udHist = (qRes.upgradeDowngradeHistory && qRes.upgradeDowngradeHistory.history) || [];
-        const seenRec = new Set();
-        udHist.slice(0, 12).forEach(r => {
-          const firm = (r.firm || "").trim();
-          const dtIso = r.epochGradeDate ? new Date(r.epochGradeDate * 1000).toISOString().slice(0, 10) : "";
-          if (!firm || !dtIso || seenRec.has(dtIso + firm.toLowerCase())) return;
-          seenRec.add(dtIso + firm.toLowerCase());
-          const toG = r.toGrade || "", fromG = r.fromGrade || "", actRaw = r.action || "";
-          const toTp = r.currentPriceTarget > 0 ? Number(r.currentPriceTarget) : null;
-          const fromTp = r.priorPriceTarget > 0 ? Number(r.priorPriceTarget) : null;
-          const scObj = scoreAnalystRecJS(firm, actRaw, fromG, toG, fromTp, toTp, pNow);
-          const toFr = translateGradeFrJS(toG), fromFr = translateGradeFrJS(fromG);
-          const gradeTxt = (fromFr && toFr && fromFr !== toFr) ? `${fromFr} → ${toFr}` : (toFr || "Suivi");
-          const tpTxt = (fromTp && toTp && Math.abs(toTp - fromTp) > 0.01)
-            ? ` • Objectif ${fromTp.toFixed(2)} → ${toTp.toFixed(2)} ${curr}`
-            : (toTp ? ` • Objectif ${toTp.toFixed(2)} ${curr}` : "");
-          const bullets = [
-            `Maison d'analyse : ${firm}${scObj.tier1 ? " (Tier-1)" : ""}`,
-            `Action / Opinion : ${scObj.actionLabel} — ${gradeTxt}`
-          ];
-          if (fromTp && toTp) bullets.push(`Objectif de cours révisé : ${fromTp.toFixed(2)} → ${toTp.toFixed(2)} ${curr}${scObj.tpChg !== null ? ` (${scObj.tpChg > 0 ? "+" : ""}${scObj.tpChg.toFixed(1).replace(".", ",")}%)` : ""}`);
-          else if (toTp) bullets.push(`Objectif de cours fixé : ${toTp.toFixed(2)} ${curr}`);
-          if (scObj.upPct !== null && pNow) bullets.push(`Écart vs cours actuel (${pNow.toFixed(2)} ${curr}) : ${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}%`);
-
-          const content = `Le ${dtIso}, le bureau d'analyse ${firm} a publié une note « ${scObj.actionLabel} » sur ${item.name} (${gradeTxt}).`
-            + (fromTp && toTp && scObj.tpChg !== null ? ` L'objectif de cours passe de ${fromTp.toFixed(2)} à ${toTp.toFixed(2)} ${curr} (${scObj.tpChg > 0 ? "+" : ""}${scObj.tpChg.toFixed(1).replace(".", ",")}%).` : toTp ? ` L'objectif de cours est fixé à ${toTp.toFixed(2)} ${curr}.` : "")
-            + (scObj.upPct !== null ? ` Cela représente un potentiel de ${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}% par rapport au cours actuel.` : "");
-          const slug = `${firm}_${scObj.actionLabel}_${toG}`.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
-          structuredItems.push({
-            id: `rec_${dtIso}_${slug}`,
-            item_type: "recommendation",
-            title: `${firm} : ${scObj.actionLabel} (${gradeTxt})${tpTxt}`,
-            summary: `${scObj.actionLabel} : ${gradeTxt}${tpTxt}${scObj.upPct !== null ? ` (${scObj.upPct > 0 ? "+" : ""}${scObj.upPct.toFixed(1).replace(".", ",")}% vs cours)` : ""}`,
-            content,
-            highlights: bullets,
-            impact_rationale: scObj.rationale,
-            source: firm,
-            url: `https://finance.yahoo.com/quote/${encodeURIComponent(item.yahoo)}/analysis/`,
-            date: dtIso,
-            category: "Recommandations",
-            score: scObj.score,
-            sources_count: 1,
-            rec_meta: {
-              firm, action: actRaw, action_label: scObj.actionLabel,
-              from_grade: fromFr || null, to_grade: toFr || null,
-              from_target: fromTp ? +fromTp.toFixed(2) : null, to_target: toTp ? +toTp.toFixed(2) : null,
-              target_change_pct: scObj.tpChg, upside_pct: scObj.upPct, currency: curr, tier1: scObj.tier1
-            }
+      const toD = nowDt.toISOString().slice(0, 10);
+      const [rN, rU] = await Promise.all([
+        fetch(`https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(item.yahoo)}&from=${cutoff90}&to=${toD}&token=${encodeURIComponent(fhKey)}`),
+        fetch(`https://finnhub.io/api/v1/stock/upgrade-downgrade?symbol=${encodeURIComponent(item.yahoo)}&token=${encodeURIComponent(fhKey)}`)
+      ]);
+      if (rN.ok) {
+        const rows = await rN.json();
+        if (Array.isArray(rows)) {
+          rows.slice(0, 6).forEach(rw => {
+            if (!rw.headline) return;
+            const dtIso = rw.datetime ? new Date(rw.datetime * 1000).toISOString().slice(0, 10) : toD;
+            rawGeneral.push({ title: rw.headline, summary: (rw.summary || "").slice(0, 360), source: rw.source || "Finnhub", url: rw.url || "", date: dtIso, lang: "en" });
           });
-        });
-
-        // 1b. Earnings trimestriels récents
-        const eHist = (qRes.earningsHistory && qRes.earningsHistory.history) || [];
-        const qStmts = (qRes.incomeStatementHistoryQuarterly && qRes.incomeStatementHistoryQuarterly.incomeStatementHistory) || [];
-        const qFinList = qStmts.map(st => {
-          const rev = st.totalRevenue && isFinite(st.totalRevenue.raw) ? st.totalRevenue.raw / 1e6 : null;
-          const op = st.operatingIncome && isFinite(st.operatingIncome.raw) ? st.operatingIncome.raw / 1e6 : null;
-          const ni = st.netIncome && isFinite(st.netIncome.raw) ? st.netIncome.raw / 1e6 : null;
-          const dt = (st.endDate && st.endDate.fmt) ? st.endDate.fmt : "";
-          return {
-            date: dt,
-            rev_m: rev !== null ? +rev.toFixed(1) : null,
-            op_margin: (op !== null && rev > 0) ? +((op / rev) * 100).toFixed(1) : null,
-            net_margin: (ni !== null && rev > 0) ? +((ni / rev) * 100).toFixed(1) : null
-          };
-        });
-        eHist.slice().reverse().slice(0, 4).forEach((eh, idxE) => {
-          const epsA = eh.epsActual && isFinite(eh.epsActual.raw) ? +eh.epsActual.raw.toFixed(2) : null;
-          const epsE = eh.epsEstimate && isFinite(eh.epsEstimate.raw) ? +eh.epsEstimate.raw.toFixed(2) : null;
-          const surpRaw = eh.surprisePercent && isFinite(eh.surprisePercent.raw) ? +(eh.surprisePercent.raw * 100).toFixed(1) : null;
-          const dtIso = (eh.quarter && eh.quarter.fmt) ? eh.quarter.fmt : "";
-          if (!dtIso || (epsA === null && epsE === null)) return;
-          const qObj = qFinList[idxE] || null;
-          const dObj = new Date(dtIso);
-          const qLbl = !isNaN(dObj.getTime()) ? `T${Math.floor(dObj.getUTCMonth() / 3) + 1} ${dObj.getUTCFullYear()}` : dtIso.slice(0, 7);
-          let sc = 0;
-          const rParts = [], hl = [];
-          if (surpRaw !== null) {
-            const sPts = surpRaw >= 15 ? 4.00 : surpRaw >= 8 ? 3.00 : surpRaw >= 3 ? 2.00 : surpRaw >= 0.5 ? 1.00 : surpRaw > -0.5 ? 0.25 : surpRaw > -3 ? -1.25 : surpRaw > -8 ? -2.50 : surpRaw > -15 ? -4.00 : -5.50;
-            sc += sPts;
-            rParts.push(`Surprise BNPA ${surpRaw > 0 ? "+" : ""}${surpRaw.toFixed(1).replace(".", ",")}% (${fmtNewsScore(sPts)})`);
-            if (epsA !== null && epsE !== null) {
-              const vTxt = surpRaw >= 0.5 ? "au-dessus" : surpRaw <= -0.5 ? "en dessous" : "en ligne avec";
-              hl.push(`BNPA (EPS) publié : ${epsA.toFixed(2)} ${curr} vs ${epsE.toFixed(2)} ${curr} attendu (${vTxt} du consensus, ${surpRaw > 0 ? "+" : ""}${surpRaw.toFixed(1).replace(".", ",")}%).`);
-            }
-          }
-          if (qObj && qObj.rev_m !== null) hl.push(`Chiffre d'affaires trimestriel : ${fmtCompactMoneyM(qObj.rev_m)} ${curr}.`);
-          if (qObj && (qObj.op_margin !== null || qObj.net_margin !== null)) {
-            const mb = [];
-            if (qObj.op_margin !== null) mb.push(`Marge opé. : ${qObj.op_margin.toFixed(1).replace(".", ",")}%`);
-            if (qObj.net_margin !== null) mb.push(`Marge nette : ${qObj.net_margin.toFixed(1).replace(".", ",")}%`);
-            hl.push(mb.join(" • ") + ".");
-          }
-          sc = Math.max(-8, Math.min(8, Math.round(sc * 100) / 100));
-          const surpTag = surpRaw !== null ? (surpRaw >= 0.5 ? ` — Beat +${surpRaw.toFixed(1).replace(".", ",")}%` : surpRaw <= -0.5 ? ` — Miss ${surpRaw.toFixed(1).replace(".", ",")}%` : " — En ligne") : "";
-          structuredItems.push({
-            id: `earn_${dtIso}_${qLbl.toLowerCase().replace(/[^a-z0-9]/g, "")}`,
-            item_type: "earnings",
-            title: `Résultats ${qLbl}${surpTag}`,
-            summary: `${epsA !== null && epsE !== null ? `BNPA ${epsA.toFixed(2)} vs ${epsE.toFixed(2)} ${curr}` : `Résultats ${qLbl}`}${qObj && qObj.rev_m !== null ? ` • CA ${fmtCompactMoneyM(qObj.rev_m)} ${curr}` : ""}`,
-            content: `Publication des résultats financiers ${qLbl} de ${item.name} (${dtIso}). ${hl.join(" ")}`,
-            highlights: hl,
-            impact_rationale: rParts.join(" • ") || "Publication trimestrielle enregistrée (+0,25)",
-            source: "Earnings / Yahoo Finance",
-            url: `https://finance.yahoo.com/quote/${encodeURIComponent(item.yahoo)}/financials/`,
-            date: dtIso,
-            category: "Résultats & Guidance",
-            score: sc || 0.25,
-            sources_count: 1,
-            earnings_meta: {
-              quarter_label: qLbl, eps_actual: epsA, eps_est: epsE, surprise_pct: surpRaw,
-              rev_m: qObj ? qObj.rev_m : null, rev_yoy_pct: null,
-              op_margin_pct: qObj ? qObj.op_margin : null, op_margin_delta: null,
-              net_margin_pct: qObj ? qObj.net_margin : null, currency: curr
-            }
+        }
+      }
+      if (rU.ok) {
+        const uRows = await rU.json();
+        if (Array.isArray(uRows)) {
+          uRows.slice(0, 15).forEach(r => {
+            const dtIso = String(r.gradeTime || "").slice(0, 10);
+            const firm = (r.company || "").trim();
+            if (!firm || !dtIso || dtIso < cutoff90) return;
+            const scObj = scoreAnalystRecJS(firm, r.action || "", r.fromGrade || "", r.toGrade || "", null, null, pNow);
+            const toFr = translateGradeFrJS(r.toGrade || ""), fromFr = translateGradeFrJS(r.fromGrade || "");
+            const gradeTxt = (fromFr && toFr && fromFr !== toFr) ? `${fromFr} → ${toFr}` : (toFr || "Suivi");
+            const slug = `${firm}_${scObj.actionLabel}_${r.toGrade || ""}`.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+            recItems.push({
+              id: `recfh_${dtIso}_${slug}`,
+              item_type: "recommendation",
+              title: `${firm} : ${scObj.actionLabel} (${gradeTxt})`,
+              summary: `${scObj.actionLabel} sur ${item.name} : ${gradeTxt}.`,
+              content: `Le ${dtIso}, ${firm} a émis une révision « ${scObj.actionLabel} » sur ${item.name} (${gradeTxt}).`,
+              highlights: [`Maison d'analyse : ${firm}${scObj.tier1 ? " (Tier-1)" : ""}`, `Action / Opinion : ${scObj.actionLabel} — ${gradeTxt}`],
+              pros: [], cons: [],
+              impact_rationale: scObj.rationale,
+              source: firm,
+              url: `https://finance.yahoo.com/quote/${encodeURIComponent(item.yahoo)}/analysis/`,
+              date: dtIso,
+              category: "Recommandations",
+              score: scObj.score,
+              sources_count: 1,
+              rec_meta: { firm, action: r.action || "", action_label: scObj.actionLabel, from_grade: fromFr || null, to_grade: toFr || null, from_target: null, to_target: null, target_change_pct: null, upside_pct: null, currency: curr, tier1: scObj.tier1 }
+            });
           });
-        });
+        }
       }
     } catch (e) {}
   }
 
-  // 2) Google News RSS (général FR/EN + recommandations analystes si peu de structurées)
-  const rssUrls = [
-    ["fr", null, `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" (bourse OR action OR résultats OR contrat OR investing)`)}&hl=fr&gl=FR&ceid=FR:fr`],
-    ["en", null, `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) (stock OR earnings OR contract OR guidance OR investing)`)}&hl=en-US&gl=US&ceid=US:en`]
+  // 2) Requêtes Google News RSS ciblées avec filtre temporel strict (when:90d / when:1y)
+  const rssSpecs = [
+    // Recommandations 3 mois (FR + EN)
+    ["analyst", "fr", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" ("objectif de cours" OR recommandation OR analyste OR surpondérer OR "relève son objectif" OR "à l'achat") when:90d`)}&hl=fr&gl=FR&ceid=FR:fr`],
+    ["analyst", "en", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) ("price target" OR upgrade OR downgrade OR "initiates coverage" OR "maintains buy" OR "raises target") when:90d`)}&hl=en-US&gl=US&ceid=US:en`],
+    // Earnings & Transcripts récents (année en cours)
+    ["earnings", "en", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) ("earnings call transcript" OR "earnings call" OR "quarterly results") when:1y`)}&hl=en-US&gl=US&ceid=US:en`],
+    ["earnings", "fr", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" ("résultats trimestriels" OR "résultats annuels" OR "conférence résultats") when:1y`)}&hl=fr&gl=FR&ceid=FR:fr`],
+    // Communication : Conférences, Investor Days, Capital Markets Days, Keynotes
+    ["comm", "en", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) ("Investor Day" OR "Capital Markets Day" OR "fireside chat" OR "keynote" OR "conference transcript" OR "investor presentation") when:1y`)}&hl=en-US&gl=US&ceid=US:en`],
+    ["comm", "fr", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" ("Investor Day" OR "Capital Markets Day" OR "Journée Investisseurs" OR "conférence investisseurs" OR "plan stratégique") when:1y`)}&hl=fr&gl=FR&ceid=FR:fr`],
+    // Presse générale récente (90 jours)
+    ["general", "fr", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" (bourse OR action OR résultats OR contrat OR investing) when:90d`)}&hl=fr&gl=FR&ceid=FR:fr`],
+    ["general", "en", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) (stock OR earnings OR contract OR guidance OR investing) when:90d`)}&hl=en-US&gl=US&ceid=US:en`]
   ];
-  if (structuredItems.filter(x => x.category === "Recommandations").length < 3) {
-    rssUrls.push(["fr", "Recommandations", `https://news.google.com/rss/search?q=${encodeURIComponent(`"${cleanName}" ("objectif de cours" OR recommandation OR analyste OR achat)`)}&hl=fr&gl=FR&ceid=FR:fr`]);
-    rssUrls.push(["en", "Recommandations", `https://news.google.com/rss/search?q=${encodeURIComponent(`("${cleanName}"${symQ}) ("price target" OR upgrade OR downgrade OR analyst)`)}&hl=en-US&gl=US&ceid=US:en`]);
-  }
 
-  for (const [lang, hintCat, url] of rssUrls) {
+  const rssResults = await Promise.all(rssSpecs.map(async ([mode, lang, url]) => {
     try {
       const xmlText = await fetchTextWithProxy(url, 6500);
-      if (!xmlText) continue;
+      if (!xmlText) return [];
       const doc = new DOMParser().parseFromString(xmlText, "text/xml");
-      const nodes = Array.from(doc.querySelectorAll("item")).slice(0, hintCat ? 5 : 8);
+      const nodes = Array.from(doc.querySelectorAll("item")).slice(0, mode === "analyst" ? 8 : 6);
+      const out = [];
       nodes.forEach(node => {
         const rawTitle = (node.querySelector("title")?.textContent || "").trim();
         const link = (node.querySelector("link")?.textContent || "").trim();
@@ -6752,86 +6903,137 @@ async function fetchLiveNewsForStock(item, force = false) {
           sufSrc = rawTitle.slice(dashIdx + 3).trim();
         }
         if (!title || title.length < 12) return;
-        const cleanDesc = descRaw.toLowerCase().startsWith(title.slice(0, 26).toLowerCase()) ? "" : descRaw.slice(0, 320);
+        const cleanDesc = descRaw.toLowerCase().startsWith(title.slice(0, 26).toLowerCase()) ? "" : descRaw.slice(0, 340);
         const dMs = Date.parse(pub);
-        const dtIso = !isNaN(dMs) ? new Date(dMs).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
-        rawItems.push({ title, summary: cleanDesc, source: srcEl || sufSrc || "Google News", url: link, date: dtIso, lang, hintCat });
+        const dtIso = !isNaN(dMs) ? new Date(dMs).toISOString().slice(0, 10) : nowDt.toISOString().slice(0, 10);
+        out.push({ mode, lang, title, summary: cleanDesc, source: srcEl || sufSrc || "Google News", url: link, date: dtIso });
       });
-    } catch (e) {}
-  }
+      return out;
+    } catch (e) { return []; }
+  }));
 
-  // 3) Finnhub live optionnel (News + Upgrades/Downgrades)
-  const fhKey = (state.apiConfig && state.apiConfig.finnhubKey || "").trim();
-  if (fhKey && item.yahoo && !item.yahoo.includes(".")) {
-    try {
-      const toD = new Date().toISOString().slice(0, 10);
-      const fromD = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-      const r = await fetch(`https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(item.yahoo)}&from=${fromD}&to=${toD}&token=${encodeURIComponent(fhKey)}`);
-      if (r.ok) {
-        const rows = await r.json();
-        if (Array.isArray(rows)) {
-          rows.slice(0, 6).forEach(rw => {
-            if (!rw.headline) return;
-            const dtIso = rw.datetime ? new Date(rw.datetime * 1000).toISOString().slice(0, 10) : toD;
-            rawItems.push({ title: rw.headline, summary: (rw.summary || "").slice(0, 360), source: rw.source || "Finnhub", url: rw.url || "", date: dtIso, lang: "en", hintCat: null });
-          });
-        }
-      }
-    } catch (e) {}
-  }
-
-  // 4) Déduplication presse
   const toksOf = s => new Set((s || "").toLowerCase().replace(/[^a-z0-9àâäéèêëïîôöùûüç]+/g, " ").split(/\s+/).filter(w => w.length >= 3));
-  rawItems.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const deduped = [];
-  rawItems.forEach(it => {
-    const tkSet = toksOf(it.title);
-    if (!tkSet.size) return;
-    let dup = null;
-    for (const ex of deduped) {
+  const isDupTitle = (list, title) => {
+    const tk = toksOf(title);
+    if (!tk.size) return true;
+    return list.some(ex => {
+      const exTk = toksOf(ex.title);
       let inter = 0;
-      tkSet.forEach(w => { if (ex._tk.has(w)) inter++; });
-      const union = tkSet.size + ex._tk.size - inter;
-      if (union > 0 && inter / union >= 0.48) { dup = ex; break; }
+      tk.forEach(w => { if (exTk.has(w)) inter++; });
+      const u = tk.size + exTk.size - inter;
+      return u > 0 && inter / u >= 0.52;
+    });
+  };
+
+  // Répartition structurée des flux RSS
+  rssResults.flat().forEach(it => {
+    if (it.mode === "analyst") {
+      if (it.date < cutoff90) return;
+      const parsed = parseAnalystRecFromTextJS(it.title, it.summary, it.source, it.url, it.date, item.name, curr, pNow);
+      if (parsed && !isDupTitle(recItems, parsed.title)) recItems.push(parsed);
+    } else if (it.mode === "earnings") {
+      if (it.date < qCutoff) return;
+      if (isDupTitle(earnItems, it.title)) return;
+      const sc = scoreNewsRuleJS(it.title, it.summary, "Résultats & Guidance");
+      const pc = extractProsConsJS(it.title, it.summary, "Résultats & Guidance", sc.score);
+      const slug = it.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+      earnItems.push({
+        id: `tr_${it.date}_${slug}`,
+        item_type: "earnings_transcript",
+        title: it.title,
+        summary: it.summary || `Compte-rendu / transcript résultats (${it.source}).`,
+        content: it.summary || `Synthèse de publication / earnings call relayée le ${it.date} par ${it.source} : « ${it.title} ».`,
+        highlights: [],
+        pros: pc.pros,
+        cons: pc.cons,
+        impact_rationale: sc.rationale,
+        source: `Transcript • ${it.source}`,
+        url: it.url,
+        date: it.date,
+        category: "Résultats & Guidance",
+        score: sc.score,
+        sources_count: 1
+      });
+    } else if (it.mode === "comm") {
+      if (it.date < annCutoff) return;
+      const low = `${it.title} ${it.summary}`.toLowerCase();
+      if (!/(investor day|capital markets day|journée investisseurs|keynote|fireside|conference|conférence|presentation|présentation|strategic plan|plan stratégique|webcast|annual meeting|assemblée générale|gtc|ces|summit)/.test(low)) return;
+      if (isDupTitle(commItems, it.title)) return;
+      const sc = scoreNewsRuleJS(it.title, it.summary, "Communication");
+      const pc = extractProsConsJS(it.title, it.summary, "Communication", sc.score);
+      const evType = low.includes("investor day") || low.includes("journée investisseurs") ? "Investor Day"
+        : low.includes("capital markets day") ? "Capital Markets Day"
+        : low.includes("keynote") || low.includes("gtc") || low.includes("ces") ? "Keynote / Lancement"
+        : low.includes("fireside") ? "Fireside Chat" : "Conférence / Présentation";
+      const slug = it.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+      commItems.push({
+        id: `comm_${it.date}_${slug}`,
+        item_type: "communication",
+        event_type: evType,
+        title: it.title,
+        summary: it.summary || `${evType} de ${item.name} (${it.source}).`,
+        content: it.summary || `Intervention (${evType}) de ${item.name} relayée le ${it.date} par ${it.source} : « ${it.title} ».`,
+        highlights: [],
+        pros: pc.pros,
+        cons: pc.cons,
+        impact_rationale: sc.rationale,
+        source: it.source,
+        url: it.url,
+        date: it.date,
+        category: "Communication",
+        score: sc.score,
+        sources_count: 1
+      });
+    } else {
+      rawGeneral.push(it);
     }
-    if (dup) {
-      dup.sources_count = (dup.sources_count || 1) + 1;
-      if ((it.source || "").toLowerCase().includes("investing")) {
-        dup.source = it.source;
-        dup.url = it.url;
-      }
-      return;
-    }
-    const sc = scoreNewsRuleJS(it.title, it.summary, it.hintCat);
+  });
+
+  // Préserve aussi les recommandations structurées (<= 90j), earnings récents (>= qCutoff / annCutoff) & SEC 8-K déjà calculés par le bot dans market_data.json
+  const mdItems = ((marketCache.stocks || {})[item.ticker]?.news_flow?.items || []);
+  mdItems.forEach(x => {
+    const dt = String(x.date || "").slice(0, 10);
+    if (x.item_type === "recommendation" && dt >= cutoff90 && !isDupTitle(recItems, x.title)) recItems.push(x);
+    else if (x.item_type === "earnings" && dt >= (/FY\d{4}|annuel/i.test(x.title || "") ? annCutoff : qCutoff) && !isDupTitle(earnItems, x.title)) earnItems.push(x);
+    else if (x.item_type === "communication" && dt >= annCutoff && !isDupTitle(commItems, x.title)) commItems.push(x);
+  });
+
+  // Déduplication presse générale
+  rawGeneral.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const dedupGen = [];
+  const allSpecial = [...recItems, ...earnItems, ...commItems];
+  rawGeneral.forEach(it => {
+    if (isDupTitle(allSpecial, it.title) || isDupTitle(dedupGen, it.title)) return;
+    const sc = scoreNewsRuleJS(it.title, it.summary);
     const slug = (it.title || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
-    deduped.push({
+    dedupGen.push({
       id: `${it.date}_${slug}`,
-      item_type: sc.category === "Recommandations" ? "recommendation" : "news",
+      item_type: sc.category === "Recommandations" ? "recommendation" : sc.category === "Communication" ? "communication" : "news",
       title: it.title,
       summary: it.summary || "",
       content: it.summary || `Dépêche ${it.source} du ${it.date} concernant ${item.name} : « ${it.title} ».`,
       highlights: [],
+      pros: [],
+      cons: [],
       impact_rationale: sc.rationale,
       source: it.source,
       url: it.url,
       date: it.date,
       category: sc.category,
       score: sc.score,
-      sources_count: 1,
-      _tk: tkSet
+      sources_count: 1
     });
   });
 
-  // Fusionne structurés (Earnings + Recos) + Presse en préservant aussi d'éventuels earnings/recos déjà issus de market_data.json
-  const mdExisting = ((marketCache.stocks || {})[item.ticker]?.news_flow?.items || []).filter(x => x.item_type === "earnings" || x.item_type === "recommendation");
-  const seenIds = new Set(structuredItems.map(x => x.id));
-  mdExisting.forEach(x => { if (!seenIds.has(x.id)) { structuredItems.push(x); seenIds.add(x.id); } });
-
-  const mediaClean = deduped.slice(0, 14).map(({ _tk, ...rest }) => rest);
-  const finalItems = [...structuredItems, ...mediaClean].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 24);
+  const finalItems = [
+    ...earnItems.slice(0, 6),
+    ...recItems.slice(0, 12),
+    ...commItems.slice(0, 6),
+    ...dedupGen.slice(0, 10)
+  ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
 
   liveNewsCache[item.ticker] = { loading: false, done: true, items: finalItems };
-  if (force) showToast(finalItems.length ? `📰 ${finalItems.length} actualités & analyses chargées !` : "⚠️ Aucune news récupérée via le proxy", !finalItems.length);
+  if (force) showToast(finalItems.length ? `📰 ${finalItems.length} éléments chargés (recos, résultats, conférences) !` : "⚠️ Aucune news récupérée via le proxy", !finalItems.length);
   if (activeModalStock && activeModalStock.ticker === item.ticker && activeModalTab === "news") renderStockModal();
 }
 
@@ -6915,11 +7117,13 @@ function addCustomNewsNote(e) {
   state.customNews[ticker] = state.customNews[ticker] || [];
   state.customNews[ticker].unshift({
     id: "perso_" + Date.now(),
-    item_type: category === "Recommandations" ? "recommendation" : "custom",
+    item_type: category === "Recommandations" ? "recommendation" : category === "Communication" ? "communication" : "custom",
     title,
     summary,
     content: summary || title,
     highlights: [],
+    pros: [],
+    cons: [],
     impact_rationale: "Évaluation personnelle saisie manuellement.",
     category,
     score: cleanSc,
@@ -8469,6 +8673,7 @@ function renderStockModal() {
       ["ALL", `Toutes (${nf.counts.total})`],
       ["Recommandations", `🎯 Recommandations (${nf.counts.rec})`],
       ["Résultats & Guidance", `📊 Résultats (${nf.counts.earnings})`],
+      ["Communication", `🎤 Communication (${nf.counts.comm})`],
       ["STRONG", `🔥 Critiques (${nf.counts.crit})`],
       ["Contrats & Carnet", "Contrats"],
       ["FDA / Réglem.", "FDA / Réglem."],
@@ -8480,7 +8685,8 @@ function renderStockModal() {
       if (activeNewsFilter === "ALL") return true;
       if (activeNewsFilter === "STRONG") return Math.abs(ni.score) >= 4.0;
       if (activeNewsFilter === "PERSO") return !!ni.isCustom;
-      if (activeNewsFilter === "Résultats & Guidance") return ni.category === "Résultats & Guidance" || ni.item_type === "earnings";
+      if (activeNewsFilter === "Résultats & Guidance") return ni.category === "Résultats & Guidance" || ni.item_type === "earnings" || ni.item_type === "earnings_transcript";
+      if (activeNewsFilter === "Communication") return ni.category === "Communication" || ni.item_type === "communication";
       return ni.category === activeNewsFilter;
     });
 
@@ -8498,14 +8704,15 @@ function renderStockModal() {
       const rm = ni.rec_meta || null;
       const em = ni.earnings_meta || null;
       const panelBorder = isCritPos ? "border-emerald-500/50" : isCritNeg ? "border-rose-500/55" : "border-slate-700/80";
+      const hasProsCons = (ni.pros && ni.pros.length) || (ni.cons && ni.cons.length);
 
       return `
         <div class="quant-expand-overlay" onclick="if(event.target===this) closeNewsDetail()">
-          <div class="quant-expand-panel border ${panelBorder} space-y-3.5" style="max-width:680px;">
+          <div class="quant-expand-panel border ${panelBorder} space-y-3.5" style="max-width:700px;">
             <div class="flex items-start justify-between gap-2.5">
               <div class="flex items-center gap-1.5 flex-wrap text-[10px]">
                 <span class="px-2 py-0.5 rounded-md font-bold bg-slate-800 text-slate-200 border border-slate-700">${ni.source || "Source"}</span>
-                <span class="px-2 py-0.5 rounded-md font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">${ni.category}</span>
+                <span class="px-2 py-0.5 rounded-md font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">${ni.event_type || ni.category}</span>
                 <span class="text-slate-400 font-semibold">${ni.date || ""}</span>
                 ${isCritPos ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-emerald-500/25 text-emerald-300 border border-emerald-400/50">🟢 CRITIQUE +</span>` : ""}
                 ${isCritNeg ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-rose-500/25 text-rose-300 border border-rose-400/50">🔴 CRITIQUE −</span>` : ""}
@@ -8562,13 +8769,13 @@ function renderStockModal() {
               </div>
             ` : ""}
 
-            <!-- CONTENU RETRANSCRIT & POINTS MARQUANTS -->
+            <!-- CONTENU RETRANSCRIT -->
             <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-2.5">
               <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">📄 Synthèse retranscrite de la source</div>
               <p class="text-xs sm:text-[13px] text-slate-200 leading-relaxed">${ni.content || ni.summary || ni.title}</p>
-              ${ni.highlights && ni.highlights.length ? `
+              ${ni.highlights && ni.highlights.length && !hasProsCons ? `
                 <div class="pt-2 border-t border-slate-800/90 space-y-1.5">
-                  <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">✨ Points marquants</div>
+                  <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">✨ Détails clés</div>
                   <ul class="space-y-1 text-xs text-slate-200 list-disc pl-4">
                     ${ni.highlights.map(h => `<li class="leading-snug">${h}</li>`).join("")}
                   </ul>
@@ -8576,11 +8783,29 @@ function renderStockModal() {
               ` : ""}
             </div>
 
-            <!-- NOTATION D'IMPACT & AJUSTEMENT FIN PAR 0,10 -->
+            <!-- POINTS POSITIFS / POINTS NÉGATIFS (EARNINGS, TRANSCRIPTS & COMMUNICATION) -->
+            ${hasProsCons ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div class="rounded-2xl bg-emerald-950/35 border border-emerald-500/35 p-3 space-y-1.5">
+                  <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-extrabold">✅ Points positifs</div>
+                  <ul class="space-y-1 text-[11.5px] text-emerald-100/95 list-disc pl-4">
+                    ${(ni.pros && ni.pros.length ? ni.pros : ["Aucun catalyseur positif majeur isolé."]).map(p => `<li class="leading-snug">${p}</li>`).join("")}
+                  </ul>
+                </div>
+                <div class="rounded-2xl bg-rose-950/35 border border-rose-500/35 p-3 space-y-1.5">
+                  <div class="text-[10px] uppercase tracking-wider text-rose-300 font-extrabold">⚠️ Points négatifs &amp; Vigilances</div>
+                  <ul class="space-y-1 text-[11.5px] text-rose-100/95 list-disc pl-4">
+                    ${(ni.cons && ni.cons.length ? ni.cons : ["Aucun point négatif critique détecté dans les extraits."]).map(c => `<li class="leading-snug">${c}</li>`).join("")}
+                  </ul>
+                </div>
+              </div>
+            ` : ""}
+
+            <!-- NOTATION D'IMPACT MOYENNE & AJUSTEMENT FIN PAR 0,10 -->
             <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-3.5 space-y-2.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">⚖️ Évaluation de l'impact sur la thèse</div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">⚖️ Note d'impact moyenne sur la thèse</div>
                   <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">${ni.impact_rationale || "Impact calibré automatiquement."}</div>
                 </div>
                 <div class="text-right shrink-0">
@@ -8632,7 +8857,7 @@ function renderStockModal() {
             <div class="text-[11px] font-semibold ${avgCol} mt-0.5">${avgLbl}</div>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" onclick="activeNewsHelpOpen=!activeNewsHelpOpen;renderStockModal()" title="Voir le barème de notation" class="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-bold border border-slate-700">❓ Barème</button>
+            <button type="button" onclick="activeNewsHelpOpen=!activeNewsHelpOpen;renderStockModal()" title="Voir le barème & les sources" class="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-bold border border-slate-700">❓ Barème</button>
             <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-700">${nf.loading ? "⏳ Maj..." : "🔄 Live"}</button>
             <button type="button" onclick="activeNewsFormOpen=!activeNewsFormOpen;renderStockModal()" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold">+ Note</button>
           </div>
@@ -8654,17 +8879,19 @@ function renderStockModal() {
           <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">🟢 ${nf.counts.pos} pos.</span>
           <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-slate-700">⚪ ${nf.counts.neu} neutre</span>
           <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-bold border border-rose-500/30">🔴 ${nf.counts.neg} nég.</span>
-          <span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold border border-sky-500/30">🎯 ${nf.counts.rec} recos</span>
+          <span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold border border-sky-500/30">🎯 ${nf.counts.rec} recos (3m)</span>
           <span class="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-bold border border-teal-500/30">📊 ${nf.counts.earnings} résultats</span>
+          <span class="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-bold border border-indigo-500/30">🎤 ${nf.counts.comm} comm.</span>
           ${nf.aiMode ? `<span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 font-bold border border-violet-500/30">✨ IA Gemini</span>` : ""}
         </div>
 
         ${activeNewsHelpOpen ? `
           <div class="rounded-xl bg-slate-900/90 border border-sky-500/30 p-3 text-[10.5px] text-slate-300 space-y-1.5 leading-relaxed">
-            <div class="font-extrabold text-sky-300">📐 Barème de notation d'impact (−10,00 à +10,00 • ajustement fin ±0,10)</div>
-            <div>• <b>Recommandations analystes (−4,50 à +4,50) :</b> Maintien Achat/Vendre (±0,25), Initiation (±0,75), Relèvement (+1,50), Dégradation (−2,00) + révision d'objectif (±0,25 à ±1,50) + bonus maison Tier-1 (±0,25).</div>
-            <div>• <b>Résultats / Earnings (−8,00 à +8,00) :</b> Surprise BNPA vs consensus (−5,50 à +4,00) + croissance CA YoY (−1,75 à +2,00) + évolution marge opé. (−1,25 à +0,75) + guidance (+1,50 / −2,50).</div>
-            <div>• <b>News critiques (onglet Toutes) :</b> Fond <span class="text-emerald-300 font-bold">vert émeraude</span> dès <b>+4,00</b> • Fond <span class="text-rose-300 font-bold">rouge corail</span> dès <b>−4,00</b>. Cliquez sur n'importe quelle news pour lire le détail retranscrit et le lien source en bas.</div>
+            <div class="font-extrabold text-sky-300">📐 Barème &amp; Fenêtres temporelles (−10,00 à +10,00 • pas ±0,10)</div>
+            <div>• <b>🎯 Recommandations (3 derniers mois / 90j) :</b> Maintien Achat/Vendre (±0,25), Initiation (±0,75), Relèvement (+1,50), Dégradation (−2,00) + révision d'objectif (±0,25 à ±1,50) + bonus Tier-1 (±0,25).</div>
+            <div>• <b>📊 Résultats &amp; Transcripts (année en cours + annuel N−1/N) :</b> Surprise BNPA (−5,50 à +4,00) + CA YoY (−1,75 à +2,00) + Marge opé. (−1,25 à +0,75) + Guidance (+1,50 / −2,50). Résumé <b>Points positifs / négatifs</b> au clic.</div>
+            <div>• <b>🎤 Communication (Conférences, Investor Days, CMD, Keynotes, SEC 8-K 7.01) :</b> Synthèse <b>Points positifs / négatifs</b> + note d'impact moyenne.</div>
+            <div>• <b>News critiques (onglet Toutes) :</b> Fond <span class="text-emerald-300 font-bold">vert émeraude</span> dès <b>+4,00</b> • Fond <span class="text-rose-300 font-bold">rouge corail</span> dès <b>−4,00</b>.</div>
           </div>
         ` : ""}
       </div>
@@ -8673,13 +8900,13 @@ function renderStockModal() {
       ${activeNewsFormOpen ? `
         <form onsubmit="addCustomNewsNote(event)" class="glass-card p-3.5 border border-emerald-500/40 space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
-            <span class="font-extrabold text-emerald-300">📝 Ajouter un catalyseur ou élément personnel</span>
+            <span class="font-extrabold text-emerald-300">📝 Ajouter un catalyseur, une reco ou une conférence</span>
             <button type="button" onclick="activeNewsFormOpen=false;renderStockModal()" class="text-slate-400 hover:text-white font-bold">✕</button>
           </div>
-          <input id="cnTitle" required placeholder="Ex. Nouveau contrat datacenter IA, note analyste, conférence Q4..." class="w-full p-2 text-xs" />
+          <input id="cnTitle" required placeholder="Ex. Keynote GTC, Investor Day 2026, note Oddo BHF, contrat datacenter..." class="w-full p-2 text-xs" />
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="text-[10px] text-slate-400">Catégorie</label>
+              <label class="text-[10px] text-slate-400">Catégorie / Onglet</label>
               <select id="cnCategory" class="w-full p-2 mt-0.5 text-xs">
                 ${NEWS_CAT_LIST.map(c => `<option>${c}</option>`).join("")}
               </select>
@@ -8699,23 +8926,23 @@ function renderStockModal() {
             </div>
             <input id="cnScore" type="range" min="-10" max="10" step="0.1" value="4.0" oninput="onCustomNewsSliderLive(this.value)" class="w-full accent-emerald-400" />
           </div>
-          <textarea id="cnSummary" rows="2" placeholder="Contenu retranscrit / points marquants..." class="w-full p-2 text-xs"></textarea>
+          <textarea id="cnSummary" rows="2" placeholder="Contenu retranscrit / points positifs & négatifs..." class="w-full p-2 text-xs"></textarea>
           <input id="cnUrl" type="url" placeholder="Lien source optionnel (https://...)" class="w-full p-2 text-xs" />
           <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold">💾 Enregistrer dans le Centre News</button>
         </form>
       ` : ""}
 
-      <!-- FILTRES CATÉGORIES (INCLUANT 🎯 RECOMMANDATIONS & 📊 RÉSULTATS) -->
+      <!-- FILTRES CATÉGORIES (INCLUANT 🎯 RECOMMANDATIONS, 📊 RÉSULTATS & 🎤 COMMUNICATION) -->
       <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-0.5">
         ${filterDefs.map(([k, lbl]) => `
           <button type="button" onclick="activeNewsFilter='${k}';renderStockModal()" class="shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-bold transition ${activeNewsFilter===k?'bg-sky-500 text-slate-950':'bg-slate-900 text-slate-300 border border-slate-800'}">${lbl}</button>
         `).join("")}
       </div>
 
-      <!-- LISTE DES NEWS, RECOMMANDATIONS & EARNINGS (CLIC = ENCART UNIQUE) -->
+      <!-- LISTE DES NEWS, RECOMMANDATIONS, EARNINGS & COMMUNICATIONS (CLIC = ENCART UNIQUE) -->
       <div class="space-y-2">
         ${nf.loading && !filteredNews.length ? `
-          <div class="glass-card p-6 text-center text-xs text-sky-300 font-semibold">⏳ Récupération des recommandations analystes, résultats (earnings) et actualités...</div>
+          <div class="glass-card p-6 text-center text-xs text-sky-300 font-semibold">⏳ Récupération des recommandations (3 mois), résultats récents et conférences...</div>
         ` : filteredNews.length ? filteredNews.map(ni => {
           const sc = Number(ni.score || 0);
           const sc10i = (5 + sc / 2).toFixed(1).replace(".", ",");
@@ -8731,7 +8958,8 @@ function renderStockModal() {
           const pillCls = sc >= 2.0 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : sc <= -2.0 ? "bg-rose-500/20 text-rose-300 border-rose-500/40" : "bg-amber-500/15 text-amber-200 border-amber-500/35";
           const srcLow = (ni.source || "").toLowerCase();
           const srcCls = ni.isCustom ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
-            : ni.item_type === "earnings" ? "bg-teal-500/20 text-teal-200 border-teal-500/40"
+            : (ni.item_type === "earnings" || ni.item_type === "earnings_transcript") ? "bg-teal-500/20 text-teal-200 border-teal-500/40"
+            : ni.item_type === "communication" ? "bg-indigo-500/20 text-indigo-200 border-indigo-500/40"
             : ni.item_type === "recommendation" ? "bg-sky-500/20 text-sky-200 border-sky-500/40"
             : srcLow.includes("investing") ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
             : srcLow.includes("sec") ? "bg-violet-500/20 text-violet-200 border-violet-500/35"
@@ -8746,7 +8974,7 @@ function renderStockModal() {
                 <div class="min-w-0 space-y-1 flex-1">
                   <div class="flex items-center gap-1.5 flex-wrap text-[9.5px]">
                     <span class="px-1.5 py-0.5 rounded font-bold border ${srcCls}">${ni.source || "Presse"}</span>
-                    <span class="px-1.5 py-0.5 rounded bg-slate-900/90 text-sky-300 font-semibold border border-slate-800">${ni.category}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-slate-900/90 text-sky-300 font-semibold border border-slate-800">${ni.event_type || ni.category}</span>
                     ${isCritPos ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-extrabold border border-emerald-400/50">🟢 Critique +</span>` : ""}
                     ${isCritNeg ? `<span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 font-extrabold border border-rose-400/50">🔴 Critique −</span>` : ""}
                     ${ni.sources_count > 1 ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">×${ni.sources_count}</span>` : ""}
@@ -8768,10 +8996,10 @@ function renderStockModal() {
                     </div>
                   ` : ""}
                   ${ni.summary ? `<p class="text-[11px] text-slate-300/90 leading-relaxed line-clamp-2">${ni.summary}</p>` : ""}
-                  <div class="text-[10px] text-sky-400/90 font-semibold">Cliquer pour ouvrir le détail &amp; la source →</div>
+                  <div class="text-[10px] text-sky-400/90 font-semibold">Cliquer pour ouvrir ${ni.pros && ni.pros.length ? "les points +/−, " : ""}le détail &amp; la source →</div>
                 </div>
                 <div class="shrink-0 flex flex-col items-end gap-1" onclick="event.stopPropagation()">
-                  <div class="px-2 py-0.5 rounded-lg border text-xs font-extrabold ${pillCls}" title="Note d'impact (−10 à +10) • équivalent ${sc10i}/10">
+                  <div class="px-2 py-0.5 rounded-lg border text-xs font-extrabold ${pillCls}" title="Note d'impact moyenne (−10 à +10) • équivalent ${sc10i}/10">
                     ${fmtNewsScore(sc)}
                   </div>
                   <div class="text-[9px] text-slate-400">${sc10i}/10</div>
@@ -8786,9 +9014,9 @@ function renderStockModal() {
           `;
         }).join("") : `
           <div class="glass-card p-5 text-center space-y-2 text-xs text-slate-400">
-            <div>Aucune actualité dans ce filtre.</div>
+            <div>Aucun élément récent dans ce filtre.</div>
             <div class="flex justify-center gap-2">
-              <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">🔄 Charger news live</button>
+              <button type="button" onclick="fetchLiveNewsForStock(state['${source}'].find(x=>x.ticker==='${ticker}'), true)" class="px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">🔄 Charger en direct</button>
               <button type="button" onclick="activeNewsFormOpen=true;renderStockModal()" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">+ Ajouter une note</button>
             </div>
           </div>

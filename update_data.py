@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.8 — Moteur multi-sources profond (News Flow & Catalyseurs -10/+10 + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.9 — Moteur multi-sources profond (News Flow & Catalyseurs -10/+10 + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -3646,14 +3646,18 @@ def build_deep_valuation_payload(
 
 
 # ============================================================================
-# CENTRE DE GESTION DES NEWS v4.8 (Recommandations Analystes + Earnings + Presse + SEC 8-K + Gemini Flash)
-# Notation par élément : -10,00 à +10,00 (pas fin 0,10 / 0,25) | Justification d'impact intégrée
+# CENTRE DE GESTION DES NEWS v4.9
+# - Recommandations analystes multi-sources (fenêtre stricte 90 jours / 3 mois : Yahoo + Finnhub + FMP + RSS FR/EN structuré)
+# - Résultats / Earnings & Transcripts récents uniquement (trimestriels année en cours + annuel N-1/N, zéro 2020/2021)
+# - Nouvel onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes, SEC 8-K 7.01)
+# - Résumé structuré Points Positifs (pros) / Points Négatifs (cons) + Note d'impact moyenne (-10,00 à +10,00)
 # ============================================================================
 NEWS_CAT_WEIGHTS = {
     "Résultats & Guidance": 1.5,
     "Contrats & Carnet": 1.5,
     "FDA / Réglem.": 1.5,
     "M&A & Stratégie": 1.4,
+    "Communication": 1.2,
     "Gouvernance": 1.1,
     "Recommandations": 1.0,
     "Analystes": 1.0,
@@ -3667,10 +3671,61 @@ TIER1_ANALYST_FIRMS = {
     "kepler cheuvreux", "kepler", "deutsche bank", "hsbc", "morningstar",
     "wells fargo", "rbc", "rbc capital", "stifel", "needham", "raymond james",
     "piper sandler", "wolfe", "td cowen", "cowen", "berenberg", "societe generale",
-    "credit agricole", "cic", "bryan garnier", "redburn", "cantor", "wedbush",
-    "mizuho", "macquarie", "nomura", "bmo", "truist", "keybanc", "oppenheimer",
-    "rosenblatt", "guggenheim", "piper", "baird", "william blair", "argus"
+    "société générale", "credit agricole", "cic", "bryan garnier", "redburn",
+    "cantor", "wedbush", "mizuho", "macquarie", "nomura", "bmo", "truist",
+    "keybanc", "oppenheimer", "rosenblatt", "guggenheim", "baird", "william blair",
+    "argus", "portzamparc", "gilbert dupont", "midcap partners", "tp icap",
+    "invest securities", "alpha value", "alphavalue", "allinvest", "euroland"
 }
+
+KNOWN_ANALYST_FIRMS_DISPLAY = [
+    ("Goldman Sachs", ["goldman sachs", "goldman"]),
+    ("Morgan Stanley", ["morgan stanley"]),
+    ("JPMorgan", ["jpmorgan", "jp morgan", "j.p. morgan"]),
+    ("Bank of America", ["bank of america", "bofa", "bofa securities"]),
+    ("Citigroup", ["citigroup", "citi "]),
+    ("UBS", ["ubs"]),
+    ("Barclays", ["barclays"]),
+    ("Jefferies", ["jefferies"]),
+    ("Bernstein", ["bernstein"]),
+    ("Evercore ISI", ["evercore"]),
+    ("BNP Paribas Exane", ["bnp paribas", "exane"]),
+    ("Oddo BHF", ["oddo bhf", "oddo"]),
+    ("Kepler Cheuvreux", ["kepler cheuvreux", "kepler"]),
+    ("Deutsche Bank", ["deutsche bank"]),
+    ("HSBC", ["hsbc"]),
+    ("Morningstar", ["morningstar"]),
+    ("Wells Fargo", ["wells fargo"]),
+    ("RBC Capital", ["rbc capital", "rbc "]),
+    ("Stifel", ["stifel"]),
+    ("Berenberg", ["berenberg"]),
+    ("Société Générale", ["société générale", "societe generale"]),
+    ("CIC Market Solutions", ["cic market", "cic "]),
+    ("Bryan Garnier", ["bryan garnier"]),
+    ("Portzamparc", ["portzamparc"]),
+    ("Gilbert Dupont", ["gilbert dupont"]),
+    ("TP ICAP Midcap", ["tp icap", "midcap partners"]),
+    ("Invest Securities", ["invest securities"]),
+    ("AlphaValue", ["alphavalue", "alpha value"]),
+    ("Wedbush", ["wedbush"]),
+    ("Needham", ["needham"]),
+    ("Piper Sandler", ["piper sandler"]),
+    ("Raymond James", ["raymond james"]),
+    ("TD Cowen", ["td cowen", "cowen"]),
+    ("Cantor Fitzgerald", ["cantor fitzgerald", "cantor"]),
+    ("Mizuho", ["mizuho"]),
+    ("Baird", ["baird"]),
+    ("KeyBanc", ["keybanc"]),
+    ("Oppenheimer", ["oppenheimer"]),
+    ("Truist", ["truist"]),
+    ("Wolfe Research", ["wolfe research", "wolfe "]),
+    ("Redburn Atlantic", ["redburn"]),
+    ("Rosenblatt", ["rosenblatt"]),
+    ("Guggenheim", ["guggenheim"]),
+    ("BMO Capital", ["bmo capital", "bmo "]),
+    ("Argus", ["argus"]),
+    ("Zacks", ["zacks"]),
+]
 
 NEWS_CAT_RULES = [
     ("FDA / Réglem.", [
@@ -3692,7 +3747,15 @@ NEWS_CAT_RULES = [
         "abaisse son objectif", "maintient son opinion", "réitère", "initie le suivi", "initiates coverage",
         "raises target", "cuts target", "lowers target", "maintains buy", "reiterates buy",
         "goldman sachs", "morgan stanley", "jpmorgan", "ubs ", "jefferies", "bernstein",
-        "oddo", "kepler", "exane", "morningstar", "barclays", "citigroup", "bank of america"
+        "oddo", "kepler", "exane", "morningstar", "barclays", "citigroup", "bank of america",
+        "portzamparc", "gilbert dupont", "tp icap", "stifel", "berenberg", "wedbush"
+    ]),
+    ("Communication", [
+        "investor day", "capital markets day", "journée investisseurs", "fireside chat",
+        "keynote", "conference transcript", "investor presentation", "présentation stratégique",
+        "plan stratégique", "strategic plan", "annual meeting", "assemblée générale",
+        "webcast", "gtc ", "ces ", "summit", "symposium", "presentation at", "presents at",
+        "conférence investisseurs", "communication investisseurs", "reg fd"
     ]),
     ("Résultats & Guidance", [
         "earnings", "résultats", "chiffre d'affaires", "revenue", "guidance", "outlook",
@@ -3717,15 +3780,15 @@ NEWS_CAT_RULES = [
 NEWS_POS_PATTERNS = [
     (6.5, ["fda approval", "fda approves", "approved by fda", "approbation fda", "mega contract", "contrat majeur", "contrat record", "raises guidance", "relève ses objectifs", "relève sa guidance", "record backlog", "carnet record", "breakthrough"]),
     (4.5, ["beats estimates", "beats expectations", "tops estimates", "dépasse les attentes", "meilleur qu'attendu", "strong growth", "forte croissance", "surge in orders", "wins contract", "wins major", "remporte un contrat", "remporte le contrat", "major contract", "major partnership", "partenariat stratégique", "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende", "upgraded to buy", "recommandation à l'achat", "relevé à achat"]),
-    (2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "expands", "expansion", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "launch", "lancement", "positive trial", "résultats positifs"]),
-    (1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "résilient", "bullish", "optimiste", "momentum", "strong demand", "forte demande", "innovation"]),
+    (2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "expands", "expansion", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "launch", "lancement", "positive trial", "résultats positifs", "new product", "nouveau produit", "roadmap", "feuille de route", "long-term target", "objectifs moyen terme"]),
+    (1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "résilient", "bullish", "optimiste", "momentum", "strong demand", "forte demande", "innovation", "ai demand", "demande ia", "margin expansion"]),
 ]
 
 NEWS_NEG_PATTERNS = [
     (-7.5, ["profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance", "abaisse ses objectifs", "abaisse sa guidance", "fda rejects", "complete response letter", "clinical failure", "échec clinique", "fraud", "fraude", "sec probe", "enquête sec", "lost major customer", "perte d'un client clé", "bankruptcy", "faillite", "halted trial", "essai suspendu"]),
     (-5.0, ["misses estimates", "misses expectations", "déçoit", "inférieur aux attentes", "downgraded to sell", "dégradé à vendre", "antitrust lawsuit", "poursuite antitrust", "export ban", "interdiction d'export", "major fine", "lourde amende", "ceo resigns", "démission du pdg", "dilutive offering", "augmentation de capital", "pricing pressure", "guerre des prix", "margin squeeze"]),
-    (-2.8, ["downgrade", "cuts target", "lowers target", "target cut", "objectif abaissé", "abaisse son objectif", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints", "margin pressure"]),
-    (-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "vents contraires", "bearish", "warning", "alerte", "volatile", "delay", "retard"]),
+    (-2.8, ["downgrade", "cuts target", "lowers target", "target cut", "objectif abaissé", "abaisse son objectif", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints", "margin pressure", "capex surge", "hausse des coûts"]),
+    (-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "vents contraires", "bearish", "warning", "alerte", "volatile", "delay", "retard", "cautious", "prudent", "uncertainty", "incertitude"]),
 ]
 
 SEC_8K_ITEM_META = {
@@ -3737,9 +3800,19 @@ SEC_8K_ITEM_META = {
     "2.06": ("Dépréciation d'actifs matérielle (8-K)", "Résultats & Guidance", -4.5),
     "4.02": ("Retraitement comptable — alerte (8-K)", "Gouvernance", -8.0),
     "5.02": ("Changement de dirigeant / administrateur (8-K)", "Gouvernance", -1.5),
-    "7.01": ("Communication investisseurs Reg FD (8-K)", "Marché & Secteur", 0.5),
+    "7.01": ("Présentation & Communication investisseurs (SEC 8-K Reg FD)", "Communication", 0.5),
     "8.01": ("Événement corporatif significatif (8-K)", "M&A & Stratégie", 1.0),
 }
+
+
+def _stmt_val(df, col, candidates):
+    """Extrait proprement une valeur numérique depuis un DataFrame yfinance (quarterly_income_stmt / financials)."""
+    row = find_row(df, candidates)
+    if row is None:
+        return None
+    if col in row.index:
+        return safe_float(row.get(col))
+    return None
 
 
 def _is_tier1_firm(firm_name):
@@ -3751,7 +3824,7 @@ def _grade_polarity(grade_str):
     g = str(grade_str or "").strip().lower()
     if not g:
         return 0
-    if any(k in g for k in ("strong buy", "top pick", "conviction", "buy", "outperform", "overweight", "accumulate", "add", "achat", "surperform", "surpondér", "positive")):
+    if any(k in g for k in ("strong buy", "top pick", "conviction", "buy", "outperform", "overweight", "accumulate", "add", "achat", "surperform", "surpondér", "positive", "renforcer")):
         return 1
     if any(k in g for k in ("strong sell", "sell", "underperform", "underweight", "reduce", "vendre", "alléger", "sous-perform", "sous-pondér", "negative")):
         return -1
@@ -3772,6 +3845,10 @@ def _translate_grade_fr(grade_str):
         "sector perform": "Perf. en ligne", "in-line": "En ligne", "peer perform": "Perf. en ligne",
         "underperform": "Sous-performance", "underweight": "Sous-pondérer",
         "sell": "Vendre", "reduce": "Alléger", "strong sell": "Vente Forte",
+        "achat fort": "Achat Fort", "achat": "Achat", "surperformance": "Surperformance",
+        "surpondérer": "Surpondérer", "renforcer": "Renforcer", "accumuler": "Accumuler",
+        "conserver": "Conserver", "neutre": "Neutre", "alléger": "Alléger",
+        "sous-pondérer": "Sous-pondérer", "sous-performance": "Sous-performance", "vendre": "Vendre",
     }
     return mapping.get(gl, g)
 
@@ -3785,29 +3862,29 @@ def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_t
     score = 0.0
 
     # 1. Base selon nature de l'action & opinion
-    if act in ("up", "upgrade", "upgraded"):
+    if act in ("up", "upgrade", "upgraded", "relèvement"):
         action_label = "Relèvement"
         base = 1.50 if to_pol > 0 else 0.75
         parts.append(f"Relèvement vers {_translate_grade_fr(to_grade) or 'positif'} (+{base:.2f})")
         score += base
-    elif act in ("down", "downgrade", "downgraded"):
+    elif act in ("down", "downgrade", "downgraded", "dégradation"):
         action_label = "Dégradation"
         base = -2.00 if to_pol < 0 else -1.25
         parts.append(f"Dégradation vers {_translate_grade_fr(to_grade) or 'prudent'} ({base:.2f})")
         score += base
-    elif act in ("init", "initiated", "initiate"):
+    elif act in ("init", "initiated", "initiate", "initiation"):
         action_label = "Initiation"
         base = 0.75 if to_pol > 0 else (-0.75 if to_pol < 0 else 0.10)
         parts.append(f"Initiation à {_translate_grade_fr(to_grade) or 'Neutre'} ({'+' if base >= 0 else ''}{base:.2f})")
         score += base
-    elif act in ("reit", "reiterate", "reiterated", "main", "maintain", "maintained"):
-        action_label = "Réitéré" if act.startswith("reit") else "Maintenu"
+    elif act in ("reit", "reiterate", "reiterated", "main", "maintain", "maintained", "maintien", "réitéré"):
+        action_label = "Réitéré" if act.startswith("reit") or act.startswith("réit") else "Maintenu"
         if to_pol > 0:
             base = 0.25
-            parts.append(f"Opinion positive maintenue (+0.25)")
+            parts.append("Opinion positive maintenue (+0.25)")
         elif to_pol < 0:
             base = -0.25
-            parts.append(f"Opinion prudente/négative maintenue (-0.25)")
+            parts.append("Opinion prudente/négative maintenue (-0.25)")
         else:
             base = 0.0
             parts.append("Opinion neutre maintenue (0.00)")
@@ -3870,24 +3947,223 @@ def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_t
     return action_label, score, rationale, target_chg_pct, upside_pct, tier1
 
 
-def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max_items=8):
-    """Récupère les recommandations et révisions d'objectifs d'analystes (yfinance upgrades_downgrades + Finnhub)."""
+def _parse_analyst_rec_from_article(title, summary, source, url, dt_iso, name, currency, price_now=None):
+    """Transforme un article presse analyste (Zonebourse, Investing, MarketBeat, Benzinga, Boursier...) en recommandation structurée."""
+    full_txt = f"{title or ''} {summary or ''}"
+    low = full_txt.lower()
+
+    # Vérifie que l'article concerne réellement une recommandation / un objectif de cours
+    rec_triggers = (
+        "price target", "objectif de cours", "objectif relevé", "objectif abaissé", "relève son objectif",
+        "abaisse son objectif", "ajuste son objectif", "vise désormais", "recommandation", "upgrade", "downgrade",
+        "initiates coverage", "initie le suivi", "maintains ", "reiterates ", "maintient ", "réitère ",
+        "relevé à ", "dégradé à ", "passe à l'achat", "à l'achat", "surperformance", "surpondérer",
+        "outperform", "overweight", "underperform", "underweight", "buy rating", "sell rating", "pt raised", "pt lowered"
+    )
+    if not any(k in low for k in rec_triggers):
+        return None
+
+    # 1. Maison d'analyse
+    firm = None
+    for disp_name, pats in KNOWN_ANALYST_FIRMS_DISPLAY:
+        if any(p in low for p in pats):
+            firm = disp_name
+            break
+    if not firm:
+        firm = source or "Analyste"
+
+    # 2. Action
+    act_raw = "rev"
+    if any(k in low for k in ("upgrade", "relève sa recommandation", "relevé à ", "passe à l'achat", "passe à surperformance", "rehausse sa recommandation")):
+        act_raw = "up"
+    elif any(k in low for k in ("downgrade", "dégrade", "abaisse sa recommandation", "passe à vendre", "passe à neutre", "passe à conserver")):
+        act_raw = "down"
+    elif any(k in low for k in ("initiates", "initiate coverage", "initie le suivi", "entame le suivi", "démarre le suivi")):
+        act_raw = "init"
+    elif any(k in low for k in ("maintains", "reiterates", "maintient", "réitère", "confirme son opinion", "confirme son conseil", "reste à ")):
+        act_raw = "reit"
+
+    # 3. Opinion (ToGrade)
+    to_grade = ""
+    grade_checks = [
+        ("Achat Fort", ["strong buy", "achat fort", "conviction buy", "top pick"]),
+        ("Achat", ["buy rating", "to buy", "at buy", "reiterates buy", "maintains buy", "buy,", "à l'achat", "à achat", "achat sur", "recommande l'achat", "conseil d'achat"]),
+        ("Surperformance", ["outperform", "surperformance", "surperformer"]),
+        ("Surpondérer", ["overweight", "surpondérer", "surpondération"]),
+        ("Renforcer", ["accumulate", "renforcer", "accumuler"]),
+        ("Sous-performance", ["underperform", "sous-performance"]),
+        ("Sous-pondérer", ["underweight", "sous-pondérer"]),
+        ("Vendre", ["sell rating", "to sell", "at sell", "reiterates sell", "maintains sell", "sell,", "à vendre", "alléger", "reduce"]),
+        ("Conserver", ["hold rating", "to hold", "at hold", "reiterates hold", "maintains hold", "hold,", "conserver"]),
+        ("Neutre", ["neutral", "equal-weight", "equal weight", "market perform", "sector perform", "neutre", "en ligne"]),
+    ]
+    for g_fr, kws in grade_checks:
+        if any(k in low for k in kws):
+            to_grade = g_fr
+            break
+
+    # 4. Objectif de cours (de X à Y, ou cible Y)
+    from_tp, to_tp = None, None
+    # Pattern "de 180 à 210" / "from $180 to $210"
+    m_pair = re.search(
+        r"(?:from|de)\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|\$|£|eur|usd|gbp|cad|chf|dkk)?\s*(?:to|à|vers|->|→)\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)",
+        full_txt, re.I
+    )
+    if m_pair:
+        v1 = safe_float(m_pair.group(1).replace(",", "."))
+        v2 = safe_float(m_pair.group(2).replace(",", "."))
+        if v1 and v2 and v1 > 0 and v2 > 0:
+            # Filtre anti-année (ex: "de 2025 à 2026")
+            if not (2018 <= v1 <= 2032 and 2018 <= v2 <= 2032 and abs(v2 - v1) <= 2):
+                from_tp, to_tp = v1, v2
+
+    if to_tp is None:
+        m_single = re.search(
+            r"(?:price target|pt|target|objectif(?:\s+de\s+cours)?|cible|vise)\s*(?:raised|cut|lowered|hiked|trimmed|set|maintained|relevé|abaissé|fixé|porté|maintenu|à|to|at|de)?\s*(?:to|at|à|de)?\s*[$€£]?\s*(\d{1,5}(?:[.,]\d{1,2})?)",
+            full_txt, re.I
+        )
+        if m_single:
+            v_s = safe_float(m_single.group(1).replace(",", "."))
+            if v_s and v_s > 0 and not (2018 <= v_s <= 2032):
+                # Garde-fou cohérence vs cours actuel (entre 0.25x et 4.5x du cours si connu)
+                if not price_now or (0.25 * price_now <= v_s <= 4.5 * price_now):
+                    to_tp = v_s
+
+    # Bonus directionnel si "objectif relevé/abaissé" sans chiffres exacts
+    act_lbl, sc, rationale, tp_chg, up_pct, tier1 = _score_analyst_recommendation(
+        firm, act_raw, "", to_grade, from_tp, to_tp, price_now=price_now
+    )
+    if from_tp is None:
+        if any(k in low for k in ("raises price target", "raises target", "target raised", "pt raised", "relève son objectif", "objectif relevé", "rehausse son objectif", "porte son objectif")):
+            sc = round(max(-4.50, min(4.50, sc + 0.50)), 2)
+            rationale += " • Objectif relevé (+0.50)"
+        elif any(k in low for k in ("lowers price target", "cuts target", "target cut", "pt lowered", "abaisse son objectif", "objectif abaissé", "réduit son objectif")):
+            sc = round(max(-4.50, min(4.50, sc - 0.50)), 2)
+            rationale += " • Objectif abaissé (-0.50)"
+
+    curr = currency or "USD"
+    bullets = [
+        f"Maison / Source : {firm}{' (Tier-1)' if tier1 else ''} (via {source or 'Presse'})",
+        f"Action / Opinion : {act_lbl}" + (f" — {to_grade}" if to_grade else ""),
+    ]
+    if from_tp and to_tp:
+        chg_s = f" ({'+' if (tp_chg or 0) > 0 else ''}{tp_chg:.1f}%)" if tp_chg is not None else ""
+        bullets.append(f"Objectif révisé : de {from_tp:.2f} à {to_tp:.2f} {curr}{chg_s}")
+    elif to_tp:
+        bullets.append(f"Objectif mentionné : {to_tp:.2f} {curr}")
+    if up_pct is not None and price_now:
+        bullets.append(f"Écart vs cours actuel ({price_now:.2f} {curr}) : {'+' if up_pct > 0 else ''}{up_pct:.1f}%")
+
+    slug = re.sub(r"[^a-z0-9]", "", f"{firm}_{title}".lower())[:28]
+    return {
+        "id": f"recp_{dt_iso}_{slug}",
+        "item_type": "recommendation",
+        "title": title,
+        "summary": summary or f"{firm} : {act_lbl}" + (f" ({to_grade})" if to_grade else "") + (f" • Cible {to_tp:.2f} {curr}" if to_tp else ""),
+        "content": summary or f"Note analyste relayée par {source or 'la presse financière'} le {dt_iso} : « {title} ».",
+        "highlights": bullets,
+        "impact_rationale": rationale,
+        "source": firm if firm != (source or "") else (source or firm),
+        "url": url or "",
+        "date": dt_iso,
+        "category": "Recommandations",
+        "score": sc,
+        "sources_count": 1,
+        "ai_scored": False,
+        "rec_meta": {
+            "firm": firm,
+            "action": act_raw,
+            "action_label": act_lbl,
+            "from_grade": None,
+            "to_grade": to_grade or None,
+            "from_target": round(from_tp, 2) if from_tp else None,
+            "to_target": round(to_tp, 2) if to_tp else None,
+            "target_change_pct": tp_chg,
+            "upside_pct": up_pct,
+            "currency": curr,
+            "tier1": tier1,
+        },
+    }
+
+
+def _fetch_fmp_analyst_recommendations(ysym, name, currency, price_now=None, cutoff_iso="", max_items=10):
+    """Optionnel (FMP_API_KEY) : recommandations & révisions d'objectifs (US + Europe) sur les 90 derniers jours."""
+    api_key = os.environ.get("FMP_API_KEY", "").strip()
+    if not api_key or not ysym or _API_QUOTA["fmp"] >= 195:
+        return []
+    items = []
+    curr = currency or "USD"
+    try:
+        _API_QUOTA["fmp"] += 1
+        url = f"https://financialmodelingprep.com/api/v4/upgrades-downgrades?symbol={urllib.parse.quote(ysym)}&apikey={urllib.parse.quote(api_key)}"
+        rows = _http_get_json_custom(url, timeout=7)
+        if isinstance(rows, list):
+            for r in rows[:max_items * 2]:
+                dt_iso = str(r.get("publishedDate") or "")[:10]
+                if not dt_iso or (cutoff_iso and dt_iso < cutoff_iso):
+                    continue
+                firm = str(r.get("gradingCompany") or "").strip()
+                if not firm:
+                    continue
+                act_raw = str(r.get("action") or "").strip()
+                to_g = str(r.get("newGrade") or "").strip()
+                from_g = str(r.get("previousGrade") or "").strip()
+                act_lbl, sc, rationale, tp_chg, up_pct, tier1 = _score_analyst_recommendation(
+                    firm, act_raw, from_g, to_g, None, None, price_now=price_now
+                )
+                to_fr = _translate_grade_fr(to_g)
+                from_fr = _translate_grade_fr(from_g)
+                grade_txt = f"{from_fr} → {to_fr}" if (from_fr and to_fr and from_fr != to_fr) else (to_fr or "Suivi")
+                slug = re.sub(r"[^a-z0-9]", "", f"{firm}_{act_lbl}_{to_g}".lower())[:28]
+                items.append({
+                    "id": f"recfmp_{dt_iso}_{slug}",
+                    "item_type": "recommendation",
+                    "title": f"{firm} : {act_lbl} ({grade_txt})",
+                    "summary": f"{act_lbl} sur {name} : {grade_txt}.",
+                    "content": str(r.get("newsTitle") or f"Le {dt_iso}, {firm} a publié une note « {act_lbl} » sur {name} ({grade_txt})."),
+                    "highlights": [f"Maison d'analyse : {firm}{' (Tier-1)' if tier1 else ''}", f"Action / Opinion : {act_lbl} — {grade_txt}"],
+                    "impact_rationale": rationale,
+                    "source": firm,
+                    "url": str(r.get("newsURL") or f"https://finance.yahoo.com/quote/{urllib.parse.quote(ysym)}/analysis/"),
+                    "date": dt_iso,
+                    "category": "Recommandations",
+                    "score": sc,
+                    "sources_count": 1,
+                    "ai_scored": False,
+                    "rec_meta": {
+                        "firm": firm, "action": act_raw, "action_label": act_lbl,
+                        "from_grade": from_fr or None, "to_grade": to_fr or None,
+                        "from_target": None, "to_target": None, "target_change_pct": None,
+                        "upside_pct": None, "currency": curr, "tier1": tier1,
+                    },
+                })
+                if len(items) >= max_items:
+                    break
+    except Exception:
+        pass
+    return items
+
+
+def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max_items=12, days_window=90):
+    """Récupère les recommandations et objectifs révisés des 3 derniers mois (90 jours) : Yahoo + Finnhub + FMP + Google News RSS FR/EN."""
     items = []
     seen_keys = set()
     curr = currency or "USD"
+    cutoff_iso = (datetime.now(timezone.utc) - pd.Timedelta(days=days_window)).strftime("%Y-%m-%d")
 
-    # 1) yfinance upgrades_downgrades (données structurées institutionnelles : Firm, ToGrade, FromGrade, Action, PriceTarget)
+    # 1) yfinance upgrades_downgrades (filtré strictement sur les 90 derniers jours)
     if tk is not None:
         try:
             ud = tk.upgrades_downgrades
             if ud is not None and hasattr(ud, "empty") and not ud.empty:
-                df = ud.copy()
-                df = df.sort_index(ascending=False).head(max_items * 2)
+                df = ud.copy().sort_index(ascending=False).head(35)
                 for idx_dt, row in df.iterrows():
                     try:
                         dt_iso = pd.Timestamp(idx_dt).strftime("%Y-%m-%d")
                     except Exception:
                         dt_iso = str(idx_dt)[:10]
+                    if len(dt_iso) < 10 or dt_iso < cutoff_iso:
+                        continue
                     firm = str(row.get("Firm") or "").strip()
                     if not firm:
                         continue
@@ -3901,7 +4177,7 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
                     if from_tp is not None and from_tp <= 0:
                         from_tp = None
 
-                    dedup_k = (dt_iso, firm.lower())
+                    dedup_k = (dt_iso[:7], firm.lower()[:14], round(to_tp or 0))
                     if dedup_k in seen_keys:
                         continue
                     seen_keys.add(dedup_k)
@@ -3912,7 +4188,6 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
                     to_fr = _translate_grade_fr(to_g)
                     from_fr = _translate_grade_fr(from_g)
 
-                    # Titre lisible & synthèse retranscrite
                     tp_txt = ""
                     if from_tp and to_tp and abs(to_tp - from_tp) > 0.01:
                         tp_txt = f" • Objectif {from_tp:.2f} → {to_tp:.2f} {curr}"
@@ -3958,17 +4233,12 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
                         "sources_count": 1,
                         "ai_scored": False,
                         "rec_meta": {
-                            "firm": firm,
-                            "action": act_raw,
-                            "action_label": act_lbl,
-                            "from_grade": from_fr or None,
-                            "to_grade": to_fr or None,
+                            "firm": firm, "action": act_raw, "action_label": act_lbl,
+                            "from_grade": from_fr or None, "to_grade": to_fr or None,
                             "from_target": round(from_tp, 2) if from_tp else None,
                             "to_target": round(to_tp, 2) if to_tp else None,
-                            "target_change_pct": tp_chg,
-                            "upside_pct": up_pct,
-                            "currency": curr,
-                            "tier1": tier1,
+                            "target_change_pct": tp_chg, "upside_pct": up_pct,
+                            "currency": curr, "tier1": tier1,
                         },
                     })
                     if len(items) >= max_items:
@@ -3976,7 +4246,7 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
         except Exception:
             pass
 
-    # 2) Finnhub upgrade-downgrade (US gratuit optionnel si FINNHUB_API_KEY)
+    # 2) Finnhub upgrade-downgrade (US, filtré 90 jours)
     api_key = os.environ.get("FINNHUB_API_KEY", "").strip()
     if api_key and ysym and "." not in ysym and len(items) < max_items and _API_QUOTA["finnhub"] < 55:
         try:
@@ -3984,12 +4254,15 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
             url = f"https://finnhub.io/api/v1/stock/upgrade-downgrade?symbol={urllib.parse.quote(ysym)}&token={urllib.parse.quote(api_key)}"
             rows = _http_get_json_custom(url, timeout=7)
             if isinstance(rows, list):
-                for r in rows[:max_items]:
+                for r in rows[:20]:
                     firm = str(r.get("company") or "").strip()
                     dt_iso = str(r.get("gradeTime") or "")[:10]
-                    if not firm or not dt_iso or (dt_iso, firm.lower()) in seen_keys:
+                    if not firm or not dt_iso or dt_iso < cutoff_iso:
                         continue
-                    seen_keys.add((dt_iso, firm.lower()))
+                    dedup_k = (dt_iso[:7], firm.lower()[:14], 0)
+                    if dedup_k in seen_keys:
+                        continue
+                    seen_keys.add(dedup_k)
                     act_raw = str(r.get("action") or "").strip()
                     to_g = str(r.get("toGrade") or "").strip()
                     from_g = str(r.get("fromGrade") or "").strip()
@@ -4001,7 +4274,7 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
                     grade_txt = f"{from_fr} → {to_fr}" if (from_fr and to_fr and from_fr != to_fr) else (to_fr or "Suivi")
                     slug = re.sub(r"[^a-z0-9]", "", f"{firm}_{act_lbl}_{to_g}".lower())[:28]
                     items.append({
-                        "id": f"rec_{dt_iso}_{slug}",
+                        "id": f"recfh_{dt_iso}_{slug}",
                         "item_type": "recommendation",
                         "title": f"{firm} : {act_lbl} ({grade_txt})",
                         "summary": f"{act_lbl} sur {name} : {grade_txt}.",
@@ -4027,7 +4300,46 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
         except Exception:
             pass
 
-    return items
+    # 3) FMP optionnel (couvre aussi Europe/PEA si FMP_API_KEY)
+    if len(items) < max_items:
+        for fmp_it in _fetch_fmp_analyst_recommendations(ysym, name, currency, price_now=price_now, cutoff_iso=cutoff_iso, max_items=max_items - len(items)):
+            dk = (fmp_it["date"][:7], fmp_it["source"].lower()[:14], 0)
+            if dk not in seen_keys:
+                seen_keys.add(dk)
+                items.append(fmp_it)
+
+    # 4) SYSTÉMATIQUE : Google News RSS analystes (when:90d, FR + EN : Zonebourse, Boursier, Investing, MarketBeat, Benzinga, TipRanks, Cercle Finance...)
+    if len(items) < max_items:
+        rss_recs = []
+        rss_recs.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=7, query_mode="analyst", when_str="90d"))
+        rss_recs.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=7, query_mode="analyst", when_str="90d"))
+        rss_recs.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+        for raw_r in rss_recs:
+            dt_iso = str(raw_r.get("date") or "")[:10]
+            if not dt_iso or dt_iso < cutoff_iso:
+                continue
+            parsed = _parse_analyst_rec_from_article(
+                raw_r.get("title", ""), raw_r.get("summary", ""),
+                raw_r.get("source", ""), raw_r.get("url", ""),
+                dt_iso, name, curr, price_now=price_now
+            )
+            if not parsed:
+                continue
+            rm = parsed.get("rec_meta") or {}
+            dk = (dt_iso[:7], str(rm.get("firm") or parsed["source"]).lower()[:14], round(rm.get("to_target") or 0))
+            if dk in seen_keys:
+                continue
+            # Evite aussi les doublons quasi-identiques sur le titre
+            ptoks = _title_tokens(parsed["title"])
+            if any(len(ptoks & _title_tokens(ex["title"])) / max(1, len(ptoks | _title_tokens(ex["title"]))) >= 0.55 for ex in items):
+                continue
+            seen_keys.add(dk)
+            items.append(parsed)
+            if len(items) >= max_items:
+                break
+
+    items.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+    return items[:max_items]
 
 
 def _fmt_money_m_fr(val_m, curr):
@@ -4040,41 +4352,93 @@ def _fmt_money_m_fr(val_m, curr):
     return f"{sign}{av:.1f}".replace(".", ",") + f" M {curr}"
 
 
-def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None, sec_8k_items=None, media_items=None, max_items=4):
-    """Récupère les publications récentes de résultats (Earnings), résume les points marquants et calcule la note d'impact."""
-    items = []
-    if tk is None:
-        return items
-    curr = currency or "USD"
-    now_ts = pd.Timestamp.now(tz="UTC")
+def _extract_pros_cons_from_text(title, summary="", category="Communication", score=0.0):
+    """Extrait automatiquement des points positifs (pros) et négatifs/vigilances (cons) depuis le texte d'un transcript/communiqué."""
+    txt = f"{title or ''} {summary or ''}".lower()
+    pros = []
+    cons = []
 
-    # 1) Extraction des trimestres publiés (CA, Résultat opé., Résultat net) depuis quarterly_income_stmt
+    pos_rules = [
+        ("Croissance / Demande", ["strong demand", "forte demande", "strong growth", "forte croissance", "accelerates", "accélère", "record revenue", "chiffre d'affaires record", "beats", "dépasse les attentes", "surperformance"]),
+        ("Perspectives / Guidance relevées", ["raises guidance", "raises outlook", "relève ses objectifs", "relève sa guidance", "upgraded outlook", "ambitious target", "plan stratégique", "feuille de route", "long-term target", "objectifs moyen terme"]),
+        ("Marges / Rentabilité / Cash", ["margin expansion", "hausse des marges", "amélioration de la marge", "strong fcf", "free cash flow", "bénéfice en hausse", "profit jumps", "operating leverage", "levier opérationnel"]),
+        ("Innovation / IA / Nouveaux produits", ["ai ", "artificial intelligence", "intelligence artificielle", "new product", "nouveau produit", "launch", "lancement", "breakthrough", "next-gen", "nouvelle génération", "roadmap"]),
+        ("Carnet / Contrats / Partenariats", ["backlog", "carnet", "contract", "contrat", "partnership", "partenariat", "deal", "awarded", "remporte"]),
+        ("Retour aux actionnaires", ["buyback", "rachat d'actions", "dividend", "dividende", "capital return"]),
+    ]
+    neg_rules = [
+        ("Perspectives prudentes / Guidance abaissée", ["cuts guidance", "lowers guidance", "abaisse ses objectifs", "profit warning", "avertissement", "cautious", "prudent", "soft outlook", "guidance décevante"]),
+        ("Pression sur les marges / Coûts", ["margin pressure", "margin squeeze", "pression sur les marges", "higher costs", "hausse des coûts", "capex surge", "investissements lourds", "inflation"]),
+        ("Ralentissement / Demande modérée", ["slowdown", "ralentissement", "weak demand", "demande faible", "misses", "déçoit", "inférieur aux attentes", "decline", "baisse du ca"]),
+        ("Risques macro / Tarifs / Réglementation", ["tariff", "tarifs douaniers", "geopolitical", "géopolitique", "export ban", "china risk", "regulator", "antitrust", "headwind", "vents contraires", "uncertainty", "incertitude"]),
+        ("Retards / Exécution / Concurrence", ["delay", "retard", "competition", "concurrence", "pricing pressure", "guerre des prix", "supply chain", "restructuring", "layoffs"]),
+    ]
+
+    for lbl, kws in pos_rules:
+        hits = [k for k in kws if k in txt]
+        if hits:
+            pros.append(f"{lbl} : signal positif détecté ({', '.join(hits[:2])}).")
+    for lbl, kws in neg_rules:
+        hits = [k for k in kws if k in txt]
+        if hits:
+            cons.append(f"{lbl} : point de vigilance ({', '.join(hits[:2])}).")
+
+    if not pros:
+        if score >= 1.0:
+            pros.append(f"Tonalité globale constructive relevée lors de cette prise de parole ({category}).")
+        else:
+            pros.append("Communication transparente auprès du marché permettant d'affiner la visibilité opérationnelle.")
+    if not cons:
+        if score <= -1.0:
+            cons.append("Réaction ou tonalité prudente nécessitant un suivi sur les prochains trimestres.")
+        else:
+            cons.append("Aucun signal d'alerte majeur détecté dans les extraits publiés ; vérifier les objectifs chiffrés dans la source.")
+
+    return pros[:3], cons[:3]
+
+
+def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None, sec_8k_items=None, media_items=None, max_items=5):
+    """
+    Récupère UNIQUEMENT les résultats récents (trimestriels de l'année en cours + rapport annuel N-1/N, zéro 2020/2021).
+    Corrige l'extraction quarterly_income_stmt + ajoute les transcripts d'earnings calls récents + pros/cons structurés.
+    """
+    items = []
+    curr = currency or "USD"
+    now_dt = datetime.now(timezone.utc)
+    now_ts = pd.Timestamp.now(tz="UTC")
+    cur_year = now_dt.year
+    # Trimestriel : année en cours (ou 12 derniers mois si début d'année Jan-Mar)
+    q_cutoff_iso = f"{cur_year - 1}-10-01" if now_dt.month <= 3 else f"{cur_year}-01-01"
+    # Annuel (rapport annuel FY N-1 publié en N ou FY N) : année précédente autorisée
+    ann_cutoff_iso = f"{cur_year - 1}-01-01"
+
+    # 1) Extraction des trimestres publiés depuis quarterly_income_stmt (BUG CORRIGÉ : utilise _stmt_val / find_row)
     q_fin = []
-    try:
-        qis = tk.quarterly_income_stmt
-        if qis is not None and hasattr(qis, "empty") and not qis.empty:
-            cols = sorted(list(qis.columns), reverse=True)
-            for c in cols:
-                rev = _row_val(qis, c, ["Total Revenue", "Operating Revenue", "Revenue"])
-                op_inc = _row_val(qis, c, ["Operating Income", "EBIT"])
-                ni = _row_val(qis, c, ["Net Income", "Net Income Common Stockholders"])
-                if rev is None and ni is None:
-                    continue
-                try:
-                    dt_c = pd.Timestamp(c)
-                    dt_str = dt_c.strftime("%Y-%m-%d")
-                except Exception:
-                    dt_str = str(c)[:10]
-                q_fin.append({
-                    "date": dt_str,
-                    "rev_m": round(rev / 1e6, 1) if rev is not None else None,
-                    "op_m": round(op_inc / 1e6, 1) if op_inc is not None else None,
-                    "ni_m": round(ni / 1e6, 1) if ni is not None else None,
-                    "op_margin": round((op_inc / rev) * 100.0, 1) if (op_inc is not None and rev and rev > 0) else None,
-                    "net_margin": round((ni / rev) * 100.0, 1) if (ni is not None and rev and rev > 0) else None,
-                })
-    except Exception:
-        pass
+    if tk is not None:
+        try:
+            qis = tk.quarterly_income_stmt
+            if qis is not None and hasattr(qis, "empty") and not qis.empty:
+                cols = sorted(list(qis.columns), reverse=True)
+                for c in cols:
+                    rev = _stmt_val(qis, c, ["Total Revenue", "Operating Revenue", "Revenue"])
+                    op_inc = _stmt_val(qis, c, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
+                    ni = _stmt_val(qis, c, ["Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"])
+                    if rev is None and ni is None:
+                        continue
+                    try:
+                        dt_str = pd.Timestamp(c).strftime("%Y-%m-%d")
+                    except Exception:
+                        dt_str = str(c)[:10]
+                    q_fin.append({
+                        "date": dt_str,
+                        "rev_m": round(rev / 1e6, 1) if rev is not None else None,
+                        "op_m": round(op_inc / 1e6, 1) if op_inc is not None else None,
+                        "ni_m": round(ni / 1e6, 1) if ni is not None else None,
+                        "op_margin": round((op_inc / rev) * 100.0, 1) if (op_inc is not None and rev and rev > 0) else None,
+                        "net_margin": round((ni / rev) * 100.0, 1) if (ni is not None and rev and rev > 0) else None,
+                    })
+        except Exception:
+            pass
 
     # Calcule YoY (N vs N-4 trimestres) sur CA et marge opé.
     for idx_q, q in enumerate(q_fin):
@@ -4085,46 +4449,54 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             if q["op_margin"] is not None and prev["op_margin"] is not None:
                 q["op_margin_delta"] = round(q["op_margin"] - prev["op_margin"], 1)
 
-    # 2) Extraction des dates & surprises EPS publiées (earnings_dates / earnings_history)
+    # 2) Extraction des dates & surprises EPS publiées — STRICTEMENT FILTRÉES SUR L'ANNÉE EN COURS (zéro 2020/2021 !)
     ep_rows = []
-    try:
-        ed = tk.earnings_dates
-        if ed is not None and hasattr(ed, "empty") and not ed.empty:
-            for idx_dt, row in ed.sort_index(ascending=False).iterrows():
-                try:
-                    ts = pd.Timestamp(idx_dt)
-                    if ts.tzinfo is None:
-                        ts = ts.tz_localize("UTC")
-                    else:
-                        ts = ts.tz_convert("UTC")
-                except Exception:
-                    continue
-                if ts > now_ts:
-                    continue
-                eps_act = safe_float(row.get("Reported EPS"))
-                eps_est = safe_float(row.get("EPS Estimate"))
-                surp = safe_float(row.get("Surprise(%)"))
-                if eps_act is None and eps_est is None:
-                    continue
-                if surp is None and eps_act is not None and eps_est is not None and abs(eps_est) > 1e-6:
-                    surp = round(((eps_act - eps_est) / abs(eps_est)) * 100.0, 2)
-                ep_rows.append({
-                    "date": ts.strftime("%Y-%m-%d"),
-                    "eps_actual": round(eps_act, 2) if eps_act is not None else None,
-                    "eps_est": round(eps_est, 2) if eps_est is not None else None,
-                    "surprise_pct": round(surp, 1) if surp is not None else None,
-                })
-                if len(ep_rows) >= max_items:
-                    break
-    except Exception:
-        pass
+    if tk is not None:
+        try:
+            ed = tk.earnings_dates
+            if ed is not None and hasattr(ed, "empty") and not ed.empty:
+                for idx_dt, row in ed.sort_index(ascending=False).iterrows():
+                    try:
+                        ts = pd.Timestamp(idx_dt)
+                        ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+                    except Exception:
+                        continue
+                    if ts > now_ts:
+                        continue
+                    dt_iso = ts.strftime("%Y-%m-%d")
+                    if dt_iso < q_cutoff_iso:
+                        continue
+                    eps_act = safe_float(row.get("Reported EPS"))
+                    eps_est = safe_float(row.get("EPS Estimate"))
+                    surp = safe_float(row.get("Surprise(%)"))
+                    if eps_act is None and eps_est is None:
+                        continue
+                    if surp is None and eps_act is not None and eps_est is not None and abs(eps_est) > 1e-6:
+                        surp = round(((eps_act - eps_est) / abs(eps_est)) * 100.0, 2)
+                    ep_rows.append({
+                        "date": dt_iso,
+                        "eps_actual": round(eps_act, 2) if eps_act is not None else None,
+                        "eps_est": round(eps_est, 2) if eps_est is not None else None,
+                        "surprise_pct": round(surp, 1) if surp is not None else None,
+                    })
+                    if len(ep_rows) >= 4:
+                        break
+        except Exception:
+            pass
 
-    if not ep_rows:
+    if not ep_rows and tk is not None:
         try:
             eh = tk.earnings_history
             if eh is not None and hasattr(eh, "empty") and not eh.empty:
                 for idx_dt, row in eh.sort_index(ascending=False).iterrows():
-                    dt_iso = str(idx_dt)[:10]
+                    # yfinance earnings_history peut indexer par date OU par entier avec colonne 'quarter'
+                    raw_d = row.get("quarter") if (hasattr(row, "get") and row.get("quarter") is not None) else idx_dt
+                    try:
+                        dt_iso = pd.Timestamp(raw_d).strftime("%Y-%m-%d")
+                    except Exception:
+                        dt_iso = str(raw_d)[:10]
+                    if len(dt_iso) != 10 or not dt_iso[:4].isdigit() or dt_iso < q_cutoff_iso or dt_iso > now_dt.strftime("%Y-%m-%d"):
+                        continue
                     eps_act = safe_float(row.get("epsActual"))
                     eps_est = safe_float(row.get("epsEstimate"))
                     surp = safe_float(row.get("surprisePercent"))
@@ -4138,32 +4510,39 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                         "eps_est": round(eps_est, 2) if eps_est is not None else None,
                         "surprise_pct": round(surp, 1) if surp is not None else None,
                     })
-                    if len(ep_rows) >= max_items:
+                    if len(ep_rows) >= 4:
                         break
         except Exception:
             pass
 
-    # Fallback européen/international si pas de surprise EPS mais quarterly_income_stmt disponible
+    # Fallback européen/international si pas de surprise EPS mais quarterly_income_stmt récent disponible
     if not ep_rows and q_fin:
-        for q in q_fin[:max_items]:
-            ep_rows.append({
-                "date": q["date"],
-                "eps_actual": None,
-                "eps_est": None,
-                "surprise_pct": None,
-            })
+        for q in q_fin:
+            if q["date"] >= q_cutoff_iso:
+                ep_rows.append({"date": q["date"], "eps_actual": None, "eps_est": None, "surprise_pct": None})
+            if len(ep_rows) >= 4:
+                break
 
-    # Recherche du lien de publication associé (SEC 8-K 2.02 ou article presse résultats à ±14 jours)
+    # 3) Collecte des transcripts d'earnings calls récents (when:1y) pour enrichir liens & résumés
+    transcript_articles = []
+    transcript_articles.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=5, query_mode="earnings", when_str="1y"))
+    transcript_articles.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=4, query_mode="earnings", when_str="1y"))
+
     ref_links = []
     for s8 in (sec_8k_items or []):
-        if s8.get("hint_cat") == "Résultats & Guidance" and s8.get("url"):
-            ref_links.append((s8.get("date", ""), s8.get("url", ""), s8.get("title", ""), s8.get("source", "SEC 8-K")))
-    for md in (media_items or []):
+        if s8.get("hint_cat") == "Résultats & Guidance" and s8.get("url") and str(s8.get("date", "")) >= ann_cutoff_iso:
+            ref_links.append((s8.get("date", ""), s8.get("url", ""), s8.get("title", ""), s8.get("summary", ""), s8.get("source", "SEC 8-K")))
+    for md in (transcript_articles + (media_items or [])):
+        dt_m = str(md.get("date") or "")[:10]
+        if dt_m < ann_cutoff_iso:
+            continue
         t_low = str(md.get("title") or "").lower()
-        if any(k in t_low for k in ("earnings", "résultats", "q1", "q2", "q3", "q4", "s1", "s2", "quarterly", "trimestriel", "guidance", "revenue", "chiffre d'affaires")) and md.get("url"):
-            ref_links.append((md.get("date", ""), md.get("url", ""), md.get("title", ""), md.get("source", "Presse")))
+        if any(k in t_low for k in ("earnings", "transcript", "résultats", "q1", "q2", "q3", "q4", "s1", "s2", "quarterly", "trimestriel", "annual results", "comptes annuels")) and md.get("url"):
+            ref_links.append((dt_m, md.get("url", ""), md.get("title", ""), md.get("summary", ""), md.get("source", "Presse")))
 
-    for idx_e, ep in enumerate(ep_rows[:max_items]):
+    # 4) Construction des fiches Earnings trimestrielles (année en cours)
+    used_ref_urls = set()
+    for idx_e, ep in enumerate(ep_rows[:4]):
         dt_iso = ep["date"]
         try:
             dt_obj = datetime.strptime(dt_iso, "%Y-%m-%d")
@@ -4173,7 +4552,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             dt_obj = None
             q_label = dt_iso[:7]
 
-        # Appariement au trimestre comptable le plus proche (date clôture <= date publication + 15j)
+        # Appariement au trimestre comptable le plus proche
         q_match = None
         if q_fin and dt_obj:
             best_diff = 999
@@ -4186,61 +4565,56 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                         q_match = q
                 except Exception:
                     pass
-        if q_match is None and idx_e < len(q_fin):
+        if q_match is None and idx_e < len(q_fin) and q_fin[idx_e]["date"] >= ann_cutoff_iso:
             q_match = q_fin[idx_e]
 
-        # Recherche lien presse / 8-K le plus proche (±14 jours)
         best_url = f"https://finance.yahoo.com/quote/{urllib.parse.quote(ysym)}/financials/" if ysym else ""
         best_src = "Earnings / Yahoo Finance"
         matched_headline = ""
+        matched_summary = ""
         if dt_obj:
-            best_ldiff = 15
-            for r_dt, r_url, r_tit, r_src in ref_links:
+            best_ldiff = 18
+            for r_dt, r_url, r_tit, r_sum, r_src in ref_links:
                 try:
                     rd = datetime.strptime(r_dt[:10], "%Y-%m-%d")
                     d_abs = abs((dt_obj - rd).days)
-                    if d_abs < best_ldiff:
-                        best_ldiff = d_abs
+                    # Priorité aux transcripts réels s'ils sont dans la fenêtre
+                    is_tr = "transcript" in r_tit.lower() or "earnings call" in r_tit.lower()
+                    eff_diff = d_abs - (4 if is_tr else 0)
+                    if d_abs <= 18 and eff_diff < best_ldiff:
+                        best_ldiff = eff_diff
                         best_url = r_url
                         best_src = f"Earnings • {r_src}"
                         matched_headline = r_tit
+                        matched_summary = r_sum
                 except Exception:
                     pass
+        if best_url:
+            used_ref_urls.add(best_url)
 
-        # Calcul du barème Earnings (-8,00 à +8,00) + points marquants
         score = 0.0
         rationale_parts = []
         highlights = []
+        pros = []
+        cons = []
 
         surp = ep.get("surprise_pct")
         eps_a = ep.get("eps_actual")
         eps_e = ep.get("eps_est")
         if surp is not None:
-            if surp >= 15:
-                s_pts = 4.00
-            elif surp >= 8:
-                s_pts = 3.00
-            elif surp >= 3:
-                s_pts = 2.00
-            elif surp >= 0.5:
-                s_pts = 1.00
-            elif surp > -0.5:
-                s_pts = 0.25
-            elif surp > -3:
-                s_pts = -1.25
-            elif surp > -8:
-                s_pts = -2.50
-            elif surp > -15:
-                s_pts = -4.00
-            else:
-                s_pts = -5.50
+            s_pts = 4.00 if surp >= 15 else 3.00 if surp >= 8 else 2.00 if surp >= 3 else 1.00 if surp >= 0.5 else (0.25 if surp > -0.5 else (-1.25 if surp > -3 else -2.50 if surp > -8 else -4.00 if surp > -15 else -5.50))
             score += s_pts
             rationale_parts.append(f"Surprise BNPA {'+' if surp > 0 else ''}{surp:.1f}% ({'+' if s_pts >= 0 else ''}{s_pts:.2f})")
             if eps_a is not None and eps_e is not None:
                 verdict_e = "au-dessus" if surp >= 0.5 else ("en dessous" if surp <= -0.5 else "en ligne avec")
-                highlights.append(f"BNPA (EPS) publié : {eps_a:.2f} {curr} vs {eps_e:.2f} {curr} attendu ({verdict_e} du consensus, {'+' if surp > 0 else ''}{surp:.1f}%).")
-            else:
-                highlights.append(f"Surprise BNPA (EPS) : {'+' if surp > 0 else ''}{surp:.1f}% vs consensus.")
+                line_e = f"BNPA (EPS) publié : {eps_a:.2f} {curr} vs {eps_e:.2f} {curr} attendu ({verdict_e} du consensus, {'+' if surp > 0 else ''}{surp:.1f}%)."
+                highlights.append(line_e)
+                if surp >= 0.5:
+                    pros.append(f"Bénéfice supérieur aux attentes (+{surp:.1f}% vs consensus, {eps_a:.2f} {curr}).")
+                elif surp <= -0.5:
+                    cons.append(f"Bénéfice inférieur au consensus ({surp:.1f}%, {eps_a:.2f} vs {eps_e:.2f} {curr}).")
+                else:
+                    pros.append(f"BNPA parfaitement en ligne avec les attentes ({eps_a:.2f} {curr}).")
         elif eps_a is not None:
             highlights.append(f"BNPA (EPS) publié : {eps_a:.2f} {curr}.")
 
@@ -4257,6 +4631,12 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             r_pts = 2.00 if rev_yoy >= 25 else 1.25 if rev_yoy >= 12 else 0.50 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else (-0.75 if rev_yoy >= -5 else -1.75))
             score += r_pts
             rationale_parts.append(f"CA YoY {'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% ({'+' if r_pts >= 0 else ''}{r_pts:.2f})")
+            if rev_yoy >= 5:
+                pros.append(f"Dynamique commerciale solide : CA de {_fmt_money_m_fr(rev_m, curr)} (+{rev_yoy:.1f}% YoY).")
+            elif rev_yoy < 0:
+                cons.append(f"Contraction du chiffre d'affaires sur 1 an ({rev_yoy:.1f}% YoY).")
+            else:
+                cons.append(f"Croissance du chiffre d'affaires modérée (+{rev_yoy:.1f}% YoY).")
 
         if op_m is not None or nm is not None:
             m_bits = []
@@ -4271,26 +4651,35 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             if abs(m_pts) > 0:
                 score += m_pts
                 rationale_parts.append(f"Marge opé. {'+' if op_d > 0 else ''}{op_d:.1f} pt ({'+' if m_pts >= 0 else ''}{m_pts:.2f})")
+            if op_d >= 0.3:
+                pros.append(f"Expansion de la marge opérationnelle ({op_m:.1f}%, +{op_d:.1f} pt YoY).")
+            elif op_d <= -0.3:
+                cons.append(f"Érosion de la marge opérationnelle ({op_m:.1f}%, {op_d:.1f} pt YoY).")
+        elif op_m is not None and op_m >= 20:
+            pros.append(f"Marge opérationnelle élevée ({op_m:.1f}%).")
+        elif op_m is not None and op_m < 5:
+            cons.append(f"Marge opérationnelle faible ({op_m:.1f}%).")
 
-        # Signal guidance dans le titre presse associé
-        hl_low = matched_headline.lower()
+        hl_low = f"{matched_headline} {matched_summary}".lower()
         if any(k in hl_low for k in ("raises guidance", "raises outlook", "relève ses objectifs", "relève sa guidance", "hikes outlook")):
             score += 1.50
             rationale_parts.append("Guidance relevée (+1.50)")
-            highlights.append(f"Guidance / Perspectives : perspectives relevées ({matched_headline}).")
+            pros.append(f"Perspectives / Guidance relevées ({matched_headline}).")
         elif any(k in hl_low for k in ("cuts guidance", "lowers guidance", "profit warning", "abaisse ses objectifs", "abaisse sa guidance")):
             score -= 2.50
             rationale_parts.append("Guidance abaissée (-2.50)")
-            highlights.append(f"Guidance / Perspectives : alerte ou perspectives revues en baisse ({matched_headline}).")
-        elif matched_headline:
-            highlights.append(f"Écho presse / dépôt : {matched_headline}")
+            cons.append(f"Alerte ou guidance revue en baisse ({matched_headline}).")
+
+        if not pros:
+            pros.append("Publication trimestrielle sans rupture négative majeure détectée.")
+        if not cons:
+            cons.append("Vérifier les commentaires de guidance et la génération de FCF dans le transcript complet.")
 
         score = round(max(-8.00, min(8.00, score)), 2)
         if not rationale_parts:
-            rationale_parts.append("Publication trimestrielle enregistrée (données consensus partielles : +0.25)")
+            rationale_parts.append("Publication trimestrielle enregistrée (+0.25)")
             score = 0.25
 
-        # Synthèse titre + contenu retranscrit
         surp_lbl = ""
         if surp is not None:
             surp_lbl = f" — Beat {'+' if surp > 0 else ''}{surp:.1f}%" if surp >= 0.5 else (f" — Miss {surp:.1f}%" if surp <= -0.5 else " — En ligne")
@@ -4306,11 +4695,8 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
         if op_m is not None:
             summary_bits.append(f"Marge opé. {op_m:.1f}%")
         summary = " • ".join(summary_bits) if summary_bits else f"Publication des résultats trimestriels {q_label} de {name}."
+        content = f"Publication des résultats {q_label} de {name} ({dt_iso}). " + (matched_summary or " ".join(highlights[:3]))
 
-        content = (
-            f"Publication des résultats financiers {q_label} de {name} (date de publication : {dt_iso}). "
-            + " ".join(highlights[:3])
-        )
         items.append({
             "id": f"earn_{dt_iso}_{re.sub(r'[^a-z0-9]', '', q_label.lower())}",
             "item_type": "earnings",
@@ -4318,6 +4704,8 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             "summary": summary,
             "content": content,
             "highlights": highlights,
+            "pros": pros[:3],
+            "cons": cons[:3],
             "impact_rationale": " • ".join(rationale_parts),
             "source": best_src,
             "url": best_url,
@@ -4327,19 +4715,206 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             "sources_count": 1,
             "ai_scored": False,
             "earnings_meta": {
-                "quarter_label": q_label,
-                "eps_actual": eps_a,
-                "eps_est": eps_e,
-                "surprise_pct": surp,
-                "rev_m": rev_m,
-                "rev_yoy_pct": rev_yoy,
-                "op_margin_pct": op_m,
-                "op_margin_delta": op_d,
-                "net_margin_pct": nm,
-                "currency": curr,
+                "quarter_label": q_label, "eps_actual": eps_a, "eps_est": eps_e, "surprise_pct": surp,
+                "rev_m": rev_m, "rev_yoy_pct": rev_yoy, "op_margin_pct": op_m,
+                "op_margin_delta": op_d, "net_margin_pct": nm, "currency": curr,
             },
         })
 
+    # 5) Ajout du Rapport Annuel (FY N-1 ou FY N) depuis tk.financials si récent (>= cur_year - 1)
+    if tk is not None:
+        try:
+            fin = tk.financials
+            if fin is not None and hasattr(fin, "empty") and not fin.empty:
+                ann_cols = sorted(list(fin.columns), reverse=True)
+                if ann_cols:
+                    c0 = ann_cols[0]
+                    fy_yr = c0.year if hasattr(c0, "year") else int(str(c0)[:4])
+                    if fy_yr >= cur_year - 1:
+                        rev0 = _stmt_val(fin, c0, ["Total Revenue", "Operating Revenue", "Revenue"])
+                        op0 = _stmt_val(fin, c0, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
+                        ni0 = _stmt_val(fin, c0, ["Net Income", "Net Income Common Stockholders"])
+                        rev1 = _stmt_val(fin, ann_cols[1], ["Total Revenue", "Operating Revenue", "Revenue"]) if len(ann_cols) > 1 else None
+                        op1 = _stmt_val(fin, ann_cols[1], ["Operating Income", "Total Operating Income As Reported", "EBIT"]) if len(ann_cols) > 1 else None
+                        if rev0 is not None or ni0 is not None:
+                            rev_m = round(rev0 / 1e6, 1) if rev0 is not None else None
+                            rev_yoy = round(((rev0 - rev1) / rev1) * 100.0, 1) if (rev0 and rev1 and rev1 > 0) else None
+                            op_m = round((op0 / rev0) * 100.0, 1) if (op0 is not None and rev0 and rev0 > 0) else None
+                            op_prev = round((op1 / rev1) * 100.0, 1) if (op1 is not None and rev1 and rev1 > 0) else None
+                            op_d = round(op_m - op_prev, 1) if (op_m is not None and op_prev is not None) else None
+                            nm = round((ni0 / rev0) * 100.0, 1) if (ni0 is not None and rev0 and rev0 > 0) else None
+                            dt_ann = pd.Timestamp(c0).strftime("%Y-%m-%d")
+                            # Score & pros/cons rapport annuel
+                            sc_a = 0.0
+                            rat_a, pros_a, cons_a, hl_a = [], [], [], []
+                            if rev_m is not None:
+                                hl_a.append(f"CA annuel FY{fy_yr} : {_fmt_money_m_fr(rev_m, curr)}" + (f" ({'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% YoY)." if rev_yoy is not None else "."))
+                            if rev_yoy is not None:
+                                r_pts = 2.50 if rev_yoy >= 20 else 1.50 if rev_yoy >= 10 else 0.75 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else -1.50)
+                                sc_a += r_pts
+                                rat_a.append(f"CA annuel {'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% ({'+' if r_pts >= 0 else ''}{r_pts:.2f})")
+                                if rev_yoy >= 5:
+                                    pros_a.append(f"Croissance annuelle robuste du CA (+{rev_yoy:.1f}% sur FY{fy_yr}).")
+                                elif rev_yoy < 0:
+                                    cons_a.append(f"Recul du chiffre d'affaires annuel ({rev_yoy:.1f}% sur FY{fy_yr}).")
+                            if op_m is not None:
+                                hl_a.append(f"Marge opérationnelle FY{fy_yr} : {op_m:.1f}%" + (f" ({'+' if op_d > 0 else ''}{op_d:.1f} pt)." if op_d is not None else "."))
+                                if op_d is not None:
+                                    m_pts = 1.00 if op_d >= 1.5 else 0.50 if op_d >= 0.3 else (-0.75 if op_d <= -0.3 else 0.0)
+                                    if abs(m_pts) > 0:
+                                        sc_a += m_pts
+                                        rat_a.append(f"Marge opé. {'+' if op_d > 0 else ''}{op_d:.1f} pt ({'+' if m_pts >= 0 else ''}{m_pts:.2f})")
+                                    if op_d >= 0.3:
+                                        pros_a.append(f"Amélioration de la rentabilité opérationnelle ({op_m:.1f}%, +{op_d:.1f} pt).")
+                                    elif op_d <= -0.3:
+                                        cons_a.append(f"Pression sur la marge opérationnelle ({op_m:.1f}%, {op_d:.1f} pt).")
+                            if not pros_a:
+                                pros_a.append(f"Clôture annuelle FY{fy_yr} publiée avec socle financier établi.")
+                            if not cons_a:
+                                cons_a.append("Comparer la trajectoire annuelle aux objectifs moyen terme de la direction.")
+                            sc_a = round(max(-6.00, min(6.00, sc_a or 0.50)), 2)
+                            items.append({
+                                "id": f"earn_fy_{fy_yr}",
+                                "item_type": "earnings",
+                                "title": f"Rapport Annuel FY{fy_yr}" + (f" — CA {'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}%" if rev_yoy is not None else ""),
+                                "summary": f"Exercice FY{fy_yr} : CA {_fmt_money_m_fr(rev_m, curr)}" + (f" ({'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}%)" if rev_yoy is not None else "") + (f" • Marge opé. {op_m:.1f}%" if op_m is not None else ""),
+                                "content": f"Synthèse du rapport annuel FY{fy_yr} de {name} (clôture {dt_ann}). " + " ".join(hl_a),
+                                "highlights": hl_a,
+                                "pros": pros_a[:3],
+                                "cons": cons_a[:3],
+                                "impact_rationale": " • ".join(rat_a) or "Rapport annuel consolidé (+0.50)",
+                                "source": "Rapport Annuel / Yahoo Finance",
+                                "url": f"https://finance.yahoo.com/quote/{urllib.parse.quote(ysym)}/financials/" if ysym else "",
+                                "date": dt_ann,
+                                "category": "Résultats & Guidance",
+                                "score": sc_a,
+                                "sources_count": 1,
+                                "ai_scored": False,
+                                "earnings_meta": {
+                                    "quarter_label": f"FY{fy_yr}", "eps_actual": None, "eps_est": None, "surprise_pct": None,
+                                    "rev_m": rev_m, "rev_yoy_pct": rev_yoy, "op_margin_pct": op_m,
+                                    "op_margin_delta": op_d, "net_margin_pct": nm, "currency": curr,
+                                },
+                            })
+        except Exception:
+            pass
+
+    # 6) Ajout d'un transcript récent d'Earnings Call si disponible et non déjà rattaché
+    for tr in transcript_articles:
+        dt_t = str(tr.get("date") or "")[:10]
+        if dt_t < q_cutoff_iso or tr.get("url") in used_ref_urls:
+            continue
+        t_low = str(tr.get("title") or "").lower()
+        if not any(k in t_low for k in ("transcript", "earnings call", "conférence résultats", "résultats t1", "résultats t2", "résultats t3", "résultats t4", "résultats annuels", "q1 202", "q2 202", "q3 202", "q4 202")):
+            continue
+        _, sc_t, rat_t = _classify_and_score_news_rule(tr.get("title", ""), tr.get("summary", ""), hint_cat="Résultats & Guidance")
+        pros_t, cons_t = _extract_pros_cons_from_text(tr.get("title", ""), tr.get("summary", ""), "Résultats & Guidance", sc_t)
+        slug = re.sub(r"[^a-z0-9]", "", tr.get("title", "").lower())[:28]
+        items.append({
+            "id": f"tr_{dt_t}_{slug}",
+            "item_type": "earnings_transcript",
+            "title": tr["title"],
+            "summary": tr.get("summary") or f"Compte-rendu / transcript résultats ({tr.get('source') or 'Presse'}).",
+            "content": tr.get("summary") or f"Transcript / synthèse de conférence de résultats publié le {dt_t} par {tr.get('source') or 'la presse financière'} : « {tr['title']} ».",
+            "highlights": [],
+            "pros": pros_t,
+            "cons": cons_t,
+            "impact_rationale": rat_t,
+            "source": f"Transcript • {tr.get('source') or 'Presse'}",
+            "url": tr.get("url") or "",
+            "date": dt_t,
+            "category": "Résultats & Guidance",
+            "score": sc_t,
+            "sources_count": 1,
+            "ai_scored": False,
+        })
+        if len(items) >= max_items + 2:
+            break
+
+    items.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+    return items[:max_items + 2]
+
+
+def _fetch_communication_events(name, ysym, sec_8k_items=None, max_items=6):
+    """Récupère les conférences investisseurs, Capital Markets Days, Investor Days, Keynotes & présentations (année en cours / N-1)."""
+    items = []
+    now_dt = datetime.now(timezone.utc)
+    cutoff_iso = (now_dt - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+
+    raw_comm = []
+    raw_comm.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=6, query_mode="communication", when_str="1y"))
+    raw_comm.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=5, query_mode="communication", when_str="1y"))
+
+    # Ajoute les SEC 8-K Item 7.01 (Reg FD / Investor presentations) récents
+    for s8 in (sec_8k_items or []):
+        if s8.get("hint_cat") == "Communication" and str(s8.get("date") or "") >= cutoff_iso:
+            raw_comm.append(s8)
+
+    raw_comm.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+    seen_toks = []
+    for it in raw_comm:
+        dt_iso = str(it.get("date") or "")[:10]
+        if len(dt_iso) < 10 or dt_iso < cutoff_iso:
+            continue
+        title = str(it.get("title") or "").strip()
+        summary = str(it.get("summary") or "").strip()
+        low = f"{title} {summary}".lower()
+        # Filtre anti-bruit : garde uniquement vraies conférences, CMD, Investor Days, Keynotes, présentations, AG, SEC 7.01
+        comm_kws = (
+            "investor day", "capital markets day", "journée investisseurs", "keynote", "fireside chat",
+            "conference", "conférence", "presentation", "présentation", "strategic plan", "plan stratégique",
+            "webcast", "annual meeting", "assemblée générale", "reg fd", "summit", "symposium",
+            "gtc", "ces", "expo", "forum", "cmd"
+        )
+        if it.get("source") != "SEC 8-K" and not any(k in low for k in comm_kws):
+            continue
+        toks = _title_tokens(title)
+        if not toks:
+            continue
+        if any(len(toks & prev) / max(1, len(toks | prev)) >= 0.50 for prev in seen_toks):
+            continue
+        seen_toks.append(toks)
+
+        _, sc, rationale = _classify_and_score_news_rule(title, summary, hint_cat="Communication", hint_score=it.get("hint_score"))
+        pros, cons = _extract_pros_cons_from_text(title, summary, "Communication", sc)
+
+        # Détecte le type d'événement pour un badge clair
+        ev_type = "Conférence / Présentation"
+        if "investor day" in low or "journée investisseurs" in low:
+            ev_type = "Investor Day"
+        elif "capital markets day" in low or " cmd" in low:
+            ev_type = "Capital Markets Day"
+        elif "keynote" in low or "gtc" in low or "ces" in low:
+            ev_type = "Keynote / Lancement"
+        elif "fireside" in low:
+            ev_type = "Fireside Chat"
+        elif "reg fd" in low or it.get("source") == "SEC 8-K":
+            ev_type = "Présentation SEC 8-K"
+        elif "assemblée générale" in low or "annual meeting" in low:
+            ev_type = "Assemblée Générale"
+
+        slug = re.sub(r"[^a-z0-9]", "", title.lower())[:28]
+        items.append({
+            "id": f"comm_{dt_iso}_{slug}",
+            "item_type": "communication",
+            "event_type": ev_type,
+            "title": title,
+            "summary": summary or f"{ev_type} de {name} ({it.get('source') or 'Presse'}).",
+            "content": summary or f"Intervention / présentation officielle ({ev_type}) de {name} relayée le {dt_iso} par {it.get('source') or 'la presse financière'} : « {title} ».",
+            "highlights": [],
+            "pros": pros,
+            "cons": cons,
+            "impact_rationale": rationale,
+            "source": it.get("source") or "Conférence",
+            "url": it.get("url") or "",
+            "date": dt_iso,
+            "category": "Communication",
+            "score": sc,
+            "sources_count": 1,
+            "ai_scored": False,
+        })
+        if len(items) >= max_items:
+            break
     return items
 
 
@@ -4376,12 +4951,13 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
         mult = 1.0
         if cat in ("Résultats & Guidance", "Contrats & Carnet", "FDA / Réglem."):
             mult = 1.15
+        elif cat == "Communication":
+            mult = 1.05
         elif cat == "Marché & Secteur":
             mult = 0.72
         elif cat == "Recommandations":
             mult = 0.85
             if abs(raw) < 0.25:
-                # Même une simple mention analyste positive/négative reçoit une nuance minimale
                 if any(w in txt for w in ("buy", "achat", "outperform", "overweight", "surperformance")):
                     raw = 0.50
                     matched_pos.append("opinion positive")
@@ -4397,7 +4973,7 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
         if matched_neg:
             r_parts.append(f"Signaux négatifs : {', '.join(dict.fromkeys(matched_neg))}")
         if not r_parts:
-            r_parts.append("Information factuelle / bruit de marché sans catalyseur directionnel fort (0.00)")
+            r_parts.append("Information factuelle / suivi courant sans catalyseur directionnel fort (0.00)")
         if mult != 1.0 and abs(score) > 0:
             r_parts.append(f"Coeff. catégorie {cat} (×{mult:.2f})")
         rationale = " • ".join(r_parts)
@@ -4420,27 +4996,42 @@ def _title_tokens(title):
     return {w for w in t.split() if len(w) >= 3 and w not in stop}
 
 
-def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="general"):
+def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="general", when_str="90d"):
     items = []
     if not name:
         return items
     clean_name = re.sub(r"\s*\([^)]*\)", "", name).strip()
     base_sym = (ysym or "").split(".")[0].strip()
     sym_part = f' OR "{base_sym}"' if (base_sym and len(base_sym) >= 2 and not base_sym.isdigit()) else ""
+    when_q = f" when:{when_str}" if when_str else ""
 
     if query_mode == "analyst":
         if lang == "fr":
-            q = f'"{clean_name}" ("objectif de cours" OR recommandation OR analyste OR surpondérer OR achat)'
+            q = f'"{clean_name}" ("objectif de cours" OR recommandation OR analyste OR surpondérer OR "relève son objectif" OR "abaisse son objectif" OR "à l\'achat"){when_q}'
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=fr&gl=FR&ceid=FR:fr"
         else:
-            q = f'("{clean_name}"{sym_part}) ("price target" OR upgrade OR downgrade OR analyst OR "initiates coverage")'
+            q = f'("{clean_name}"{sym_part}) ("price target" OR upgrade OR downgrade OR "initiates coverage" OR "maintains buy" OR "raises target" OR "lowers target"){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    elif query_mode == "earnings":
+        if lang == "fr":
+            q = f'"{clean_name}" ("résultats trimestriels" OR "résultats annuels" OR "chiffre d\'affaires" OR "conférence résultats" OR transcript){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=fr&gl=FR&ceid=FR:fr"
+        else:
+            q = f'("{clean_name}"{sym_part}) ("earnings call transcript" OR "earnings call" OR "quarterly results" OR "Q1" OR "Q2" OR "Q3" OR "Q4"){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
+    elif query_mode == "communication":
+        if lang == "fr":
+            q = f'"{clean_name}" ("Investor Day" OR "Capital Markets Day" OR "Journée Investisseurs" OR "conférence investisseurs" OR "plan stratégique" OR keynote){when_q}'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=fr&gl=FR&ceid=FR:fr"
+        else:
+            q = f'("{clean_name}"{sym_part}) ("Investor Day" OR "Capital Markets Day" OR "fireside chat" OR "keynote" OR "conference transcript" OR "investor presentation"){when_q}'
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
     else:
         if lang == "fr":
-            q = f'"{clean_name}" (bourse OR action OR résultats OR contrat OR investing)'
+            q = f'"{clean_name}" (bourse OR action OR résultats OR contrat OR investing){when_q}'
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=fr&gl=FR&ceid=FR:fr"
         else:
-            q = f'("{clean_name}"{sym_part}) (stock OR earnings OR contract OR guidance OR investing)'
+            q = f'("{clean_name}"{sym_part}) (stock OR earnings OR contract OR guidance OR investing){when_q}'
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-US&gl=US&ceid=US:en"
     try:
         xml_txt = http_get_text(url, timeout=6)
@@ -4458,11 +5049,10 @@ def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="gener
             source = src_name or suf_src or "Google News"
             if not title or len(title) < 12:
                 continue
-            # Evite que la description RSS ne répète exactement le titre
             if desc_clean.lower().startswith(title[:28].lower()):
                 desc_clean = ""
-            if len(desc_clean) > 320:
-                desc_clean = desc_clean[:317].rsplit(" ", 1)[0] + "…"
+            if len(desc_clean) > 340:
+                desc_clean = desc_clean[:337].rsplit(" ", 1)[0] + "…"
             try:
                 dt_obj = parsedate_to_datetime(pub_raw)
                 dt_iso = dt_obj.astimezone(timezone.utc).strftime("%Y-%m-%d")
@@ -4475,7 +5065,7 @@ def _fetch_google_news_rss(name, ysym, lang="fr", max_items=6, query_mode="gener
                 "url": link,
                 "date": dt_iso,
                 "lang": lang,
-                "hint_cat": "Recommandations" if query_mode == "analyst" else None,
+                "hint_cat": "Recommandations" if query_mode == "analyst" else ("Communication" if query_mode == "communication" else None),
             })
             if len(items) >= max_items:
                 break
@@ -4561,7 +5151,7 @@ def _fetch_finnhub_news(ysym, max_items=5):
     return items
 
 
-def _fetch_sec_8k_events(ysym, max_items=3):
+def _fetch_sec_8k_events(ysym, max_items=4):
     """Récupère les événements matériels officiels SEC 8-K récents (< 180 jours) pour les titres US."""
     if not ysym or "." in ysym:
         return []
@@ -4619,22 +5209,22 @@ def _fetch_sec_8k_events(ysym, max_items=3):
 
 
 def _enrich_news_with_gemini_flash(name, items):
-    """Hook optionnel (GEMINI_API_KEY) : synthétise en français, liste les points marquants et justifie la note (-10 à +10)."""
+    """Hook optionnel (GEMINI_API_KEY) : génère résumé FR + points positifs/négatifs + note d'impact moyenne (-10 à +10)."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key or not items or _API_QUOTA["gemini"] >= 140:
         return items
     try:
         _API_QUOTA["gemini"] += 1
-        subset = [it for it in items if it.get("item_type") not in ("recommendation", "earnings")][:10]
+        subset = [it for it in items if it.get("item_type") not in ("recommendation", "earnings")][:12]
         if not subset:
             return items
-        lines = [f"{i+1}. [{it['date']}] ({it['source']}) {it['title']} — {it.get('summary','')[:160]}" for i, it in enumerate(subset)]
+        lines = [f"{i+1}. [{it['date']}] ({it['category']} / {it['source']}) {it['title']} — {it.get('summary','')[:160]}" for i, it in enumerate(subset)]
         prompt = (
-            f"Tu es analyste actions senior. Pour '{name}', analyse l'impact fondamental de chaque actualité sur la thèse "
-            f"(note de -10.00 catastrophe à +10.00 catalyseur majeur, 0 = neutre, précision 0.10 ou 0.25 possible).\n"
+            f"Tu es analyste actions senior. Pour '{name}', analyse l'impact fondamental de chaque actualité ou conférence sur la thèse "
+            f"(note de -10.00 catastrophe à +10.00 catalyseur majeur, 0 = neutre, précision 0.10).\n"
             f"Réponds UNIQUEMENT en JSON strict : un tableau d'objets "
-            f"[{{\"idx\":1,\"score\":3.5,\"cat\":\"Contrats & Carnet\",\"summary_fr\":\"Résumé court 1 phrase.\",\"content_fr\":\"Retranscription structurée en 2-3 phrases en français.\",\"rationale\":\"Justification concise de la note.\"}}].\n"
-            f"Catégories autorisées : Résultats & Guidance, Contrats & Carnet, FDA / Réglem., M&A & Stratégie, Gouvernance, Recommandations, Marché & Secteur.\n\n"
+            f"[{{\"idx\":1,\"score\":3.5,\"cat\":\"Communication\",\"summary_fr\":\"Résumé court 1 phrase.\",\"content_fr\":\"Retranscription structurée en 2-3 phrases en français.\",\"pros\":[\"Point positif 1\",\"Point positif 2\"],\"cons\":[\"Point négatif ou vigilance\"],\"rationale\":\"Justification concise de la note.\"}}].\n"
+            f"Catégories autorisées : Résultats & Guidance, Contrats & Carnet, FDA / Réglem., M&A & Stratégie, Communication, Gouvernance, Recommandations, Marché & Secteur.\n\n"
             + "\n".join(lines)
         )
         body = json.dumps({
@@ -4663,6 +5253,10 @@ def _enrich_news_with_gemini_flash(name, items):
                     c_fr = str(row.get("content_fr") or "").strip()
                     if c_fr:
                         subset[idx]["content"] = c_fr
+                    if isinstance(row.get("pros"), list) and row["pros"]:
+                        subset[idx]["pros"] = [str(p).strip() for p in row["pros"][:3] if str(p).strip()]
+                    if isinstance(row.get("cons"), list) and row["cons"]:
+                        subset[idx]["cons"] = [str(c).strip() for c in row["cons"][:3] if str(c).strip()]
                     rat = str(row.get("rationale") or "").strip()
                     if rat:
                         subset[idx]["impact_rationale"] = rat
@@ -4673,45 +5267,47 @@ def _enrich_news_with_gemini_flash(name, items):
 
 
 def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price_now=None):
-    """Centre de gestion des news v4.8 : Recommandations analystes + Earnings structurés + Presse & SEC 8-K."""
-    # 1. Sources presse & dépôts réglementaires
+    """Centre de gestion des news v4.9 : Recommandations (90j) + Earnings récents (année en cours/N-1) + Communication (conférences) + Presse."""
+    # 1. Sources presse récente (90 jours) & SEC 8-K
     media_raw = []
     media_raw.extend(_fetch_yahoo_news(tk, max_items=6))
-    media_raw.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=5, query_mode="general"))
-    media_raw.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=5, query_mode="general"))
+    media_raw.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=5, query_mode="general", when_str="90d"))
+    media_raw.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=5, query_mode="general", when_str="90d"))
     media_raw.extend(_fetch_finnhub_news(ysym, max_items=4))
-    sec_8k = _fetch_sec_8k_events(ysym, max_items=3)
+    sec_8k = _fetch_sec_8k_events(ysym, max_items=4)
 
-    # 2. Recommandations analystes structurées (upgrades / downgrades / objectifs révisés)
-    rec_items = _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=price_now, max_items=8)
-    # Complément presse analystes si < 3 recommandations structurées (utile pour small/mid-caps PEA)
-    if len(rec_items) < 3:
-        media_raw.extend(_fetch_google_news_rss(name, ysym, lang="fr", max_items=3, query_mode="analyst"))
-        media_raw.extend(_fetch_google_news_rss(name, ysym, lang="en", max_items=3, query_mode="analyst"))
+    # 2. Recommandations analystes multi-sources (fenêtre stricte 90 jours / 3 mois, jusqu'à 12 notes)
+    rec_items = _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=price_now, max_items=12, days_window=90)
 
-    # 3. Publications Earnings structurées (BNPA, Surprise %, CA YoY, Marges + points marquants)
+    # 3. Publications Earnings & Transcripts récents uniquement (année en cours + rapport annuel N-1/N)
     earn_items = _fetch_earnings_events(
         tk, mic_ticker, ysym, name, currency,
-        price_now=price_now, sec_8k_items=sec_8k, media_items=media_raw, max_items=4
+        price_now=price_now, sec_8k_items=sec_8k, media_items=media_raw, max_items=5
     )
 
-    # 4. Déduplication presse + SEC 8-K
-    all_raw = media_raw + sec_8k
+    # 4. Communications, Conférences, Investor Days, Capital Markets Days, Keynotes
+    comm_items = _fetch_communication_events(name, ysym, sec_8k_items=sec_8k, max_items=6)
+
+    # 5. Déduplication presse générale + SEC 8-K (hors 7.01 déjà intégré dans Communication)
+    all_raw = media_raw + [s for s in sec_8k if s.get("hint_cat") != "Communication"]
     all_raw.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
     deduped_media = []
+    existing_special_toks = [_title_tokens(x["title"]) for x in (rec_items + earn_items + comm_items)]
     for it in all_raw:
         toks = _title_tokens(it.get("title", ""))
         if not toks:
             continue
         it_date = str(it.get("date") or "")
+        # Evite doublons avec les onglets déjà structurés (Recos / Earnings / Comm)
+        if it.get("source") != "SEC 8-K" and any(len(toks & prev) / max(1, len(toks | prev)) >= 0.55 for prev in existing_special_toks if prev):
+            continue
         dup_target = None
         for ex in deduped_media:
             if it.get("source") == "SEC 8-K" or ex.get("source") == "SEC 8-K":
                 continue
             inter = len(toks & ex["_toks"])
             union = len(toks | ex["_toks"])
-            sim = inter / union if union else 0.0
-            if sim >= 0.50:
+            if union and (inter / union) >= 0.50:
                 dup_target = ex
                 break
         if dup_target is not None:
@@ -4734,11 +5330,13 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
         summ = it.get("summary") or ""
         deduped_media.append({
             "id": item_id,
-            "item_type": "sec_8k" if it.get("source") == "SEC 8-K" else ("recommendation" if cat == "Recommandations" else "news"),
+            "item_type": "sec_8k" if it.get("source") == "SEC 8-K" else ("recommendation" if cat == "Recommandations" else ("communication" if cat == "Communication" else "news")),
             "title": it["title"],
             "summary": summ,
             "content": summ or f"Dépêche {it.get('source') or 'Presse'} du {it_date} concernant {name} : « {it['title']} ».",
             "highlights": [],
+            "pros": [],
+            "cons": [],
             "impact_rationale": rationale,
             "source": it.get("source") or "Presse",
             "url": it.get("url") or "",
@@ -4750,21 +5348,21 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             "_toks": toks,
         })
 
-    # Enrichissement IA Gemini Flash optionnel sur la presse
-    deduped_media = _enrich_news_with_gemini_flash(name, deduped_media)
+    # Enrichissement IA Gemini Flash optionnel sur Communication + Presse + Transcripts
+    enrich_pool = comm_items + [e for e in earn_items if e.get("item_type") == "earnings_transcript"] + deduped_media[:10]
+    _enrich_news_with_gemini_flash(name, enrich_pool)
     for it in deduped_media:
         it.pop("_toks", None)
 
-    # Fusion ordonnée : on conserve jusqu'à 4 earnings + 8 recos + 12 articles presse (max 24 items)
-    combined = earn_items[:4] + rec_items[:8] + deduped_media[:12]
+    # Fusion ordonnée (jusqu'à 30 éléments répartis proprement entre les onglets)
+    combined = earn_items[:6] + rec_items[:12] + comm_items[:6] + deduped_media[:10]
     combined.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
 
-    # Pondération finale (catégorie × fraîcheur)
     now_dt = datetime.now(timezone.utc)
     weighted_sum = 0.0
     weight_total = 0.0
     pos_c = neu_c = neg_c = 0
-    rec_c = earn_c = 0
+    rec_c = earn_c = comm_c = 0
     sources_used = []
 
     for it in combined:
@@ -4788,8 +5386,10 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             neu_c += 1
         if it["category"] == "Recommandations":
             rec_c += 1
-        if it.get("item_type") == "earnings":
+        if it.get("item_type") in ("earnings", "earnings_transcript") or it["category"] == "Résultats & Guidance":
             earn_c += 1
+        if it["category"] == "Communication":
+            comm_c += 1
         if it["source"] not in sources_used and len(sources_used) < 6:
             sources_used.append(it["source"])
 
@@ -4800,7 +5400,7 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     return {
         "avg_score": avg_score,
         "score_10": score_10,
-        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "total": len(combined)},
+        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "comm": comm_c, "total": len(combined)},
         "sources": sources_used,
         "ai_mode": any(x.get("ai_scored") for x in combined),
         "top_catalyst": {"title": top_cat["title"], "score": top_cat["score"], "date": top_cat["date"], "category": top_cat["category"]} if top_cat else None,
