@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.10 — Moteur multi-sources profond (News Flow & Catalyseurs -10/+10 pas 0,10 + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.11 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -2335,6 +2335,39 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         if g_valid:
             eps_future_pct = round(sum(g_valid) / len(g_valid), 2)
 
+    # Détection & neutralisation des ruptures comptables sur le Chiffre d'affaires
+    # (ex: reclassement Brut -> Net sur processeurs de paiement comme Adyen FY22 8,9Md -> FY23 1,9Md alors que le Résultat Net progresse)
+    rev_reclass_note = None
+    rev_break_idx = 0
+    for idx_b in range(len(q_rev_m) - 2, -1, -1):
+        r0, r1 = q_rev_m[idx_b], q_rev_m[idx_b + 1]
+        if r0 is None or r1 is None or r0 <= 0 or r1 <= 0:
+            continue
+        ratio = r1 / r0
+        ni0, ni1 = q_ni_m[idx_b], q_ni_m[idx_b + 1]
+        om0, om1 = q_om[idx_b], q_om[idx_b + 1]
+        is_gross_to_net = (
+            ratio <= 0.42
+            and (
+                (ni0 is not None and ni1 is not None and ni0 > 0 and ni1 >= 0.65 * ni0)
+                or (om0 is not None and om1 is not None and om0 > 0 and om1 >= om0 * 2.0)
+            )
+        )
+        is_net_to_gross = (
+            ratio >= 2.80
+            and (
+                (ni0 is not None and ni1 is not None and ni0 > 0 and 0.55 * ni0 <= ni1 <= 1.65 * ni0)
+                and (om0 is not None and om1 is not None and om1 > 0 and om0 >= om1 * 2.1)
+            )
+        )
+        if is_gross_to_net or is_net_to_gross:
+            rev_break_idx = idx_b + 1
+            excluded_yrs = ", ".join(q_years[:rev_break_idx])
+            rev_reclass_note = f"{excluded_yrs} exclu(s) du CA (reclassement comptable brut/net)"
+            for j_ex in range(rev_break_idx):
+                q_rev_m[j_ex] = None
+            break
+
     # Helpers Perf / CAGR / Moyennes 5A
     def calc_pc(arr):
         pos = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
@@ -2429,6 +2462,7 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         "fcf_perf": fcf_perf, "fcf_cagr": fcf_cagr,
         "shares_perf": sh_perf, "shares_cagr": sh_cagr,
         "emp_perf": emp_perf, "emp_cagr": emp_cagr,
+        "rev_reclass_note": rev_reclass_note,
         "key_metrics": key_metrics,
     }
 
@@ -3646,7 +3680,7 @@ def build_deep_valuation_payload(
 
 
 # ============================================================================
-# CENTRE DE GESTION DES NEWS v4.10
+# CENTRE DE GESTION DES NEWS v4.11
 # - Recommandations analystes multi-sources (fenêtre stricte 90 jours / 3 mois : Yahoo + Finnhub + FMP + RSS FR/EN structuré)
 # - Résultats / Earnings & Transcripts récents uniquement (trimestriels année en cours + annuel N-1/N, zéro 2020/2021)
 # - Nouvel onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes, SEC 8-K 7.01)
@@ -3728,6 +3762,19 @@ KNOWN_ANALYST_FIRMS_DISPLAY = [
 ]
 
 NEWS_CAT_RULES = [
+    ("Recommandations", [
+        "upgrade", "downgrade", "price target", "objectif de cours", "recommandation",
+        "cuts rating", "cut rating", "cuts stock rating", "lowers rating", "slashes rating",
+        "raises rating", "boosts rating", "hikes rating", "persiste à l'achat", "reste à l'achat",
+        "maintient à l'achat", "confirme à l'achat", "overweight", "underweight", "outperform",
+        "underperform", "buy rating", "sell rating", "surpondérer", "sous-pondérer",
+        "relevé à achat", "dégradé à vendre", "relève son objectif", "abaisse son objectif",
+        "maintient son opinion", "réitère", "initie le suivi", "initiates coverage",
+        "raises target", "cuts target", "lowers target", "trims target", "maintains buy", "reiterates buy",
+        "goldman sachs", "morgan stanley", "jpmorgan", "jp morgan", "ubs ", "jefferies", "bernstein",
+        "oddo", "kepler", "exane", "morningstar", "barclays", "citigroup", "bank of america",
+        "portzamparc", "gilbert dupont", "tp icap", "stifel", "berenberg", "wedbush", "bmo "
+    ]),
     ("FDA / Réglem.", [
         "fda", "ema ", "phase 3", "phase iii", "phase 2", "clinical trial", "essai clinique",
         "approval", "approved", "homologation", "brevet", "patent", "antitrust", "regulator",
@@ -3738,17 +3785,7 @@ NEWS_CAT_RULES = [
         "contract", "contrat", "order", "commande", "backlog", "carnet", "deal", "partenariat",
         "partnership", "wins ", "remporte", "signe ", "signed ", "agreement", "accord",
         "awarded", "selected by", "lost customer", "perte client", "client clé", "walmart",
-        "pentagon", "nato", "otan", "hyperscaler", "supply agreement"
-    ]),
-    ("Recommandations", [
-        "upgrade", "downgrade", "price target", "objectif de cours", "recommandation",
-        "overweight", "underweight", "outperform", "underperform", "buy rating", "sell rating",
-        "surpondérer", "sous-pondérer", "relevé à achat", "dégradé à vendre", "relève son objectif",
-        "abaisse son objectif", "maintient son opinion", "réitère", "initie le suivi", "initiates coverage",
-        "raises target", "cuts target", "lowers target", "maintains buy", "reiterates buy",
-        "goldman sachs", "morgan stanley", "jpmorgan", "ubs ", "jefferies", "bernstein",
-        "oddo", "kepler", "exane", "morningstar", "barclays", "citigroup", "bank of america",
-        "portzamparc", "gilbert dupont", "tp icap", "stifel", "berenberg", "wedbush"
+        "pentagon", "nato", "otan", "hyperscaler", "supply agreement", "multi-year", "pluriannuel"
     ]),
     ("Communication", [
         "investor day", "capital markets day", "journée investisseurs", "fireside chat",
@@ -3761,7 +3798,7 @@ NEWS_CAT_RULES = [
         "earnings", "résultats", "chiffre d'affaires", "revenue", "guidance", "outlook",
         "prévisions", "objectifs", "profit warning", "avertissement", "q1 ", "q2 ", "q3 ", "q4 ",
         "s1 ", "s2 ", "fy2", "eps", "bnpa", "margin", "marge", "ebitda", "beats ", "misses ",
-        "dépasse", "déçoit", "quarterly", "trimestriel", "annual results", "comptes annuels"
+        "dépasse", "déçoit", "quarterly", "trimestriel", "annual results", "comptes annuels", "update"
     ]),
     ("M&A & Stratégie", [
         "acquisition", "acquire", "rachat de", "rachete", "rachète", "merger", "fusion",
@@ -3778,18 +3815,93 @@ NEWS_CAT_RULES = [
 ]
 
 NEWS_POS_PATTERNS = [
-    (6.5, ["fda approval", "fda approves", "approved by fda", "approbation fda", "mega contract", "contrat majeur", "contrat record", "raises guidance", "relève ses objectifs", "relève sa guidance", "record backlog", "carnet record", "breakthrough"]),
-    (4.5, ["beats estimates", "beats expectations", "tops estimates", "dépasse les attentes", "meilleur qu'attendu", "strong growth", "forte croissance", "surge in orders", "wins contract", "wins major", "remporte un contrat", "remporte le contrat", "major contract", "major partnership", "partenariat stratégique", "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende", "upgraded to buy", "recommandation à l'achat", "relevé à achat"]),
-    (2.8, ["upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif", "outperform", "overweight", "surperformance", "expands", "expansion", "record revenue", "chiffre d'affaires record", "accelerates", "accélère", "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "launch", "lancement", "positive trial", "résultats positifs", "new product", "nouveau produit", "roadmap", "feuille de route", "long-term target", "objectifs moyen terme"]),
-    (1.2, ["rises", "gains", "jumps", "surges", "rallies", "progresse", "grimpe", "rebondit", "solide", "solid", "resilient", "résilient", "bullish", "optimiste", "momentum", "strong demand", "forte demande", "innovation", "ai demand", "demande ia", "margin expansion"]),
+    (6.5, [
+        "fda approval", "fda approves", "approved by fda", "approbation fda", "mega contract",
+        "contrat majeur", "contrat record", "raises guidance", "raises outlook", "relève ses objectifs",
+        "relève sa guidance", "record backlog", "carnet record", "breakthrough", "transformative",
+        "transformatrice", "game-changer", "blockbuster"
+    ]),
+    (4.5, [
+        "beats estimates", "beats expectations", "tops estimates", "dépasse les attentes",
+        "meilleur qu'attendu", "strong growth", "forte croissance", "surge in orders", "wins contract",
+        "wins major", "remporte un contrat", "remporte le contrat", "major contract", "major partnership",
+        "partenariat stratégique", "strategic partnership", "multi-year deal", "contrat pluriannuel",
+        "share buyback", "rachat d'actions", "dividend hike", "hausse du dividende",
+        "upgraded to buy", "recommandation à l'achat", "relevé à achat", "hyperscaler"
+    ]),
+    (2.8, [
+        "upgrade", "raises target", "target raised", "objectif relevé", "relève son objectif",
+        "raises rating", "boosts target", "hikes target", "outperform", "overweight", "surperformance",
+        "expands", "expansion", "record revenue", "chiffre d'affaires record", "accelerates", "accélère",
+        "profit jumps", "bénéfice en hausse", "new deal", "nouvel accord", "launch", "lancement",
+        "unveils", "dévoile", "positive trial", "résultats positifs", "new product", "nouveau produit",
+        "roadmap", "feuille de route", "long-term target", "objectifs moyen terme", "plan stratégique",
+        "strategic plan", "ai platform", "new platform", "acquires", "acquisition stratégique"
+    ]),
+    (1.4, [
+        "persiste à l'achat", "reste à l'achat", "maintient à l'achat", "confirme à l'achat",
+        "rises", "rise", "gains", "gain", "jumps", "jump", "surges", "surge", "soars", "soar",
+        "rallies", "rally", "rebounds", "rebound", "climbs", "progresse", "grimpe", "rebondit",
+        "solide", "solid", "resilient", "résilient", "bullish", "optimiste", "momentum",
+        "strong demand", "forte demande", "innovation", "ai demand", "demande ia", "margin expansion",
+        "growth", "croissance", "investment", "investissements", "prioritises investment", "prioritizes investment"
+    ]),
 ]
 
 NEWS_NEG_PATTERNS = [
-    (-7.5, ["profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance", "abaisse ses objectifs", "abaisse sa guidance", "fda rejects", "complete response letter", "clinical failure", "échec clinique", "fraud", "fraude", "sec probe", "enquête sec", "lost major customer", "perte d'un client clé", "bankruptcy", "faillite", "halted trial", "essai suspendu"]),
-    (-5.0, ["misses estimates", "misses expectations", "déçoit", "inférieur aux attentes", "downgraded to sell", "dégradé à vendre", "antitrust lawsuit", "poursuite antitrust", "export ban", "interdiction d'export", "major fine", "lourde amende", "ceo resigns", "démission du pdg", "dilutive offering", "augmentation de capital", "pricing pressure", "guerre des prix", "margin squeeze"]),
-    (-2.8, ["downgrade", "cuts target", "lowers target", "target cut", "objectif abaissé", "abaisse son objectif", "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit", "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements", "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints", "margin pressure", "capex surge", "hausse des coûts"]),
-    (-1.2, ["falls", "drops", "slides", "plunges", "tumbles", "recule", "chute", "baisse", "plonge", "risk", "risque", "concern", "inquiétude", "headwind", "vents contraires", "bearish", "warning", "alerte", "volatile", "delay", "retard", "cautious", "prudent", "uncertainty", "incertitude"]),
+    (-7.5, [
+        "profit warning", "avertissement sur résultats", "cuts guidance", "slashes guidance",
+        "abaisse ses objectifs", "abaisse sa guidance", "fda rejects", "complete response letter",
+        "clinical failure", "échec clinique", "fraud", "fraude", "sec probe", "enquête sec",
+        "lost major customer", "perte d'un client clé", "bankruptcy", "faillite", "halted trial", "essai suspendu"
+    ]),
+    (-5.0, [
+        "misses estimates", "misses expectations", "déçoit", "inférieur aux attentes",
+        "downgraded to sell", "dégradé à vendre", "antitrust lawsuit", "poursuite antitrust",
+        "export ban", "interdiction d'export", "major fine", "lourde amende", "ceo resigns",
+        "démission du pdg", "dilutive offering", "augmentation de capital", "pricing pressure",
+        "guerre des prix", "margin squeeze", "chute en bourse", "plonge en bourse", "dévisse"
+    ]),
+    (-3.0, [
+        "downgrade", "cuts rating", "cut rating", "cuts stock rating", "lowers rating", "slashes rating",
+        "cuts target", "lowers target", "trims target", "target cut", "objectif abaissé", "abaisse son objectif",
+        "underperform", "underweight", "sous-performance", "investigation", "enquête", "lawsuit",
+        "procès", "litige", "recall", "rappel", "slowdown", "ralentissement", "layoffs", "licenciements",
+        "tariff", "tarifs douaniers", "weak demand", "demande faible", "disappoints", "disappointing",
+        "margin pressure", "margin uncertainty", "incertitude sur les marges", "capex surge", "hausse des coûts",
+        "selloff", "sell-off", "shortfall"
+    ]),
+    (-1.4, [
+        "shares fall", "stock falls", "falls", "drops", "shares drop", "stock drops", "slides",
+        "shares slide", "plunges", "tumbles", "slumps", "recule", "chute", "baisse", "plonge",
+        "repli", "risk", "risque", "concern", "inquiétude", "headwind", "vents contraires",
+        "bearish", "warning", "alerte", "volatile", "delay", "retard", "cautious", "prudent",
+        "uncertainty", "incertitude", "under pressure", "sous pression", "weakness", "faiblesse",
+        "miss", "missed", "competition", "concurrence", "cost pressure"
+    ]),
 ]
+
+CATALYST_PATTERNS = (
+    "fda approval", "fda approves", "approbation fda", "phase 3", "phase iii", "breakthrough",
+    "mega contract", "contrat majeur", "contrat record", "major contract", "wins contract", "wins major",
+    "remporte un contrat", "remporte le contrat", "record backlog", "carnet record", "multi-year", "pluriannuel",
+    "hyperscaler", "strategic partnership", "partenariat stratégique", "major partnership", "supply agreement",
+    "raises guidance", "raises outlook", "relève ses objectifs", "relève sa guidance",
+    "investor day", "capital markets day", "plan stratégique", "strategic plan", "long-term target",
+    "objectifs moyen terme", "roadmap", "feuille de route", "transformative", "transformatrice",
+    "unveils", "dévoile", "next-gen", "nouvelle génération", "new platform", "ai platform",
+    "acquisition", "acquire", "rachat de", "rachète", "merger", "fusion", "spinoff", "spin-off",
+    "share buyback", "rachat d'actions", "launch", "lancement"
+)
+
+JUNK_SEO_PATTERNS = (
+    "objectif de cours et consensus", "consensus des analystes", "cours de l'action", "cotation en direct",
+    "fiche valeur", "stock price today", "live stock price", "quote and news", "market cap history",
+    "toutes les recommandations des analystes", "les recommandations des analystes du",
+    "les avis des analystes du", "recommandations des analystes :", "analyst ratings roundup",
+    "stocks to watch", "top stocks to buy", "best stocks to buy", "why investors should",
+    "motley fool", "3 stocks", "5 stocks", "7 stocks", "10 stocks"
+)
 
 SEC_8K_ITEM_META = {
     "1.01": ("Accord matériel important (8-K)", "Contrats & Carnet", 3.5),
@@ -3800,9 +3912,68 @@ SEC_8K_ITEM_META = {
     "2.06": ("Dépréciation d'actifs matérielle (8-K)", "Résultats & Guidance", -4.5),
     "4.02": ("Retraitement comptable — alerte (8-K)", "Gouvernance", -8.0),
     "5.02": ("Changement de dirigeant / administrateur (8-K)", "Gouvernance", -1.5),
-    "7.01": ("Présentation & Communication investisseurs (SEC 8-K Reg FD)", "Communication", 0.5),
+    "7.01": ("Présentation & Communication investisseurs (SEC 8-K Reg FD)", "Communication", 0.8),
     "8.01": ("Événement corporatif significatif (8-K)", "M&A & Stratégie", 1.0),
 }
+
+
+def _is_relevant_to_stock(title, summary, name, ysym=""):
+    """Vérifie strictement que l'article porte bien sur la valeur (élimine les hors-sujets Google News RSS)."""
+    txt = f"{title or ''} {summary or ''}".lower()
+    if not txt.strip():
+        return False
+    clean_n = re.sub(r"\s*\([^)]*\)", "", str(name or "")).strip().lower()
+    # Retirer les suffixes juridiques génériques
+    generic = {"corp", "corporation", "inc", "ltd", "limited", "plc", "sa", "s.a.", "se", "nv", "n.v.", "ag", "group", "holdings", "holding", "company", "co", "technologies", "technology", "international", "therapeutics", "financial", "energy", "materials", "properties", "brands", "outdoor", "systems", "environnement", "cement", "foods", "mines", "mining", "gold", "metals", "medicines", "biologics", "biotech", "pharma", "pharmaceuticals", "semiconductor", "semiconductors", "aerospace", "defense", "royalties", "shipbuilding", "sistemas", "gourmet", "retailing", "superconductor", "resources", "internet", "platforms", "networks", "software", "solutions", "industries"}
+    tokens = [w for w in re.split(r"[^a-z0-9àâäéèêëïîôöùûüç]+", clean_n) if len(w) >= 3 and w not in generic]
+    if clean_n and len(clean_n) >= 3 and clean_n in txt:
+        return True
+    if tokens:
+        # Le mot-clé principal de la marque (ex: "adyen", "nvidia", "wolters", "essilorluxottica") doit être présent
+        primary = tokens[0]
+        if len(primary) >= 4 and primary in txt:
+            return True
+        if len(tokens) >= 2 and all(t in txt for t in tokens[:2]):
+            return True
+        if len(primary) == 3 and re.search(rf"\b{re.escape(primary)}\b", txt):
+            return True
+    base_sym = (ysym or "").split(".")[0].strip().lower()
+    if base_sym and len(base_sym) >= 2 and not base_sym.isdigit():
+        if re.search(rf"\b{re.escape(base_sym)}\b", txt):
+            return True
+    return False
+
+
+def _is_junk_or_roundup(title, summary=""):
+    """Élimine les pages SEO statiques (consensus/cotation) et les revues multi-valeurs sans avis propre."""
+    t_low = str(title or "").strip().lower()
+    full = f"{t_low} {str(summary or '').lower()}"
+    if any(k in full for k in JUNK_SEO_PATTERNS):
+        return True
+    # Titre SEO du type "Adyen N.V.: Objectif de Cours ... | NL0012969182 | Zonebourse"
+    if re.search(r"\b[a-z]{2}[0-9a-z]{9}[0-9]\b", t_low) and "|" in t_low:
+        return True
+    # Revue multi-valeurs énumérant >= 4 sociétés séparées par des virgules dans le titre
+    if t_low.count(",") >= 4 and any(k in t_low for k in ("recommandation", "analyste", "actions", "valeurs", "stocks", "movers", "picks")):
+        return True
+    return False
+
+
+def _is_catalyst_news(title, summary="", category="", score=0.0, item_type=""):
+    """Détermine si la news est un catalyseur stratégique & transformateur portant une attente élevée."""
+    sc = float(score or 0.0)
+    if sc < 2.0:
+        return False
+    if category in ("Contrats & Carnet", "FDA / Réglem.", "M&A & Stratégie"):
+        return True
+    txt = f"{title or ''} {summary or ''}".lower()
+    if any(k in txt for k in CATALYST_PATTERNS):
+        return True
+    if category == "Communication" and sc >= 2.2:
+        return True
+    if item_type in ("earnings", "earnings_transcript") and sc >= 3.5:
+        return True
+    return False
 
 
 def _stmt_val(df, col, candidates):
@@ -3958,15 +4129,21 @@ def _parse_analyst_rec_from_article(title, summary, source, url, dt_iso, name, c
     full_txt = f"{title or ''} {summary or ''}"
     low = full_txt.lower()
 
+    if _is_junk_or_roundup(title, summary):
+        return None
+
     # Vérifie que l'article concerne réellement une recommandation / un objectif de cours
     rec_triggers = (
         "price target", "objectif de cours", "objectif relevé", "objectif abaissé", "relève son objectif",
         "abaisse son objectif", "ajuste son objectif", "vise désormais", "recommandation", "upgrade", "downgrade",
+        "cuts rating", "cut rating", "cuts stock rating", "lowers rating", "slashes rating", "raises rating",
         "initiates coverage", "initie le suivi", "maintains ", "reiterates ", "maintient ", "réitère ",
-        "relevé à ", "dégradé à ", "passe à l'achat", "à l'achat", "surperformance", "surpondérer",
-        "outperform", "overweight", "underperform", "underweight", "buy rating", "sell rating", "pt raised", "pt lowered"
+        "persiste à l'achat", "reste à l'achat", "relevé à ", "dégradé à ", "passe à l'achat", "à l'achat",
+        "surperformance", "surpondérer", "outperform", "overweight", "underperform", "underweight",
+        "buy rating", "sell rating", "pt raised", "pt lowered", "trims target", "cuts target", "raises target"
     )
-    if not any(k in low for k in rec_triggers):
+    has_rating_regex = bool(re.search(r"(?:cuts?|lowers?|slashes?|raises?|hikes?|boosts?)\s+[a-z0-9&'.-]+(?:\s+stock)?\s+rating", low))
+    if not has_rating_regex and not any(k in low for k in rec_triggers):
         return None
 
     # 1. Maison d'analyse
@@ -3980,13 +4157,13 @@ def _parse_analyst_rec_from_article(title, summary, source, url, dt_iso, name, c
 
     # 2. Action
     act_raw = "rev"
-    if any(k in low for k in ("upgrade", "relève sa recommandation", "relevé à ", "passe à l'achat", "passe à surperformance", "rehausse sa recommandation")):
+    if any(k in low for k in ("upgrade", "raises rating", "boosts rating", "hikes rating", "relève sa recommandation", "relevé à ", "passe à l'achat", "passe à surperformance", "rehausse sa recommandation")):
         act_raw = "up"
-    elif any(k in low for k in ("downgrade", "dégrade", "abaisse sa recommandation", "passe à vendre", "passe à neutre", "passe à conserver")):
+    elif any(k in low for k in ("downgrade", "cuts rating", "cut rating", "cuts stock rating", "lowers rating", "slashes rating", "dégrade", "abaisse sa recommandation", "passe à vendre", "passe à neutre", "passe à conserver")) or re.search(r"cuts\s+\w+(?:\s+\w+)?\s+rating", low):
         act_raw = "down"
     elif any(k in low for k in ("initiates", "initiate coverage", "initie le suivi", "entame le suivi", "démarre le suivi")):
         act_raw = "init"
-    elif any(k in low for k in ("maintains", "reiterates", "maintient", "réitère", "confirme son opinion", "confirme son conseil", "reste à ")):
+    elif any(k in low for k in ("maintains", "reiterates", "maintient", "réitère", "persiste à", "confirme son opinion", "confirme son conseil", "reste à ")):
         act_raw = "reit"
 
     # 3. Opinion (ToGrade)
@@ -4043,9 +4220,17 @@ def _parse_analyst_rec_from_article(title, summary, source, url, dt_iso, name, c
         if any(k in low for k in ("raises price target", "raises target", "target raised", "pt raised", "relève son objectif", "objectif relevé", "rehausse son objectif", "porte son objectif")):
             sc = _snap_01(sc + 0.50, -4.50, 4.50)
             rationale += " • Objectif relevé (+0.50)"
-        elif any(k in low for k in ("lowers price target", "cuts target", "target cut", "pt lowered", "abaisse son objectif", "objectif abaissé", "réduit son objectif")):
+        elif any(k in low for k in ("lowers price target", "cuts target", "trims target", "target cut", "pt lowered", "abaisse son objectif", "objectif abaissé", "réduit son objectif")):
             sc = _snap_01(sc - 0.50, -4.50, 4.50)
             rationale += " • Objectif abaissé (-0.50)"
+    if any(k in low for k in ("margin uncertainty", "margin pressure", "shares fall", "stock falls", "chute en bourse")):
+        sc = _snap_01(sc - 0.80, -4.50, 4.50)
+        rationale += " • Contexte marges/réaction marché négatif (-0.80)"
+    elif any(k in low for k in ("shares jump", "shares surge", "strong growth", "raises guidance")):
+        sc = _snap_01(sc + 0.60, -4.50, 4.50)
+        rationale += " • Contexte opérationnel porteur (+0.60)"
+    if abs(sc) < 0.25:
+        return None
 
     curr = currency or "USD"
     bullets = [
@@ -4323,6 +4508,8 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
         for raw_r in rss_recs:
             dt_iso = str(raw_r.get("date") or "")[:10]
             if not dt_iso or dt_iso < cutoff_iso:
+                continue
+            if not _is_relevant_to_stock(raw_r.get("title", ""), raw_r.get("summary", ""), name, ysym):
                 continue
             parsed = _parse_analyst_rec_from_article(
                 raw_r.get("title", ""), raw_r.get("summary", ""),
@@ -4810,10 +4997,14 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
         dt_t = str(tr.get("date") or "")[:10]
         if dt_t < q_cutoff_iso or tr.get("url") in used_ref_urls:
             continue
+        if not _is_relevant_to_stock(tr.get("title", ""), tr.get("summary", ""), name, ysym) or _is_junk_or_roundup(tr.get("title", ""), tr.get("summary", "")):
+            continue
         t_low = str(tr.get("title") or "").lower()
-        if not any(k in t_low for k in ("transcript", "earnings call", "conférence résultats", "résultats t1", "résultats t2", "résultats t3", "résultats t4", "résultats annuels", "q1 202", "q2 202", "q3 202", "q4 202")):
+        if not any(k in t_low for k in ("transcript", "earnings call", "conférence résultats", "résultats t1", "résultats t2", "résultats t3", "résultats t4", "résultats annuels", "q1 202", "q2 202", "q3 202", "q4 202", "update")):
             continue
         _, sc_t, rat_t = _classify_and_score_news_rule(tr.get("title", ""), tr.get("summary", ""), hint_cat="Résultats & Guidance")
+        if abs(sc_t) < 0.25:
+            continue
         pros_t, cons_t = _extract_pros_cons_from_text(tr.get("title", ""), tr.get("summary", ""), "Résultats & Guidance", sc_t)
         slug = re.sub(r"[^a-z0-9]", "", tr.get("title", "").lower())[:28]
         items.append({
@@ -4864,6 +5055,9 @@ def _fetch_communication_events(name, ysym, sec_8k_items=None, max_items=6):
             continue
         title = str(it.get("title") or "").strip()
         summary = str(it.get("summary") or "").strip()
+        if it.get("source") != "SEC 8-K":
+            if not _is_relevant_to_stock(title, summary, name, ysym) or _is_junk_or_roundup(title, summary):
+                continue
         low = f"{title} {summary}".lower()
         # Filtre anti-bruit : garde uniquement vraies conférences, CMD, Investor Days, Keynotes, présentations, AG, SEC 7.01
         comm_kws = (
@@ -4882,6 +5076,13 @@ def _fetch_communication_events(name, ysym, sec_8k_items=None, max_items=6):
         seen_toks.append(toks)
 
         _, sc, rationale = _classify_and_score_news_rule(title, summary, hint_cat="Communication", hint_score=it.get("hint_score"))
+        if abs(sc) < 0.25:
+            # Une vraie conférence Investor Day / CMD / Keynote pertinente pour l'entreprise porte une visibilité stratégique minimale
+            if any(k in low for k in ("investor day", "capital markets day", "plan stratégique", "strategic plan", "keynote", "reg fd")):
+                sc = 0.80
+                rationale = "Prise de parole stratégique investisseurs (visibilité feuille de route +0,80)"
+            else:
+                continue
         pros, cons = _extract_pros_cons_from_text(title, summary, "Communication", sc)
 
         # Détecte le type d'événement pour un badge clair
@@ -4953,6 +5154,23 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
             if hits:
                 neg_s = min(neg_s, pts) - min(1.5, (len(hits) - 1) * 0.6)
                 matched_neg.extend(hits[:2])
+        # Patterns regex complémentaires (ex: "BMO cuts Adyen stock rating")
+        if re.search(r"cuts?\s+[a-z0-9&'.-]+(?:\s+stock)?\s+rating", txt):
+            neg_s = min(neg_s, -3.0)
+            matched_neg.append("rating cut")
+            cat = "Recommandations"
+        elif re.search(r"(?:raises?|hikes?|boosts?)\s+[a-z0-9&'.-]+(?:\s+stock)?\s+rating", txt):
+            pos_s = max(pos_s, 3.0)
+            matched_pos.append("rating raised")
+            cat = "Recommandations"
+        if any(k in txt for k in ("prioritises investment", "prioritizes investment", "ramps up investment", "heavy investment", "accélère ses investissements")):
+            # Cycle d'investissement : positif long terme (+0.8) ou légère vigilance marges court terme (-0.6 si "margin" ou "cost" cité)
+            if any(w in txt for w in ("margin", "cost", "profit", "uncertainty", "marge", "coût")):
+                neg_s = min(neg_s, -0.8)
+                matched_neg.append("investissements / pression marges CT")
+            elif pos_s == 0 and neg_s == 0:
+                pos_s = 0.6
+                matched_pos.append("investissements croissance")
         raw = pos_s + neg_s
         mult = 1.0
         if cat in ("Résultats & Guidance", "Contrats & Carnet", "FDA / Réglem."):
@@ -5273,7 +5491,7 @@ def _enrich_news_with_gemini_flash(name, items):
 
 
 def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price_now=None):
-    """Centre de gestion des news v4.10 : Barème strict 0,10 pt • Recommandations (90j) + Earnings récents (année en cours/N-1) + Communication (conférences) + Presse."""
+    """Centre de gestion des news v4.11 : Zéro 0,00 • Filtre pertinence strict • Catalyseurs stratégiques + Critiques + Recos + Résultats + Communication."""
     # 1. Sources presse récente (90 jours) & SEC 8-K
     media_raw = []
     media_raw.extend(_fetch_yahoo_news(tk, max_items=6))
@@ -5300,6 +5518,9 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     deduped_media = []
     existing_special_toks = [_title_tokens(x["title"]) for x in (rec_items + earn_items + comm_items)]
     for it in all_raw:
+        if it.get("source") != "SEC 8-K":
+            if not _is_relevant_to_stock(it.get("title", ""), it.get("summary", ""), name, ysym) or _is_junk_or_roundup(it.get("title", ""), it.get("summary", "")):
+                continue
         toks = _title_tokens(it.get("title", ""))
         if not toks:
             continue
@@ -5331,6 +5552,9 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             it.get("title", ""), it.get("summary", ""),
             hint_cat=it.get("hint_cat"), hint_score=it.get("hint_score")
         )
+        # Politique stricte Zéro 0,00 : toute dépêche presse sans signal directionnel exploitable est écartée
+        if it.get("source") != "SEC 8-K" and abs(score) < 0.25:
+            continue
         slug = re.sub(r"[^a-z0-9]", "", (it.get("title", "").lower()))[:28]
         item_id = f"{it_date}_{slug}"
         summ = it.get("summary") or ""
@@ -5360,15 +5584,26 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     for it in deduped_media:
         it.pop("_toks", None)
 
-    # Fusion ordonnée (jusqu'à 30 éléments répartis proprement entre les onglets)
-    combined = earn_items[:6] + rec_items[:12] + comm_items[:6] + deduped_media[:10]
+    # Fusion ordonnée + tag is_catalyst + filtre ultime anti-0,00
+    raw_combined = earn_items[:6] + rec_items[:12] + comm_items[:6] + deduped_media[:12]
+    combined = []
+    for it in raw_combined:
+        sc_f = _snap_01(float(it.get("score") or 0.0), -10.0, 10.0)
+        if abs(sc_f) < 0.20:
+            if it.get("item_type") == "earnings":
+                sc_f = 0.20
+            else:
+                continue
+        it["score"] = sc_f
+        it["is_catalyst"] = _is_catalyst_news(it.get("title", ""), it.get("summary", ""), it.get("category", ""), sc_f, it.get("item_type", ""))
+        combined.append(it)
     combined.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
 
     now_dt = datetime.now(timezone.utc)
     weighted_sum = 0.0
     weight_total = 0.0
     pos_c = neu_c = neg_c = 0
-    rec_c = earn_c = comm_c = 0
+    rec_c = earn_c = comm_c = cat_c = crit_c = 0
     sources_used = []
 
     for it in combined:
@@ -5396,6 +5631,10 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             earn_c += 1
         if it["category"] == "Communication":
             comm_c += 1
+        if it.get("is_catalyst"):
+            cat_c += 1
+        if abs(sc) >= 3.5:
+            crit_c += 1
         if it["source"] not in sources_used and len(sources_used) < 6:
             sources_used.append(it["source"])
 
@@ -5406,7 +5645,7 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
     return {
         "avg_score": avg_score,
         "score_10": score_10,
-        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "comm": comm_c, "total": len(combined)},
+        "counts": {"pos": pos_c, "neu": neu_c, "neg": neg_c, "rec": rec_c, "earnings": earn_c, "comm": comm_c, "catalysts": cat_c, "crit": crit_c, "total": len(combined)},
         "sources": sources_used,
         "ai_mode": any(x.get("ai_scored") for x in combined),
         "top_catalyst": {"title": top_cat["title"], "score": top_cat["score"], "date": top_cat["date"], "category": top_cat["category"]} if top_cat else None,
