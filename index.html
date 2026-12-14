@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.4 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.5 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -638,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.4</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.5</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -974,6 +974,7 @@ let marketCache = { updated_label: "Données embarquées", source: "Local", stoc
 let currentTab = "portefeuille";
 let portFilter = "ALL";
 let portSearch = "";
+let portSort = "valEur";
 let wlSubTab = "wl1";
 let wlSearch = "";
 let wlSort = "pertinence";
@@ -1011,6 +1012,8 @@ let activeFvViewMode = "chart";
 let activeFvDraft = null;
 let activeFvFullscreen = false;
 let activeFvFsShowSide = true;
+let activeFvChartRef = null;
+let activeFvMetaRef = null;
 let activeQuantInfo = null;
 let activeQuantExpand = null;
 let activeBbStacked = true;
@@ -1352,14 +1355,13 @@ function computePortfolioMetrics() {
     const pnlPct = p.pru > 0 ? (p.price - p.pru) / p.pru : 0;
     const upside = p.price > 0 && p.consensus > 0 ? (p.consensus - p.price) / p.price : 0;
     const p52 = pos52(p);
-    const sFund = Math.round((p.fund || 7) * 4);
-    const sCons = upside >= 0.4 ? 35 : upside >= 0.25 ? 28 : upside >= 0.15 ? 20 : upside >= 0.05 ? 12 : upside >= 0 ? 5 : 0;
-    const s52 = p52 <= 0.25 ? 25 : p52 <= 0.45 ? 18 : p52 <= 0.7 ? 10 : 3;
-    const scorePot = sFund + sCons + s52;
+    const sc = getUnifiedStockScores(p);
+    const scoreQual = sc.qualScore;
+    const scorePot = sc.potScore;
     totalVal += valEur;
     totalCost += costEur;
     totalWeightedUpside += valEur * upside;
-    return { ...p, valEur, costEur, pnlEur, pnlPct, upside, p52, scorePot };
+    return { ...p, valEur, costEur, pnlEur, pnlPct, upside, p52, scoreQual, scorePot, zScore: sc.zScore };
   });
   rows.forEach(r => r.weight = totalVal > 0 ? r.valEur / totalVal : 0);
 
@@ -1440,9 +1442,8 @@ function computeWlMetrics(list, pm) {
     const pert = w.price > 0 ? opp + eq : 0;
     const verdict = pert >= 75 ? "⭐ PRIORITAIRE" : pert >= 60 ? "✅ PERTINENT" : pert >= 45 ? "🟠 À SURVEILLER" : "⚪ FAIBLE";
     const promoteReady = (status === "🟢 ACHAT" || w.news === "🔥 Catalyseur fort" || pert >= 75);
-    const md = (marketCache.stocks || {})[w.ticker];
-    const zScore = md && md.reg_5y ? md.reg_5y.z_score : null;
-    return { ...w, p52, potFv, distBuy, status, opp, eq, pert, verdict, promoteReady, zScore };
+    const sc = w.price > 0 ? getUnifiedStockScores(w) : { qualScore: null, potScore: null, zScore: null };
+    return { ...w, p52, potFv, distBuy, status, opp, eq, pert, verdict, promoteReady, zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore };
   });
 }
 
@@ -1476,9 +1477,46 @@ function zScorePill(z) {
   return `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded ${cls}">Z ${z > 0 ? "+" : ""}${z.toFixed(1)}σ</span>`;
 }
 
+function scorePill(label, score) {
+  if (score === null || score === undefined || !isFinite(score)) return "";
+  const cls = score >= 75
+    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+    : score >= 58
+    ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
+    : score >= 45
+    ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+    : "bg-rose-500/20 text-rose-300 border border-rose-500/30";
+  return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${cls}">${label} ${Math.round(score)}</span>`;
+}
+
+function getUnifiedStockScores(item) {
+  const analytics = getStockAnalytics(item);
+  const md = (marketCache.stocks || {})[item.ticker];
+  let reg = null;
+  if (md && md.reg_5y && md.reg_5y.z_score !== undefined && md.reg_5y.z_score !== null) {
+    const sig = md.reg_5y.sigma || 0.16;
+    reg = {
+      zScore: md.reg_5y.z_score,
+      r2: md.reg_5y.r2 ?? 0.75,
+      cagr: md.reg_5y.cagr ?? 0.10,
+      sigma: sig,
+      devPct: Math.exp(md.reg_5y.z_score * sig) - 1
+    };
+  } else if (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10) {
+    const start5 = getDefaultRegStartDate(analytics.reg_series.dates, "5y");
+    reg = computeHibooRegression(analytics.reg_series, start5, { withDividends: true });
+  }
+  const cons = getConsensusData(item, analytics);
+  const qual = computeQualityScore(item, analytics, reg);
+  const pot = computePotentialScore(item, analytics, reg, cons);
+  const zScore = reg && isFinite(reg.zScore) ? reg.zScore : null;
+  return { qualScore: qual.score, potScore: pot.score, zScore, qual, pot };
+}
+
 function destroyCharts() {
   activeCharts.forEach(c => { try { c.destroy(); } catch (e) {} });
   activeCharts = [];
+  activeFvChartRef = null;
 }
 
 function switchTab(tab) {
@@ -1893,7 +1931,11 @@ function renderPortefeuille(el, pm) {
       return r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || r.sector.toLowerCase().includes(q);
     }
     return true;
-  }).sort((a, b) => b.valEur - a.valEur);
+  });
+  if (portSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? 0) - (a.scoreQual ?? 0));
+  else if (portSort === "pot") filtered.sort((a, b) => (b.scorePot ?? 0) - (a.scorePot ?? 0));
+  else if (portSort === "pnl") filtered.sort((a, b) => b.pnlPct - a.pnlPct);
+  else filtered.sort((a, b) => b.valEur - a.valEur);
 
   el.innerHTML = `
     <section class="hero-card p-4 space-y-3 shadow-lg">
@@ -1917,7 +1959,15 @@ function renderPortefeuille(el, pm) {
     </section>
 
     <div class="space-y-2.5">
-      <input value="${portSearch}" oninput="portSearch=this.value;render()" placeholder="🔍 Filtrer mes positions..." class="w-full px-3.5 py-2.5 text-sm" />
+      <div class="flex gap-2">
+        <input value="${portSearch}" oninput="portSearch=this.value;render()" placeholder="🔍 Filtrer mes positions..." class="flex-1 px-3.5 py-2.5 text-sm" />
+        <select onchange="portSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
+          <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
+          <option value="qual" ${portSort==='qual'?'selected':''}>Tri: Qualité</option>
+          <option value="pot" ${portSort==='pot'?'selected':''}>Tri: Potentiel</option>
+          <option value="pnl" ${portSort==='pnl'?'selected':''}>Tri: P&amp;L %</option>
+        </select>
+      </div>
       <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-1">
         ${filters.map(f => `<button onclick="portFilter='${f}';render()" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition ${portFilter===f ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${f === "ALL" ? "Tous (" + pm.rows.length + ")" : f.replace("CTO (Trade Republic)","CTO TR")}</button>`).join("")}
       </div>
@@ -1951,8 +2001,9 @@ function renderPortefeuille(el, pm) {
             <div class="flex items-center justify-between gap-2 pt-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}">${r.status}</span>
-                ${zScorePill(z)}
-                <span class="text-[10px] text-slate-400">Pot. <b class="text-slate-200">${r.scorePot}/100</b></span>
+                ${scorePill("Qual.", r.scoreQual)}
+                ${scorePill("Pot.", r.scorePot)}
+                ${zScorePill(r.zScore ?? z)}
               </div>
               <div class="text-[11px] text-slate-400 shrink-0">${fmtNum(r.price)} ${r.currency} • <b class="text-emerald-300">${fmtPct(r.upside)}</b></div>
             </div>
@@ -1980,6 +2031,8 @@ function renderWatchlists(el, wl1m, wl2m) {
     return w.name.toLowerCase().includes(q) || w.ticker.toLowerCase().includes(q) || w.sector.toLowerCase().includes(q);
   });
   if (wlSort === "pertinence") filtered.sort((a, b) => b.pert - a.pert);
+  else if (wlSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? -1) - (a.scoreQual ?? -1));
+  else if (wlSort === "pot") filtered.sort((a, b) => (b.scorePot ?? -1) - (a.scorePot ?? -1));
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
   else if (wlSort === "upside") filtered.sort((a, b) => b.potFv - a.potFv);
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
@@ -1993,6 +2046,8 @@ function renderWatchlists(el, wl1m, wl2m) {
       <input value="${wlSearch}" oninput="wlSearch=this.value;render()" placeholder="🔍 Filtrer dans cette watchlist..." class="flex-1 px-3 py-2 text-sm" />
       <select onchange="wlSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
         <option value="pertinence" ${wlSort==='pertinence'?'selected':''}>Tri: Pertinence</option>
+        <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité</option>
+        <option value="pot" ${wlSort==='pot'?'selected':''}>Tri: Potentiel</option>
         <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
         <option value="upside" ${wlSort==='upside'?'selected':''}>Tri: Potentiel FV</option>
         <option value="zscore" ${wlSort==='zscore'?'selected':''}>Tri: Z-Score</option>
@@ -2024,6 +2079,8 @@ function renderWatchlists(el, wl1m, wl2m) {
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span>
+                ${scorePill("Qual.", w.scoreQual)}
+                ${scorePill("Pot.", w.scorePot)}
                 ${zScorePill(w.zScore)}
                 <span class="text-[11px] text-slate-300">${w.price > 0 ? fmtNum(w.price) + " " + w.currency : "Non coté"}</span>
               </div>
@@ -2120,6 +2177,25 @@ function renderAnalyse(el, pm) {
 // ============================================================================
 // TAB 5: CAP 100k€
 // ============================================================================
+function onObjSliderLive(kind, val) {
+  if (kind === "dca") {
+    state.monthlyDca = val;
+    const el = document.getElementById("objDcaLbl");
+    if (el) el.textContent = val + " €/mois";
+  } else {
+    state.targetCapital = val;
+    const el = document.getElementById("objTargetLbl");
+    if (el) el.textContent = fmtEur(val);
+    const tl = document.getElementById("objCapTitle");
+    if (tl) tl.textContent = "Cap vers " + fmtEur(val);
+  }
+  const pm = computePortfolioMetrics();
+  const prog = Math.min(1, pm.totalVal / state.targetCapital);
+  const hor = nperYears(pm.estCagr, state.monthlyDca, pm.totalVal, state.targetCapital);
+  const ht = document.getElementById("objHorizonTitle");
+  if (ht) ht.textContent = `${fmtPct(prog, false)} atteint • ~${hor.toFixed(1).replace(".",",")} ans`;
+}
+
 function renderObjectif(el, pm, wl1m, wl2m) {
   const target = state.targetCapital, dca = state.monthlyDca;
   const progress = Math.min(1, pm.totalVal / target);
@@ -2143,8 +2219,8 @@ function renderObjectif(el, pm, wl1m, wl2m) {
     <section class="hero-card p-4 space-y-3">
       <div class="flex items-center justify-between">
         <div>
-          <div class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Cap vers ${fmtEur(target)}</div>
-          <div class="text-2xl font-extrabold text-white mt-0.5">${fmtPct(progress, false)} atteint • ~${horizon.toFixed(1).replace(".",",")} ans</div>
+          <div id="objCapTitle" class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Cap vers ${fmtEur(target)}</div>
+          <div id="objHorizonTitle" class="text-2xl font-extrabold text-white mt-0.5">${fmtPct(progress, false)} atteint • ~${horizon.toFixed(1).replace(".",",")} ans</div>
         </div>
         <div class="px-3 py-1.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-center">
           <div class="text-[10px] text-emerald-200">Note Trajectoire</div>
@@ -2153,8 +2229,8 @@ function renderObjectif(el, pm, wl1m, wl2m) {
       </div>
       <div class="w-full h-2.5 bg-slate-900/80 rounded-full overflow-hidden"><div class="h-full bg-gradient-to-r from-teal-400 to-emerald-400 rounded-full" style="width:${Math.max(2, Math.round(progress*100))}%"></div></div>
       <div class="grid grid-cols-2 gap-3 pt-1 text-xs">
-        <div><label class="text-slate-400 flex justify-between"><span>Apport mensuel</span><b class="text-emerald-300">${dca} €/mois</b></label><input type="range" min="100" max="2000" step="50" value="${dca}" oninput="state.monthlyDca=+this.value;saveLocalState();render()" class="w-full mt-1 accent-emerald-400" /></div>
-        <div><label class="text-slate-400 flex justify-between"><span>Objectif cible</span><b class="text-sky-300">${fmtEur(target)}</b></label><input type="range" min="25000" max="250000" step="5000" value="${target}" oninput="state.targetCapital=+this.value;saveLocalState();render()" class="w-full mt-1 accent-sky-400" /></div>
+        <div><label class="text-slate-400 flex justify-between"><span>Apport mensuel</span><b id="objDcaLbl" class="text-emerald-300">${dca} €/mois</b></label><input type="range" min="100" max="2000" step="50" value="${dca}" oninput="onObjSliderLive('dca',+this.value)" onchange="saveLocalState();render()" class="w-full mt-1 accent-emerald-400" /></div>
+        <div><label class="text-slate-400 flex justify-between"><span>Objectif cible</span><b id="objTargetLbl" class="text-sky-300">${fmtEur(target)}</b></label><input type="range" min="25000" max="250000" step="5000" value="${target}" oninput="onObjSliderLive('target',+this.value)" onchange="saveLocalState();render()" class="w-full mt-1 accent-sky-400" /></div>
       </div>
     </section>
 
@@ -2207,7 +2283,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               <div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}">${r.status}</span><span class="text-xs font-bold text-white truncate">${r.name}</span></div>
               <div class="text-[11px] text-slate-400 truncate mt-0.5">${r.notes}</div>
             </div></div>
-            <div class="text-right shrink-0 text-xs"><div class="font-bold text-white">${fmtEur(r.valEur)}</div><div class="text-[10px] text-emerald-300">Pot. ${r.scorePot}/100</div></div>
+            <div class="text-right shrink-0 text-xs"><div class="font-bold text-white">${fmtEur(r.valEur)}</div><div class="text-[10px] text-sky-300">Qual. ${r.scoreQual} • <span class="text-emerald-300">Pot. ${r.scorePot}</span></div></div>
           </div>
         `).join("")}
       </div>
@@ -2458,6 +2534,7 @@ function buildPreviewAnalytics(item) {
 // BAGGR-STYLE QUANTITATIVE BAR CHARTS (REVENUS, BÉNÉFICES, FCF, MARGE FCF, ROIC, DETTE/EBITDA)
 // ============================================================================
 const QUANT_HELP_TEXTS = {
+  radar: "Profil ADN sur 6 axes (0 à 100) : Croissance (CA/EPS), Marges (Opé./FCF), Rentabilité (ROIC & spread WACC), Bilan (Dette/EBITDA), Discipline capital (SBC & rachats/dilution) et Valorisation (Z-score Hiboo, multiples & marge de sécurité).",
   key: "Synthèse des taux de croissance annualisés (CAGR 1A, 5A, 10A et prévisions analystes) du CA et de l'EPS, marges récentes et rentabilité moyenne sur 5 ans (ROE, ROIC, ROCE).",
   rev: "Évolution annuelle du chiffre d'affaires. Les barres hachurées représentent les prévisions du consensus analystes.",
   ni: "Évolution annuelle des bénéfices nets (part du groupe). Les barres hachurées correspondent aux estimations du consensus.",
@@ -2579,6 +2656,47 @@ function makeBarGradient(ctx, topColor, bottomColor) {
   g.addColorStop(0, topColor);
   g.addColorStop(1, bottomColor);
   return g;
+}
+
+function renderQuantRadarChart(canvasId, labels, values, name) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !labels || !labels.length) return;
+  activeCharts.push(new Chart(canvas, {
+    type: "radar",
+    data: {
+      labels,
+      datasets: [{
+        label: name || "Score",
+        data: values,
+        borderColor: "#38BDF8",
+        backgroundColor: "rgba(56, 189, 248, 0.22)",
+        borderWidth: 2.2,
+        pointBackgroundColor: "#34D399",
+        pointBorderColor: "#0F172A",
+        pointBorderWidth: 1.5,
+        pointRadius: 3.5,
+        pointHoverRadius: 5
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => `${c.label} : ${c.raw}/100` } }
+      },
+      scales: {
+        r: {
+          min: 0,
+          max: 100,
+          ticks: { display: false, stepSize: 25 },
+          grid: { color: "rgba(148,163,184,0.16)" },
+          angleLines: { color: "rgba(148,163,184,0.16)" },
+          pointLabels: { color: "#E2E8F0", font: { size: 10, weight: "700" } }
+        }
+      }
+    }
+  }));
 }
 
 function renderQuantBarChart(canvasId, labels, values, mode, colorTop, colorBot, estCount = 0) {
@@ -4268,35 +4386,46 @@ function getConsensusData(item, analytics) {
 
 function computeQualityScore(item, analytics, reg) {
   const q = (analytics && analytics.quant) || {};
+  const bb = (analytics && analytics.buybacks) || {};
   const roicAvg = avgValid(q.roic);
+  const spreadAvg = avgValid(q.roic_minus_wacc);
   const fcfMAvg = avgValid(q.fcf_margin);
+  const opMAvg = avgValid(q.op_margin);
   const ndLast = lastValid(q.net_debt_ebitda);
-  const revCagr = q.rev_cagr;
+  const revCagr = (q.key_metrics && q.key_metrics.ca_5y != null) ? q.key_metrics.ca_5y : q.rev_cagr;
   const fcfCagr = q.fcf_cagr;
-  const r2Pct = reg ? reg.r2 * 100 : null;
+  const r2Pct = reg && isFinite(reg.r2) ? reg.r2 * 100 : null;
+  const sbcLast = lastValid(q.sbc_fcf);
+  const shRate = bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null ? bb.annual_rate_pct : q.shares_cagr;
 
-  // Pilier 1 : Rentabilité du capital — ROIC moyen (30 pts)
-  let p1 = 15, p1Txt = "N/A";
+  // Pilier 1 : Rentabilité & Création de valeur — ROIC + Spread ROIC-WACC (25 pts)
+  let p1 = 12, p1Txt = "N/A";
   if (roicAvg !== null) {
     p1Txt = roicAvg.toFixed(1).replace(".", ",") + " %";
-    p1 = roicAvg >= 22 ? 30 : roicAvg >= 15 ? 25 : roicAvg >= 10 ? 19 : roicAvg >= 6 ? 12 : roicAvg > 0 ? 7 : 3;
+    let base1 = roicAvg >= 22 ? 22 : roicAvg >= 15 ? 19 : roicAvg >= 10 ? 14 : roicAvg >= 6 ? 9 : roicAvg > 0 ? 5 : 2;
+    if (spreadAvg !== null) {
+      p1Txt += ` (sp. ${spreadAvg >= 0 ? "+" : ""}${spreadAvg.toFixed(0)}%)`;
+      base1 += spreadAvg >= 10 ? 3 : spreadAvg >= 4 ? 2 : spreadAvg >= 0 ? 0 : -3;
+    }
+    p1 = Math.max(2, Math.min(25, base1));
   }
 
-  // Pilier 2 : Conversion en cash — Marge FCF moyenne (25 pts)
-  let p2 = 12, p2Txt = "N/A";
-  if (fcfMAvg !== null) {
-    p2Txt = fcfMAvg.toFixed(1).replace(".", ",") + " %";
-    p2 = fcfMAvg >= 22 ? 25 : fcfMAvg >= 14 ? 21 : fcfMAvg >= 8 ? 16 : fcfMAvg > 0 ? 10 : 3;
+  // Pilier 2 : Marges & Conversion cash — Marge FCF / Opé. (20 pts)
+  let p2 = 10, p2Txt = "N/A";
+  const mRef = fcfMAvg !== null ? fcfMAvg : opMAvg;
+  if (mRef !== null) {
+    p2Txt = mRef.toFixed(1).replace(".", ",") + " %";
+    p2 = mRef >= 24 ? 20 : mRef >= 16 ? 17 : mRef >= 10 ? 13 : mRef >= 4 ? 8 : 3;
   }
 
-  // Pilier 3 : Solidité bilan — Dette Nette / EBITDA (25 pts)
-  let p3 = 12, p3Txt = "N/A";
+  // Pilier 3 : Solidité bilan — Dette Nette / EBITDA (20 pts)
+  let p3 = 10, p3Txt = "N/A";
   if (ndLast !== null) {
     p3Txt = ndLast < 0 ? `${ndLast.toFixed(2).replace(".", ",")}x (Cash net)` : `${ndLast.toFixed(2).replace(".", ",")}x`;
-    p3 = ndLast < 0 ? 25 : ndLast <= 1.0 ? 22 : ndLast <= 2.0 ? 17 : ndLast <= 3.0 ? 11 : 4;
+    p3 = ndLast < 0 ? 20 : ndLast <= 1.0 ? 18 : ndLast <= 2.0 ? 14 : ndLast <= 3.0 ? 9 : 3;
   }
 
-  // Pilier 4 : Régularité opérationnelle — Croissance CA/FCF (10 pts) + Stabilité R² (10 pts)
+  // Pilier 4 : Croissance & Régularité — CA/FCF (10 pts) + Stabilité R² (10 pts) = 20 pts
   let gPts = 5;
   const gRef = (revCagr !== null && revCagr !== undefined) ? revCagr : fcfCagr;
   if (gRef !== null && gRef !== undefined) {
@@ -4309,18 +4438,67 @@ function computeQualityScore(item, analytics, reg) {
   const p4 = gPts + r2Pts;
   const p4Txt = `${gRef != null ? (gRef > 0 ? "+" : "") + gRef.toFixed(1).replace(".", ",") + "% CA" : "CA N/A"} • R² ${r2Pct != null ? r2Pct.toFixed(0) + "%" : "N/A"}`;
 
-  const score = Math.max(0, Math.min(100, Math.round(p1 + p2 + p3 + p4)));
+  // Pilier 5 : Discipline capital — SBC/FCF & Rachats vs Dilution (15 pts)
+  let p5 = 9, p5Parts = [];
+  let sbcPts = 5, shPts = 4;
+  if (sbcLast !== null && isFinite(sbcLast)) {
+    p5Parts.push(`SBC ${sbcLast.toFixed(0)}%`);
+    sbcPts = sbcLast <= 5 ? 8 : sbcLast <= 12 ? 6 : sbcLast <= 22 ? 4 : 1;
+  }
+  if (shRate !== null && shRate !== undefined && isFinite(shRate)) {
+    p5Parts.push(`Act. ${shRate > 0 ? "+" : ""}${Number(shRate).toFixed(1).replace(".", ",")}%/an`);
+    shPts = shRate <= -1.5 ? 7 : shRate <= -0.3 ? 6 : shRate <= 0.5 ? 4 : shRate <= 2.0 ? 2 : 0;
+  }
+  p5 = Math.max(1, Math.min(15, sbcPts + shPts));
+  const p5Txt = p5Parts.length ? p5Parts.join(" • ") : "Neutre";
+
+  const score = Math.max(0, Math.min(100, Math.round(p1 + p2 + p3 + p4 + p5)));
   const label = score >= 80 ? "Excellente" : score >= 65 ? "Solide" : score >= 48 ? "Correcte" : "Fragile";
 
   return {
     score,
     label,
     pillars: [
-      { name: "ROIC moyen", meas: p1Txt, pts: p1, max: 30 },
-      { name: "Marge FCF moyenne", meas: p2Txt, pts: p2, max: 25 },
-      { name: "Bilan (Dette/EBITDA)", meas: p3Txt, pts: p3, max: 25 },
-      { name: "Croissance & Régularité", meas: p4Txt, pts: p4, max: 20 }
+      { name: "Rentabilité (ROIC)", meas: p1Txt, pts: p1, max: 25 },
+      { name: "Marges & Cash (FCF)", meas: p2Txt, pts: p2, max: 20 },
+      { name: "Bilan (Dette/EBITDA)", meas: p3Txt, pts: p3, max: 20 },
+      { name: "Croissance & R²", meas: p4Txt, pts: p4, max: 20 },
+      { name: "Discipline capital", meas: p5Txt, pts: p5, max: 15 }
     ]
+  };
+}
+
+function computeRadar6Axes(item, analytics, q, reg, pot) {
+  const clamp = v => Math.max(8, Math.min(100, Math.round(v)));
+  const km = (q && q.key_metrics) || {};
+  const bb = (analytics && analytics.buybacks) || {};
+
+  const gCa = km.ca_5y ?? (q && q.rev_cagr) ?? (reg ? reg.cagr * 100 : 8);
+  const gEps = km.eps_5y ?? gCa;
+  const growthScore = clamp(28 + ((gCa || 0) * 0.6 + (gEps || 0) * 0.4) * 2.8);
+
+  const om = lastValid(q && q.op_margin), fm = lastValid(q && q.fcf_margin), gm = lastValid(q && q.gross_margin);
+  const mRef = (om !== null && fm !== null) ? (om * 0.5 + fm * 0.5) : (fm ?? om ?? (gm !== null ? gm * 0.45 : 14));
+  const marginScore = clamp(18 + mRef * 2.4);
+
+  const roicAvg = avgValid(q && q.roic) ?? avgValid(q && q.roe) ?? 12;
+  const spreadAvg = avgValid(q && q.roic_minus_wacc);
+  const retScore = clamp(16 + roicAvg * 2.7 + (spreadAvg !== null ? Math.max(-10, Math.min(12, spreadAvg * 0.7)) : 0));
+
+  const nd = lastValid(q && q.net_debt_ebitda);
+  const balScore = nd === null ? 55 : nd < 0 ? 96 : nd <= 0.8 ? 84 : nd <= 1.8 ? 68 : nd <= 2.8 ? 48 : 22;
+
+  const sbc = lastValid(q && q.sbc_fcf);
+  const shRate = bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null ? bb.annual_rate_pct : (q && q.shares_cagr);
+  let disc = 60;
+  if (sbc !== null && isFinite(sbc)) disc += sbc <= 5 ? 18 : sbc <= 12 ? 8 : sbc <= 22 ? -6 : -24;
+  if (shRate !== null && shRate !== undefined && isFinite(shRate)) disc += shRate <= -1.5 ? 20 : shRate <= -0.3 ? 12 : shRate <= 0.5 ? 2 : shRate <= 2.0 ? -12 : -26;
+  const discScore = clamp(disc);
+
+  const valScore = pot ? pot.score : 50;
+  return {
+    labels: ["Croissance", "Marges", "Rentabilité", "Bilan", "Discipline", "Valorisation"],
+    values: [growthScore, marginScore, retScore, balScore, discScore, valScore]
   };
 }
 
@@ -5241,6 +5419,133 @@ function updateFvField(field, val) {
   renderStockModal();
 }
 
+function onFvSliderLiveInput(field, rawVal, fromNumberInput = false) {
+  if (!activeModalStock || !activeFvDraft || !isFinite(rawVal)) return;
+  activeFvDraft[field] = rawVal;
+
+  // Synchronise le champ numérique et le curseur en temps réel sans reconstruire le DOM
+  const idMap = {
+    growth: ["fvNumGrowth", "fvRangeGrowth"],
+    multiple: ["fvNumMultiple", "fvRangeMultiple"],
+    targetReturn: ["fvNumTarget", "fvRangeTarget"]
+  };
+  const pair = idMap[field];
+  if (pair) {
+    const numEl = document.getElementById(pair[0]);
+    const rngEl = document.getElementById(pair[1]);
+    if (!fromNumberInput && numEl) numEl.value = rawVal;
+    if (fromNumberInput && rngEl) {
+      const mn = parseFloat(rngEl.min), mx = parseFloat(rngEl.max);
+      rngEl.value = Math.max(mn, Math.min(mx, rawVal));
+    }
+  }
+
+  const { source, ticker } = activeModalStock;
+  const item = state[source].find(x => x.ticker === ticker);
+  if (!item) return;
+  const analytics = getStockAnalytics(item);
+  const base = getFvBaseline(item, analytics);
+  const sim = activeFvDraft;
+  const isEps = sim.metric === "eps";
+  const metric0 = isEps ? base.eps0 : base.fcf0;
+  const pNow = item.price > 0 ? item.price : 100;
+  const res = calcFairValueCore(pNow, metric0, sim.growth, sim.multiple, sim.targetReturn, sim.horizon, sim.includeDiv, base.divYield);
+
+  const mosPct = res.marginOfSafety * 100;
+  const isUnder = mosPct >= 10;
+  const isFair = mosPct >= -5 && mosPct < 10;
+  const statusLabel = isUnder ? "Sous-valorisée" : isFair ? "Correctement valorisée" : "Sur-valorisée";
+  const statusBadgeCls = isUnder
+    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+    : isFair
+    ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+    : "bg-rose-500/20 text-rose-300 border border-rose-500/40";
+  const fvAccentHex = isUnder ? "#10B981" : isFair ? "#F59E0B" : "#EF4444";
+  const fvTextCls = isUnder ? "text-emerald-400" : isFair ? "text-amber-400" : "text-rose-400";
+  const retCol = res.estCagr * 100 >= sim.targetReturn ? "text-emerald-400" : res.estCagr > 0 ? "text-amber-300" : "text-rose-400";
+
+  const fvVal = Math.max(0.01, res.fairValue);
+  const minP = Math.min(pNow, fvVal);
+  const maxP = Math.max(pNow, fvVal);
+  const ratioDiff = maxP > 0 ? (maxP - minP) / maxP : 0;
+  const visualSpan = Math.max(16, Math.min(64, 18 + ratioDiff * 95));
+  const leftPos = +(50 - visualSpan / 2).toFixed(1);
+  const rightPos = +(50 + visualSpan / 2).toFixed(1);
+  const curIsLeft = pNow <= fvVal;
+  const curPos = curIsLeft ? leftPos : rightPos;
+  const fvPos = curIsLeft ? rightPos : leftPos;
+  const leftItem = curIsLeft
+    ? { val: pNow, lbl: "COURS ACTUEL", cls: "text-sky-400" }
+    : { val: fvVal, lbl: "PRIX JUSTE", cls: fvTextCls };
+  const rightItem = curIsLeft
+    ? { val: fvVal, lbl: "PRIX JUSTE", cls: fvTextCls }
+    : { val: pNow, lbl: "COURS ACTUEL", cls: "text-sky-400" };
+
+  // 1. Mise à jour live de la jauge Marge de sécurité
+  const badgeEl = document.getElementById("fvMosBadge");
+  if (badgeEl) { badgeEl.textContent = statusLabel; badgeEl.className = "px-2.5 py-0.5 rounded-full text-[10px] font-bold " + statusBadgeCls; }
+  const segEl = document.getElementById("fvMosSeg");
+  if (segEl) { segEl.style.left = leftPos + "%"; segEl.style.width = visualSpan + "%"; segEl.style.background = fvAccentHex; }
+  const pillEl = document.getElementById("fvMosPill");
+  if (pillEl) {
+    pillEl.textContent = `Marge de sécurité ${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".", ",")}%`;
+    pillEl.style.borderColor = fvAccentHex;
+    pillEl.style.color = fvAccentHex;
+  }
+  const dotCur = document.getElementById("fvMosDotCur");
+  if (dotCur) dotCur.style.left = curPos + "%";
+  const dotFv = document.getElementById("fvMosDotFv");
+  if (dotFv) { dotFv.style.left = fvPos + "%"; dotFv.style.background = fvAccentHex; }
+  const lv = document.getElementById("fvMosLeftVal"), ll = document.getElementById("fvMosLeftLbl");
+  if (lv) { lv.className = `text-sm sm:text-lg font-extrabold ${leftItem.cls} leading-tight`; lv.innerHTML = `${fmtNum(leftItem.val)} <span class="text-[11px] font-bold">${item.currency}</span>`; }
+  if (ll) ll.textContent = leftItem.lbl;
+  const rv = document.getElementById("fvMosRightVal"), rl = document.getElementById("fvMosRightLbl");
+  if (rv) { rv.className = `text-sm sm:text-lg font-extrabold ${rightItem.cls} leading-tight`; rv.innerHTML = `${fmtNum(rightItem.val)} <span class="text-[11px] font-bold">${item.currency}</span>`; }
+  if (rl) rl.textContent = rightItem.lbl;
+  const sent = document.getElementById("fvMosSentence");
+  if (sent) {
+    sent.innerHTML = `Avec un <b class="text-white">${isEps ? "EPS" : "FCF/act."}</b> de <b class="text-white">${fmtNum(metric0)} ${item.currency}</b> qui croît de <b class="text-white">${sim.growth}%/an</b> et un multiple de <b class="text-white">${sim.multiple}x</b> dans <b class="text-white">${sim.horizon} ans</b>, l'action vaudrait <b class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b>. Achetée au cours actuel de <b class="text-white">${fmtNum(pNow)} ${item.currency}</b>, elle rapporterait <b class="${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</b>${sim.includeDiv ? ", dividendes compris" : " (hors dividendes)"}. Pour viser <b class="text-white">${sim.targetReturn}%/an</b>, il faudrait la payer <b class="${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</b> au plus : c'est son prix juste.`;
+  }
+
+  // 2. Mise à jour live de la carte Résultat & barre paysage
+  const rP = document.getElementById("fvResPrice");
+  if (rP) { rP.textContent = `${fmtNum(fvVal)} ${item.currency}`; rP.className = "font-extrabold " + fvTextCls; }
+  const rC = document.getElementById("fvResCagr");
+  if (rC) { rC.textContent = `${(res.estCagr*100).toFixed(2).replace(".",",")}%/an`; rC.className = "font-extrabold " + retCol; }
+  const rM = document.getElementById("fvResMos");
+  if (rM) { rM.textContent = `${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".",",")}%`; rM.className = "font-extrabold " + fvTextCls; }
+  const fsB = document.getElementById("fvFsToolbarBadge");
+  if (fsB) { fsB.textContent = `Prix juste : ${fmtNum(fvVal)} ${item.currency}`; fsB.className = "px-2 py-0.5 rounded-full text-[9.5px] font-bold " + statusBadgeCls; }
+  const cf = document.getElementById("fvChartTargetFooter");
+  if (cf) cf.textContent = `${fmtNum(res.targetPriceN)} ${item.currency}`;
+
+  // 3. Mise à jour live du graphique Chart.js en temps réel
+  if (activeFvViewMode === "chart" && activeFvChartRef && activeFvMetaRef) {
+    const { histMetrics, histCount, allLabels, futYears } = activeFvMetaRef;
+    const g = (sim.growth || 0) / 100;
+    const m = Math.max(1, sim.multiple || 15);
+    const priceProjData = allLabels.map((_, idx) => {
+      if (idx < histCount - 1) return null;
+      if (idx === histCount - 1) return pNow;
+      const t = idx - (histCount - 1);
+      return +(pNow * Math.pow(res.targetPriceN / Math.max(pNow, 0.01), t / sim.horizon)).toFixed(2);
+    });
+    const fundHistData = [...histMetrics.map(v => v !== null ? +(v * m).toFixed(2) : null), ...futYears.map(() => null)];
+    const fundProjData = allLabels.map((_, idx) => {
+      if (idx < histCount - 1) return null;
+      const t = idx - (histCount - 1);
+      return +(metric0 * Math.pow(1 + g, t) * m).toFixed(2);
+    });
+    activeFvChartRef.data.datasets[1].data = priceProjData;
+    activeFvChartRef.data.datasets[1].label = `Trajectoire cible (${fmtNum(res.targetPriceN)})`;
+    activeFvChartRef.data.datasets[2].data = fundHistData;
+    activeFvChartRef.data.datasets[2].label = `${isEps ? "EPS" : "FCF/act."} × ${m}x`;
+    activeFvChartRef.data.datasets[3].data = fundProjData;
+    activeFvChartRef._fvTargetPriceN = res.targetPriceN;
+    activeFvChartRef.update("none");
+  }
+}
+
 function saveFvSimulation() {
   if (!activeModalStock || !activeFvDraft) return;
   const { source, ticker } = activeModalStock;
@@ -5362,6 +5667,13 @@ function renderStockModal() {
     const q = normalizeQuantForDisplay(item, analytics);
     const finCurr = q.fin_currency;
     const km = q.key_metrics;
+    const qReg = (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10)
+      ? computeHibooRegression(analytics.reg_series, getDefaultRegStartDate(analytics.reg_series.dates, "5y"), { withDividends: true })
+      : null;
+    const qCons = getConsensusData(item, analytics);
+    const qQual = computeQualityScore(item, analytics, qReg);
+    const qPot = computePotentialScore(item, analytics, qReg, qCons);
+    const qRadar = computeRadar6Axes(item, analytics, q, qReg, qPot);
 
     const fmtKmPct = (v, thresholds = [15, 8]) => {
       if (v === null || v === undefined || !isFinite(v)) return `<span class="text-slate-500 font-semibold">—</span>`;
@@ -5402,6 +5714,25 @@ function renderStockModal() {
       const hCls = isExpanded ? "h-[52vh] min-h-[280px]" : "h-48";
       const cid = (base) => isExpanded ? `${base}Exp` : base;
 
+      if (id === "radar") {
+        const qCol = qQual.score >= 75 ? "green" : qQual.score >= 58 ? "blue" : qQual.score >= 45 ? "gold" : "coral";
+        const pCol = qPot.score >= 75 ? "green" : qPot.score >= 58 ? "blue" : qPot.score >= 45 ? "gold" : "coral";
+        return `
+          ${cardHead("radar", "Profil & Notation (6 axes)", "0 → 100")}
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            ${quantColorPill("Qualité", qQual.score + "/100 • " + qQual.label, qCol)}
+            ${quantColorPill("Potentiel", qPot.score + "/100 • " + qPot.label, pCol)}
+          </div>
+          <div class="${isExpanded ? 'h-[48vh] min-h-[280px]' : 'h-48'}"><canvas id="${cid('qChartRadar')}"></canvas></div>
+          <div class="grid grid-cols-3 gap-1 pt-0.5 text-center text-[9.5px]">
+            ${qRadar.labels.map((lb, idx) => {
+              const v = qRadar.values[idx];
+              const vc = v >= 75 ? "text-emerald-300" : v >= 55 ? "text-sky-300" : v >= 40 ? "text-amber-300" : "text-rose-300";
+              return `<div class="bg-slate-900/75 rounded-lg px-1.5 py-1 border border-slate-800/80"><div class="text-slate-400 truncate">${lb}</div><div class="font-extrabold ${vc}">${v}</div></div>`;
+            }).join("")}
+          </div>
+        `;
+      }
       if (id === "key") {
         return `
           ${cardHead("key", "Métriques clés")}
@@ -5551,7 +5882,7 @@ function renderStockModal() {
       return "";
     };
 
-    const cardOrder = ["key", "rev", "ni", "fcf", "margins", "returns", "roic_wacc", "cap_disc", "cash_debt", "shares", "emp"];
+    const cardOrder = ["radar", "key", "rev", "ni", "fcf", "margins", "returns", "roic_wacc", "cap_disc", "cash_debt", "shares", "emp"];
 
     bodyHtml = `
       <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300">
@@ -6037,31 +6368,31 @@ function renderStockModal() {
       <div class="fv-mos-card glass-card p-3.5 border border-slate-700/70 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs sm:text-sm font-extrabold text-white tracking-tight">Marge de sécurité</span>
-          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadgeCls}">${statusLabel}</span>
+          <span id="fvMosBadge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadgeCls}">${statusLabel}</span>
         </div>
 
         <div class="pt-5 pb-1 px-2">
           <div class="fv-mos-track">
-            <div class="fv-mos-seg" style="left:${leftPos}%;width:${visualSpan}%;background:${fvAccentHex};"></div>
-            <div class="absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap border shadow-sm" style="left:50%;background:rgba(15,23,42,0.95);border-color:${fvAccentHex};color:${fvAccentHex};">
+            <div id="fvMosSeg" class="fv-mos-seg" style="left:${leftPos}%;width:${visualSpan}%;background:${fvAccentHex};"></div>
+            <div id="fvMosPill" class="absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap border shadow-sm" style="left:50%;background:rgba(15,23,42,0.95);border-color:${fvAccentHex};color:${fvAccentHex};">
               Marge de sécurité ${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".", ",")}%
             </div>
-            <div class="fv-mos-dot" style="left:${curPos}%;background:#3B82F6;" title="Cours actuel"></div>
-            <div class="fv-mos-dot" style="left:${fvPos}%;background:${fvAccentHex};" title="Prix juste"></div>
+            <div id="fvMosDotCur" class="fv-mos-dot" style="left:${curPos}%;background:#3B82F6;" title="Cours actuel"></div>
+            <div id="fvMosDotFv" class="fv-mos-dot" style="left:${fvPos}%;background:${fvAccentHex};" title="Prix juste"></div>
           </div>
           <div class="flex items-start justify-between gap-3 pt-2.5">
             <div class="text-left">
-              <div class="text-sm sm:text-lg font-extrabold ${leftItem.cls} leading-tight">${fmtNum(leftItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
-              <div class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${leftItem.lbl}</div>
+              <div id="fvMosLeftVal" class="text-sm sm:text-lg font-extrabold ${leftItem.cls} leading-tight">${fmtNum(leftItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
+              <div id="fvMosLeftLbl" class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${leftItem.lbl}</div>
             </div>
             <div class="text-right">
-              <div class="text-sm sm:text-lg font-extrabold ${rightItem.cls} leading-tight">${fmtNum(rightItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
-              <div class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${rightItem.lbl}</div>
+              <div id="fvMosRightVal" class="text-sm sm:text-lg font-extrabold ${rightItem.cls} leading-tight">${fmtNum(rightItem.val)} <span class="text-[11px] font-bold">${item.currency}</span></div>
+              <div id="fvMosRightLbl" class="text-[9px] font-bold tracking-wider uppercase text-slate-400 mt-0.5">${rightItem.lbl}</div>
             </div>
           </div>
         </div>
 
-        <p class="fv-mos-sentence text-[10.5px] text-slate-300 leading-relaxed pt-2 border-t border-slate-800/80">
+        <p id="fvMosSentence" class="fv-mos-sentence text-[10.5px] text-slate-300 leading-relaxed pt-2 border-t border-slate-800/80">
           Avec un <b class="text-white">${isEps ? "EPS" : "FCF/act."}</b> de <b class="text-white">${fmtNum(metric0)} ${item.currency}</b> qui croît de <b class="text-white">${sim.growth}%/an</b> et un multiple de <b class="text-white">${sim.multiple}x</b> dans <b class="text-white">${sim.horizon} ans</b>, l'action vaudrait <b class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b>. Achetée au cours actuel de <b class="text-white">${fmtNum(pNow)} ${item.currency}</b>, elle rapporterait <b class="${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</b>${sim.includeDiv ? ", dividendes compris" : " (hors dividendes)"}. Pour viser <b class="text-white">${sim.targetReturn}%/an</b>, il faudrait la payer <b class="${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</b> au plus : c'est son prix juste.
         </p>
       </div>
@@ -6074,7 +6405,7 @@ function renderStockModal() {
         <div class="fv-canvas-wrap h-64"><canvas id="modalFvChart"></canvas></div>
         <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-400 pt-1 border-t border-slate-800/80 shrink-0">
           <span>🟡 ${isEps ? "EPS" : "FCF/act."} : <b class="text-amber-300">${fmtNum(metric0)} ${item.currency}</b></span>
-          <span>🎯 Cible ${endYear} : <b class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b></span>
+          <span>🎯 Cible ${endYear} : <b id="fvChartTargetFooter" class="text-sky-300">${fmtNum(res.targetPriceN)} ${item.currency}</b></span>
           <span class="hidden sm:inline text-slate-500">Double-tap : valeurs</span>
         </div>
       `;
@@ -6141,15 +6472,15 @@ function renderStockModal() {
         <div class="text-[11px] font-extrabold text-white border-b border-slate-800 pb-1">Résultat</div>
         <div class="flex items-center justify-between">
           <span class="text-slate-400">Prix juste</span>
-          <span class="font-extrabold ${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</span>
+          <span id="fvResPrice" class="font-extrabold ${fvTextCls}">${fmtNum(fvVal)} ${item.currency}</span>
         </div>
         <div class="flex items-center justify-between">
           <span class="text-slate-400">Rendement estimé</span>
-          <span class="font-extrabold ${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</span>
+          <span id="fvResCagr" class="font-extrabold ${retCol}">${(res.estCagr*100).toFixed(2).replace(".",",")}%/an</span>
         </div>
         <div class="flex items-center justify-between">
           <span class="text-slate-400">Marge de sécurité</span>
-          <span class="font-extrabold ${fvTextCls}">${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".",",")}%</span>
+          <span id="fvResMos" class="font-extrabold ${fvTextCls}">${mosPct >= 0 ? "+" : ""}${mosPct.toFixed(2).replace(".",",")}%</span>
         </div>
       </div>
 
@@ -6174,9 +6505,9 @@ function renderStockModal() {
         <div class="space-y-1">
           <div class="flex items-center justify-between">
             <label class="text-[10px] text-slate-400">Croissance estimée (%) / an</label>
-            <input type="number" step="0.5" value="${sim.growth}" onchange="updateFvField('growth',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
+            <input id="fvNumGrowth" type="number" step="0.5" value="${sim.growth}" oninput="onFvSliderLiveInput('growth',+this.value,true)" onchange="updateFvField('growth',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
           </div>
-          <input type="range" min="-5" max="40" step="0.5" value="${Math.max(-5, Math.min(40, sim.growth))}" onchange="updateFvField('growth',+this.value)" class="w-full accent-sky-400 h-1.5" />
+          <input id="fvRangeGrowth" type="range" min="-5" max="40" step="0.5" value="${Math.max(-5, Math.min(40, sim.growth))}" oninput="onFvSliderLiveInput('growth',+this.value,false)" onchange="if(activeFvViewMode==='matrix')renderStockModal()" class="w-full accent-sky-400 h-1.5" />
           <div class="flex items-center justify-between gap-1 text-[9.5px] flex-wrap">
             <button type="button" onclick="updateFvField('growth',${refGrowth})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700/80 font-semibold">Hist. ${refGrowth}%</button>
             ${consGrowth !== null ? `<button type="button" onclick="updateFvField('growth',${consGrowth})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700/80 font-semibold">Cons. ${consGrowth}%</button>` : ""}
@@ -6187,9 +6518,9 @@ function renderStockModal() {
         <div class="space-y-1 pt-1 border-t border-slate-800/80">
           <div class="flex items-center justify-between">
             <label class="text-[10px] text-slate-400">Multiple final estimé (${isEps ? "PER" : "P/FCF"})</label>
-            <input type="number" step="0.5" min="1" value="${sim.multiple}" onchange="updateFvField('multiple',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
+            <input id="fvNumMultiple" type="number" step="0.5" min="1" value="${sim.multiple}" oninput="onFvSliderLiveInput('multiple',+this.value,true)" onchange="updateFvField('multiple',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
           </div>
-          <input type="range" min="4" max="${multMax}" step="0.5" value="${Math.max(4, Math.min(multMax, sim.multiple))}" onchange="updateFvField('multiple',+this.value)" class="w-full accent-amber-400 h-1.5" />
+          <input id="fvRangeMultiple" type="range" min="4" max="${multMax}" step="0.5" value="${Math.max(4, Math.min(multMax, sim.multiple))}" oninput="onFvSliderLiveInput('multiple',+this.value,false)" onchange="if(activeFvViewMode==='matrix')renderStockModal()" class="w-full accent-amber-400 h-1.5" />
           <div class="flex items-center justify-between gap-1 text-[9.5px] flex-wrap">
             <button type="button" onclick="updateFvField('multiple',${refMult})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700/80 font-semibold">Méd. ${refMult}x</button>
             ${curMult ? `<button type="button" onclick="updateFvField('multiple',${curMult})" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700/80 font-semibold">Actuel ${curMult}x</button>` : ""}
@@ -6201,9 +6532,9 @@ function renderStockModal() {
         <div class="space-y-1 pt-1 border-t border-slate-800/80">
           <div class="flex items-center justify-between">
             <label class="text-[10px] text-slate-400">Rendement cible (%) / an</label>
-            <input type="number" step="0.5" min="1" value="${sim.targetReturn}" onchange="updateFvField('targetReturn',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
+            <input id="fvNumTarget" type="number" step="0.5" min="1" value="${sim.targetReturn}" oninput="onFvSliderLiveInput('targetReturn',+this.value,true)" onchange="updateFvField('targetReturn',+this.value)" class="w-16 px-1.5 py-0.5 text-right text-[11px] font-extrabold text-white" />
           </div>
-          <input type="range" min="5" max="25" step="0.5" value="${Math.max(5, Math.min(25, sim.targetReturn))}" onchange="updateFvField('targetReturn',+this.value)" class="w-full accent-emerald-400 h-1.5" />
+          <input id="fvRangeTarget" type="range" min="5" max="25" step="0.5" value="${Math.max(5, Math.min(25, sim.targetReturn))}" oninput="onFvSliderLiveInput('targetReturn',+this.value,false)" onchange="if(activeFvViewMode==='matrix')renderStockModal()" class="w-full accent-emerald-400 h-1.5" />
         </div>
 
         <!-- Inclure dividendes -->
@@ -6231,7 +6562,7 @@ function renderStockModal() {
             <div class="flex items-center gap-2 shrink-0">
               <span class="font-extrabold text-white truncate max-w-[120px]">${item.name}</span>
               <span class="font-mono font-bold text-sky-300">${fmtNum(pNow)} ${item.currency}</span>
-              <span class="px-2 py-0.5 rounded-full text-[9.5px] font-bold ${statusBadgeCls}">Prix juste : ${fmtNum(fvVal)} ${item.currency}</span>
+              <span id="fvFsToolbarBadge" class="px-2 py-0.5 rounded-full text-[9.5px] font-bold ${statusBadgeCls}">Prix juste : ${fmtNum(fvVal)} ${item.currency}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <div class="flex gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
@@ -6600,8 +6931,15 @@ function renderStockModal() {
   if (activeModalTab === "quant") {
     const q = normalizeQuantForDisplay(item, analytics);
     const yrs = q.years || [];
+    const qReg = (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10)
+      ? computeHibooRegression(analytics.reg_series, getDefaultRegStartDate(analytics.reg_series.dates, "5y"), { withDividends: true })
+      : null;
+    const qCons = getConsensusData(item, analytics);
+    const qPot = computePotentialScore(item, analytics, qReg, qCons);
+    const qRadar = computeRadar6Axes(item, analytics, q, qReg, qPot);
 
     const drawQuantChartsWithSuffix = (sfx = "") => {
+      renderQuantRadarChart("qChartRadar" + sfx, qRadar.labels, qRadar.values, item.name);
       if (!yrs.length) return;
       const revLabels = q.est_revenue_m.length ? [...yrs, ...q.est_years.slice(0, q.est_revenue_m.length)] : yrs;
       const revVals = q.est_revenue_m.length ? [...(q.revenue_m || []), ...q.est_revenue_m] : (q.revenue_m || []);
@@ -6840,11 +7178,12 @@ function renderStockModal() {
         afterDatasetsDraw(chart) {
           const { ctx: c2, chartArea, scales } = chart;
           if (!chartArea || !scales.x || !scales.y) return;
-          const lastIdx = allLabels.length - 1;
+          const tgtN = chart._fvTargetPriceN !== undefined ? chart._fvTargetPriceN : res.targetPriceN;
+          const lastIdx = (chart.data.labels || allLabels).length - 1;
           const xT = scales.x.getPixelForValue(lastIdx);
-          const yT = scales.y.getPixelForValue(res.targetPriceN);
+          const yT = scales.y.getPixelForValue(tgtN);
           if (!isFinite(xT) || !isFinite(yT)) return;
-          const lbl = res.targetPriceN.toFixed(res.targetPriceN >= 100 ? 1 : 2).replace(".", ",");
+          const lbl = tgtN.toFixed(tgtN >= 100 ? 1 : 2).replace(".", ",");
           c2.save();
           c2.font = "700 10px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
           const tw = c2.measureText(lbl).width;
@@ -6862,7 +7201,7 @@ function renderStockModal() {
         }
       };
 
-      activeCharts.push(new Chart(ctx, {
+      const fvChart = new Chart(ctx, {
         type: "line",
         data: {
           labels: allLabels,
@@ -6887,7 +7226,11 @@ function renderStockModal() {
             y: { position: "right", ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { color: "rgba(148,163,184,0.09)" } }
           }
         }
-      }));
+      });
+      fvChart._fvTargetPriceN = res.targetPriceN;
+      activeFvChartRef = fvChart;
+      activeFvMetaRef = { item, base, histMetrics, histCount, allLabels, futYears };
+      activeCharts.push(fvChart);
     }
   } else if (activeModalTab === "buybacks") {
     const bb = normalizeBuybacksForDisplay(item, analytics);
@@ -7336,7 +7679,7 @@ function renderCompareModal() {
         <!-- RADAR 5 AXES SUPERPOSÉ -->
         <div class="quant-card md:col-span-5">
           <div class="flex items-center justify-between">
-            <span class="text-sm font-extrabold text-white">Profil 5 Axes (Radar)</span>
+            <span class="text-sm font-extrabold text-white">Profil 6 Axes (Radar)</span>
             <span class="text-[10px] text-slate-400">0 → 100</span>
           </div>
           <div class="h-64 bg-slate-950/50 rounded-xl p-2 border border-slate-800/80"><canvas id="cmpChartRadar"></canvas></div>
@@ -7653,15 +7996,15 @@ function renderCompareModal() {
     }
 
     if (document.getElementById("cmpChartRadar")) {
-      const rA = computeRadarScores(itemA, anA, qA, regA, potA);
-      const rB = computeRadarScores(itemB, anB, qB, regB, potB);
+      const rA = computeRadar6Axes(itemA, anA, qA, regA, potA);
+      const rB = computeRadar6Axes(itemB, anB, qB, regB, potB);
       compareCharts.push(new Chart(document.getElementById("cmpChartRadar"), {
         type: "radar",
         data: {
-          labels: ["Croissance", "Marges", "ROIC", "Bilan", "Potentiel"],
+          labels: rA.labels,
           datasets: [
-            { label: itemA.name, data: rA, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.22)", borderWidth: 2, pointBackgroundColor: COL_A, pointRadius: 3 },
-            { label: itemB.name, data: rB, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.22)", borderWidth: 2, pointBackgroundColor: COL_B, pointRadius: 3 }
+            { label: itemA.name, data: rA.values, borderColor: COL_A, backgroundColor: "rgba(56,189,248,0.22)", borderWidth: 2, pointBackgroundColor: COL_A, pointRadius: 3 },
+            { label: itemB.name, data: rB.values, borderColor: COL_B, backgroundColor: "rgba(245,158,11,0.22)", borderWidth: 2, pointBackgroundColor: COL_B, pointRadius: 3 }
           ]
         },
         options: {
