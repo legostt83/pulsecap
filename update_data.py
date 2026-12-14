@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.9 — Moteur multi-sources profond (News Flow & Catalyseurs -10/+10 + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.10 — Moteur multi-sources profond (News Flow & Catalyseurs -10/+10 pas 0,10 + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -3646,7 +3646,7 @@ def build_deep_valuation_payload(
 
 
 # ============================================================================
-# CENTRE DE GESTION DES NEWS v4.9
+# CENTRE DE GESTION DES NEWS v4.10
 # - Recommandations analystes multi-sources (fenêtre stricte 90 jours / 3 mois : Yahoo + Finnhub + FMP + RSS FR/EN structuré)
 # - Résultats / Earnings & Transcripts récents uniquement (trimestriels année en cours + annuel N-1/N, zéro 2020/2021)
 # - Nouvel onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes, SEC 8-K 7.01)
@@ -3853,38 +3853,44 @@ def _translate_grade_fr(grade_str):
     return mapping.get(gl, g)
 
 
+def _snap_01(val, lo=-10.0, hi=10.0):
+    """Arrondit strictement au pas de 0,10 point dans l'intervalle [lo, hi]."""
+    clamped = max(lo, min(hi, float(val)))
+    return round(round(clamped * 10.0) / 10.0, 2)
+
+
 def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_target, to_target, price_now=None):
-    """Barème précis et transparent pour chaque recommandation analyste (même impact léger ±0,25 / ±0,50)."""
+    """Barème strict au pas de 0,10 point pour chaque recommandation analyste (plafonné ±4,50)."""
     act = str(action_raw or "").strip().lower()
     to_pol = _grade_polarity(to_grade)
     from_pol = _grade_polarity(from_grade)
     parts = []
     score = 0.0
 
-    # 1. Base selon nature de l'action & opinion
+    # 1. Base selon nature de l'action & opinion (paliers stricts 0,10)
     if act in ("up", "upgrade", "upgraded", "relèvement"):
         action_label = "Relèvement"
-        base = 1.50 if to_pol > 0 else 0.75
+        base = 1.50 if to_pol > 0 else 0.80
         parts.append(f"Relèvement vers {_translate_grade_fr(to_grade) or 'positif'} (+{base:.2f})")
         score += base
     elif act in ("down", "downgrade", "downgraded", "dégradation"):
         action_label = "Dégradation"
-        base = -2.00 if to_pol < 0 else -1.25
+        base = -2.00 if to_pol < 0 else -1.30
         parts.append(f"Dégradation vers {_translate_grade_fr(to_grade) or 'prudent'} ({base:.2f})")
         score += base
     elif act in ("init", "initiated", "initiate", "initiation"):
         action_label = "Initiation"
-        base = 0.75 if to_pol > 0 else (-0.75 if to_pol < 0 else 0.10)
+        base = 0.80 if to_pol > 0 else (-0.80 if to_pol < 0 else 0.10)
         parts.append(f"Initiation à {_translate_grade_fr(to_grade) or 'Neutre'} ({'+' if base >= 0 else ''}{base:.2f})")
         score += base
     elif act in ("reit", "reiterate", "reiterated", "main", "maintain", "maintained", "maintien", "réitéré"):
         action_label = "Réitéré" if act.startswith("reit") or act.startswith("réit") else "Maintenu"
         if to_pol > 0:
-            base = 0.25
-            parts.append("Opinion positive maintenue (+0.25)")
+            base = 0.30
+            parts.append("Opinion positive maintenue (+0.30)")
         elif to_pol < 0:
-            base = -0.25
-            parts.append("Opinion prudente/négative maintenue (-0.25)")
+            base = -0.30
+            parts.append("Opinion prudente/négative maintenue (-0.30)")
         else:
             base = 0.0
             parts.append("Opinion neutre maintenue (0.00)")
@@ -3892,17 +3898,17 @@ def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_t
     else:
         action_label = "Révision"
         if to_pol > from_pol:
-            base = 0.75
-            parts.append("Inflexion positive de l'opinion (+0.75)")
+            base = 0.80
+            parts.append("Inflexion positive de l'opinion (+0.80)")
         elif to_pol < from_pol:
-            base = -0.75
-            parts.append("Inflexion négative de l'opinion (-0.75)")
+            base = -0.80
+            parts.append("Inflexion négative de l'opinion (-0.80)")
         elif to_pol > 0:
-            base = 0.25
-            parts.append("Suivi positif (+0.25)")
+            base = 0.30
+            parts.append("Suivi positif (+0.30)")
         elif to_pol < 0:
-            base = -0.25
-            parts.append("Suivi négatif (-0.25)")
+            base = -0.30
+            parts.append("Suivi négatif (-0.30)")
         else:
             base = 0.0
         score += base
@@ -3915,11 +3921,11 @@ def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_t
     if from_target and from_target > 0 and to_target and to_target > 0:
         target_chg_pct = round(((to_target - from_target) / from_target) * 100.0, 1)
         if target_chg_pct > 0.5:
-            tp_pts = 1.50 if target_chg_pct >= 25 else 1.00 if target_chg_pct >= 12 else 0.50 if target_chg_pct >= 5 else 0.25
+            tp_pts = 1.50 if target_chg_pct >= 25 else 1.00 if target_chg_pct >= 12 else 0.50 if target_chg_pct >= 5 else 0.20
             score += tp_pts
             parts.append(f"Objectif relevé de +{target_chg_pct:.1f}% (+{tp_pts:.2f})")
         elif target_chg_pct < -0.5:
-            tp_pts = -1.50 if target_chg_pct <= -25 else -1.00 if target_chg_pct <= -12 else -0.50 if target_chg_pct <= -5 else -0.25
+            tp_pts = -1.50 if target_chg_pct <= -25 else -1.00 if target_chg_pct <= -12 else -0.50 if target_chg_pct <= -5 else -0.20
             score += tp_pts
             parts.append(f"Objectif abaissé de {target_chg_pct:.1f}% ({tp_pts:.2f})")
         else:
@@ -3929,20 +3935,20 @@ def _score_analyst_recommendation(firm, action_raw, from_grade, to_grade, from_t
             score += 0.50
             parts.append(f"Potentiel cible +{upside_pct:.1f}% (+0.50)")
         elif upside_pct >= 10:
-            score += 0.25
-            parts.append(f"Potentiel cible +{upside_pct:.1f}% (+0.25)")
+            score += 0.30
+            parts.append(f"Potentiel cible +{upside_pct:.1f}% (+0.30)")
         elif upside_pct <= -10:
             score -= 0.50
             parts.append(f"Cible sous le cours {upside_pct:.1f}% (-0.50)")
 
-    # 3. Bonus maison de référence (Tier-1) ±0.25 dans le sens du signal
+    # 3. Bonus maison de référence (Tier-1) ±0.30 dans le sens du signal
     tier1 = _is_tier1_firm(firm)
     if tier1 and abs(score) >= 0.20:
-        t_pts = 0.25 if score > 0 else -0.25
+        t_pts = 0.30 if score > 0 else -0.30
         score += t_pts
         parts.append(f"Maison Tier-1 ({'+' if t_pts > 0 else ''}{t_pts:.2f})")
 
-    score = round(max(-4.50, min(4.50, score)), 2)
+    score = _snap_01(score, -4.50, 4.50)
     rationale = " • ".join(parts) if parts else "Révision analyste sans variation chiffrée."
     return action_label, score, rationale, target_chg_pct, upside_pct, tier1
 
@@ -4035,10 +4041,10 @@ def _parse_analyst_rec_from_article(title, summary, source, url, dt_iso, name, c
     )
     if from_tp is None:
         if any(k in low for k in ("raises price target", "raises target", "target raised", "pt raised", "relève son objectif", "objectif relevé", "rehausse son objectif", "porte son objectif")):
-            sc = round(max(-4.50, min(4.50, sc + 0.50)), 2)
+            sc = _snap_01(sc + 0.50, -4.50, 4.50)
             rationale += " • Objectif relevé (+0.50)"
         elif any(k in low for k in ("lowers price target", "cuts target", "target cut", "pt lowered", "abaisse son objectif", "objectif abaissé", "réduit son objectif")):
-            sc = round(max(-4.50, min(4.50, sc - 0.50)), 2)
+            sc = _snap_01(sc - 0.50, -4.50, 4.50)
             rationale += " • Objectif abaissé (-0.50)"
 
     curr = currency or "USD"
@@ -4331,7 +4337,7 @@ def _fetch_analyst_recommendations(tk, ysym, name, currency, price_now=None, max
                 continue
             # Evite aussi les doublons quasi-identiques sur le titre
             ptoks = _title_tokens(parsed["title"])
-            if any(len(ptoks & _title_tokens(ex["title"])) / max(1, len(ptoks | _title_tokens(ex["title"]))) >= 0.55 for ex in items):
+            if any(len(ptoks & _title_tokens(ex["title"])) / max(1, len(ptoks | _title_tokens(ex["title"]))) >= 0.50 for ex in items):
                 continue
             seen_keys.add(dk)
             items.append(parsed)
@@ -4602,7 +4608,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
         eps_a = ep.get("eps_actual")
         eps_e = ep.get("eps_est")
         if surp is not None:
-            s_pts = 4.00 if surp >= 15 else 3.00 if surp >= 8 else 2.00 if surp >= 3 else 1.00 if surp >= 0.5 else (0.25 if surp > -0.5 else (-1.25 if surp > -3 else -2.50 if surp > -8 else -4.00 if surp > -15 else -5.50))
+            s_pts = 4.00 if surp >= 15 else 3.00 if surp >= 8 else 2.00 if surp >= 3 else 1.00 if surp >= 0.5 else (0.20 if surp > -0.5 else (-1.20 if surp > -3 else -2.50 if surp > -8 else -4.00 if surp > -15 else -5.50))
             score += s_pts
             rationale_parts.append(f"Surprise BNPA {'+' if surp > 0 else ''}{surp:.1f}% ({'+' if s_pts >= 0 else ''}{s_pts:.2f})")
             if eps_a is not None and eps_e is not None:
@@ -4628,7 +4634,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
             yoy_txt = f" ({'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% sur 1 an)" if rev_yoy is not None else ""
             highlights.append(f"Chiffre d'affaires : {_fmt_money_m_fr(rev_m, curr)}{yoy_txt}.")
         if rev_yoy is not None:
-            r_pts = 2.00 if rev_yoy >= 25 else 1.25 if rev_yoy >= 12 else 0.50 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else (-0.75 if rev_yoy >= -5 else -1.75))
+            r_pts = 2.00 if rev_yoy >= 25 else 1.20 if rev_yoy >= 12 else 0.50 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else (-0.80 if rev_yoy >= -5 else -1.80))
             score += r_pts
             rationale_parts.append(f"CA YoY {'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% ({'+' if r_pts >= 0 else ''}{r_pts:.2f})")
             if rev_yoy >= 5:
@@ -4647,7 +4653,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                 m_bits.append(f"Marge nette : {nm:.1f}%")
             highlights.append(" • ".join(m_bits) + ".")
         if op_d is not None:
-            m_pts = 0.75 if op_d >= 1.5 else 0.25 if op_d >= 0.3 else (-0.50 if op_d <= -0.3 and op_d > -1.5 else (-1.25 if op_d <= -1.5 else 0.0))
+            m_pts = 0.80 if op_d >= 1.5 else 0.30 if op_d >= 0.3 else (-0.50 if op_d <= -0.3 and op_d > -1.5 else (-1.30 if op_d <= -1.5 else 0.0))
             if abs(m_pts) > 0:
                 score += m_pts
                 rationale_parts.append(f"Marge opé. {'+' if op_d > 0 else ''}{op_d:.1f} pt ({'+' if m_pts >= 0 else ''}{m_pts:.2f})")
@@ -4675,10 +4681,10 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
         if not cons:
             cons.append("Vérifier les commentaires de guidance et la génération de FCF dans le transcript complet.")
 
-        score = round(max(-8.00, min(8.00, score)), 2)
+        score = _snap_01(score, -8.00, 8.00)
         if not rationale_parts:
-            rationale_parts.append("Publication trimestrielle enregistrée (+0.25)")
-            score = 0.25
+            rationale_parts.append("Publication trimestrielle enregistrée (+0.20)")
+            score = 0.20
 
         surp_lbl = ""
         if surp is not None:
@@ -4750,7 +4756,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                             if rev_m is not None:
                                 hl_a.append(f"CA annuel FY{fy_yr} : {_fmt_money_m_fr(rev_m, curr)}" + (f" ({'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% YoY)." if rev_yoy is not None else "."))
                             if rev_yoy is not None:
-                                r_pts = 2.50 if rev_yoy >= 20 else 1.50 if rev_yoy >= 10 else 0.75 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else -1.50)
+                                r_pts = 2.50 if rev_yoy >= 20 else 1.50 if rev_yoy >= 10 else 0.80 if rev_yoy >= 4 else (0.0 if rev_yoy >= 0 else -1.50)
                                 sc_a += r_pts
                                 rat_a.append(f"CA annuel {'+' if rev_yoy > 0 else ''}{rev_yoy:.1f}% ({'+' if r_pts >= 0 else ''}{r_pts:.2f})")
                                 if rev_yoy >= 5:
@@ -4760,7 +4766,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                             if op_m is not None:
                                 hl_a.append(f"Marge opérationnelle FY{fy_yr} : {op_m:.1f}%" + (f" ({'+' if op_d > 0 else ''}{op_d:.1f} pt)." if op_d is not None else "."))
                                 if op_d is not None:
-                                    m_pts = 1.00 if op_d >= 1.5 else 0.50 if op_d >= 0.3 else (-0.75 if op_d <= -0.3 else 0.0)
+                                    m_pts = 1.00 if op_d >= 1.5 else 0.50 if op_d >= 0.3 else (-0.80 if op_d <= -0.3 else 0.0)
                                     if abs(m_pts) > 0:
                                         sc_a += m_pts
                                         rat_a.append(f"Marge opé. {'+' if op_d > 0 else ''}{op_d:.1f} pt ({'+' if m_pts >= 0 else ''}{m_pts:.2f})")
@@ -4772,7 +4778,7 @@ def _fetch_earnings_events(tk, mic_ticker, ysym, name, currency, price_now=None,
                                 pros_a.append(f"Clôture annuelle FY{fy_yr} publiée avec socle financier établi.")
                             if not cons_a:
                                 cons_a.append("Comparer la trajectoire annuelle aux objectifs moyen terme de la direction.")
-                            sc_a = round(max(-6.00, min(6.00, sc_a or 0.50)), 2)
+                            sc_a = _snap_01(sc_a or 0.50, -6.00, 6.00)
                             items.append({
                                 "id": f"earn_fy_{fy_yr}",
                                 "item_type": "earnings",
@@ -4957,7 +4963,7 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
             mult = 0.72
         elif cat == "Recommandations":
             mult = 0.85
-            if abs(raw) < 0.25:
+            if abs(raw) < 0.20:
                 if any(w in txt for w in ("buy", "achat", "outperform", "overweight", "surperformance")):
                     raw = 0.50
                     matched_pos.append("opinion positive")
@@ -4965,7 +4971,7 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
                     raw = -0.50
                     matched_neg.append("opinion négative")
         raw *= mult
-        score = round(max(-10.0, min(10.0, raw)), 2)
+        score = _snap_01(raw, -10.0, 10.0)
 
         r_parts = []
         if matched_pos:
@@ -4978,7 +4984,7 @@ def _classify_and_score_news_rule(title, summary="", hint_cat=None, hint_score=N
             r_parts.append(f"Coeff. catégorie {cat} (×{mult:.2f})")
         rationale = " • ".join(r_parts)
 
-    return cat, round(max(-10.0, min(10.0, score)), 2), rationale
+    return cat, _snap_01(score, -10.0, 10.0), rationale
 
 
 def _clean_news_title(title):
@@ -5243,7 +5249,7 @@ def _enrich_news_with_gemini_flash(name, items):
                 if 0 <= idx < len(subset):
                     sc = safe_float(row.get("score"))
                     if sc is not None:
-                        subset[idx]["score"] = round(max(-10.0, min(10.0, sc)), 2)
+                        subset[idx]["score"] = _snap_01(sc, -10.0, 10.0)
                     cat = str(row.get("cat") or "").strip()
                     if cat in NEWS_CAT_WEIGHTS:
                         subset[idx]["category"] = "Recommandations" if cat == "Analystes" else cat
@@ -5267,7 +5273,7 @@ def _enrich_news_with_gemini_flash(name, items):
 
 
 def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price_now=None):
-    """Centre de gestion des news v4.9 : Recommandations (90j) + Earnings récents (année en cours/N-1) + Communication (conférences) + Presse."""
+    """Centre de gestion des news v4.10 : Barème strict 0,10 pt • Recommandations (90j) + Earnings récents (année en cours/N-1) + Communication (conférences) + Presse."""
     # 1. Sources presse récente (90 jours) & SEC 8-K
     media_raw = []
     media_raw.extend(_fetch_yahoo_news(tk, max_items=6))
@@ -5299,7 +5305,7 @@ def fetch_stock_news_flow(mic_ticker, ysym, name, tk=None, currency="USD", price
             continue
         it_date = str(it.get("date") or "")
         # Evite doublons avec les onglets déjà structurés (Recos / Earnings / Comm)
-        if it.get("source") != "SEC 8-K" and any(len(toks & prev) / max(1, len(toks | prev)) >= 0.55 for prev in existing_special_toks if prev):
+        if it.get("source") != "SEC 8-K" and any(len(toks & prev) / max(1, len(toks | prev)) >= 0.50 for prev in existing_special_toks if prev):
             continue
         dup_target = None
         for ex in deduped_media:

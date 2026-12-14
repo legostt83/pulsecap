@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>PulseCap v4.9 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.10 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -638,7 +638,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.9</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.10</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -2366,7 +2366,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               </div>
             </div>
           `;
-        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.9.</p>`}
+        }).join("") : `<p class="text-xs text-slate-400">Aucun catalyseur fort détecté pour le moment. Ouvrez l'onglet 📰 News d'une valeur ou lancez le bot GitHub v4.10.</p>`}
       </div>
     </section>
 
@@ -6321,7 +6321,7 @@ function renderValMultipleLineChart(canvasId, dates, values, medianVal, sectorVa
 }
 
 // ============================================================================
-// CENTRE DE GESTION DES NEWS v4.9
+// CENTRE DE GESTION DES NEWS v4.10
 // - Recommandations 3 mois (90j) multi-sources + parseur structuré FR/EN
 // - Earnings récents uniquement (trimestriels année en cours + annuel N-1/N, filtre anti-2020/2021)
 // - Onglet Communication (Conférences, Investor Days, Capital Markets Days, Keynotes)
@@ -6399,6 +6399,13 @@ const KNOWN_FIRMS_JS = [
   ["Rosenblatt", ["rosenblatt"]]
 ];
 
+function snapNewsScore01(v, lo = -10, hi = 10) {
+  const n = Number(v || 0);
+  if (!isFinite(n)) return 0;
+  const clamped = Math.max(lo, Math.min(hi, n));
+  return Math.round((Math.round(clamped * 10) / 10) * 100) / 100;
+}
+
 function fmtNewsScore(v) {
   const n = Number(v || 0);
   const rounded = Math.round(n * 100) / 100;
@@ -6438,26 +6445,26 @@ function scoreAnalystRecJS(firm, actionRaw, fromGrade, toGrade, fromTarget, toTa
 
   if (act === "up" || act.startsWith("upgrade")) {
     actionLabel = "Relèvement";
-    const base = toPol > 0 ? 1.50 : 0.75;
+    const base = toPol > 0 ? 1.50 : 0.80;
     score += base;
     parts.push(`Relèvement vers ${translateGradeFrJS(toGrade) || "positif"} (+${base.toFixed(2).replace(".", ",")})`);
   } else if (act === "down" || act.startsWith("downgrade")) {
     actionLabel = "Dégradation";
-    const base = toPol < 0 ? -2.00 : -1.25;
+    const base = toPol < 0 ? -2.00 : -1.30;
     score += base;
     parts.push(`Dégradation vers ${translateGradeFrJS(toGrade) || "prudent"} (${base.toFixed(2).replace(".", ",")})`);
   } else if (act.startsWith("init")) {
     actionLabel = "Initiation";
-    const base = toPol > 0 ? 0.75 : toPol < 0 ? -0.75 : 0.10;
+    const base = toPol > 0 ? 0.80 : toPol < 0 ? -0.80 : 0.10;
     score += base;
     parts.push(`Initiation à ${translateGradeFrJS(toGrade) || "Neutre"} (${fmtNewsScore(base)})`);
   } else if (act.startsWith("reit") || act.startsWith("main")) {
     actionLabel = act.startsWith("reit") ? "Réitéré" : "Maintenu";
-    const base = toPol > 0 ? 0.25 : toPol < 0 ? -0.25 : 0.00;
+    const base = toPol > 0 ? 0.30 : toPol < 0 ? -0.30 : 0.00;
     score += base;
-    parts.push(toPol > 0 ? "Opinion positive maintenue (+0,25)" : toPol < 0 ? "Opinion prudente maintenue (-0,25)" : "Opinion neutre maintenue (0,00)");
+    parts.push(toPol > 0 ? "Opinion positive maintenue (+0,30)" : toPol < 0 ? "Opinion prudente maintenue (-0,30)" : "Opinion neutre maintenue (0,00)");
   } else {
-    const base = toPol > fromPol ? 0.75 : toPol < fromPol ? -0.75 : toPol > 0 ? 0.25 : toPol < 0 ? -0.25 : 0.00;
+    const base = toPol > fromPol ? 0.80 : toPol < fromPol ? -0.80 : toPol > 0 ? 0.30 : toPol < 0 ? -0.30 : 0.00;
     score += base;
     if (base !== 0) parts.push(`Suivi analyste (${fmtNewsScore(base)})`);
   }
@@ -6467,28 +6474,28 @@ function scoreAnalystRecJS(firm, actionRaw, fromGrade, toGrade, fromTarget, toTa
   if (fromTarget > 0 && toTarget > 0) {
     tpChg = +(((toTarget - fromTarget) / fromTarget) * 100).toFixed(1);
     if (tpChg > 0.5) {
-      const tp = tpChg >= 25 ? 1.50 : tpChg >= 12 ? 1.00 : tpChg >= 5 ? 0.50 : 0.25;
+      const tp = tpChg >= 25 ? 1.50 : tpChg >= 12 ? 1.00 : tpChg >= 5 ? 0.50 : 0.20;
       score += tp;
       parts.push(`Objectif relevé +${tpChg.toFixed(1).replace(".", ",")}% (+${tp.toFixed(2).replace(".", ",")})`);
     } else if (tpChg < -0.5) {
-      const tp = tpChg <= -25 ? -1.50 : tpChg <= -12 ? -1.00 : tpChg <= -5 ? -0.50 : -0.25;
+      const tp = tpChg <= -25 ? -1.50 : tpChg <= -12 ? -1.00 : tpChg <= -5 ? -0.50 : -0.20;
       score += tp;
       parts.push(`Objectif abaissé ${tpChg.toFixed(1).replace(".", ",")}% (${tp.toFixed(2).replace(".", ",")})`);
     }
   } else if (upPct !== null) {
     if (upPct >= 25) { score += 0.50; parts.push(`Potentiel cible +${upPct.toFixed(1).replace(".", ",")}% (+0,50)`); }
-    else if (upPct >= 10) { score += 0.25; parts.push(`Potentiel cible +${upPct.toFixed(1).replace(".", ",")}% (+0,25)`); }
+    else if (upPct >= 10) { score += 0.30; parts.push(`Potentiel cible +${upPct.toFixed(1).replace(".", ",")}% (+0,30)`); }
     else if (upPct <= -10) { score -= 0.50; parts.push(`Cible sous le cours ${upPct.toFixed(1).replace(".", ",")}% (-0,50)`); }
   }
 
   const tier1 = TIER1_FIRMS_JS.some(f => String(firm || "").toLowerCase().includes(f));
   if (tier1 && Math.abs(score) >= 0.20) {
-    const tPts = score > 0 ? 0.25 : -0.25;
+    const tPts = score > 0 ? 0.30 : -0.30;
     score += tPts;
     parts.push(`Maison Tier-1 (${fmtNewsScore(tPts)})`);
   }
 
-  score = Math.max(-4.50, Math.min(4.50, Math.round(score * 100) / 100));
+  score = snapNewsScore01(score, -4.50, 4.50);
   return { actionLabel, score, rationale: parts.join(" • ") || "Révision analyste sans variation chiffrée.", tpChg, upPct, tier1 };
 }
 
@@ -6547,10 +6554,10 @@ function parseAnalystRecFromTextJS(title, summary, source, url, dtIso, name, cur
   let sc = scObj.score, rat = scObj.rationale;
   if (fromTp === null) {
     if (/(raises price target|raises target|target raised|pt raised|relève son objectif|objectif relevé|rehausse son objectif)/.test(low)) {
-      sc = Math.max(-4.5, Math.min(4.5, Math.round((sc + 0.5) * 100) / 100));
+      sc = snapNewsScore01(sc + 0.50, -4.50, 4.50);
       rat += " • Objectif relevé (+0,50)";
     } else if (/(lowers price target|cuts target|target cut|pt lowered|abaisse son objectif|objectif abaissé|réduit son objectif)/.test(low)) {
-      sc = Math.max(-4.5, Math.min(4.5, Math.round((sc - 0.5) * 100) / 100));
+      sc = snapNewsScore01(sc - 0.50, -4.50, 4.50);
       rat += " • Objectif abaissé (-0,50)";
     }
   }
@@ -6667,13 +6674,13 @@ function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   else if (cat === "Marché & Secteur") mult = 0.72;
   else if (cat === "Recommandations") {
     mult = 0.85;
-    if (Math.abs(raw) < 0.25) {
+    if (Math.abs(raw) < 0.20) {
       if (/(buy|achat|outperform|overweight|surperformance|surpondérer)/.test(txt)) { raw = 0.50; mPos.push("opinion positive"); }
       else if (/(sell|vendre|underperform|underweight|sous-performance)/.test(txt)) { raw = -0.50; mNeg.push("opinion négative"); }
     }
   }
   raw *= mult;
-  const score = Math.max(-10, Math.min(10, Math.round(raw * 100) / 100));
+  const score = snapNewsScore01(raw, -10, 10);
   const rParts = [];
   if (mPos.length) rParts.push(`Signaux positifs : ${Array.from(new Set(mPos)).join(", ")}`);
   if (mNeg.length) rParts.push(`Signaux négatifs : ${Array.from(new Set(mNeg)).join(", ")}`);
@@ -6728,7 +6735,7 @@ function getStockNewsFlow(item, analytics) {
       const normCat = it.category === "Analystes" ? "Recommandations" : (it.category || "Marché & Secteur");
       const rawSc = Number(it.score || 0);
       const sc = (ov !== undefined && ov !== null && isFinite(ov)) ? Number(ov) : rawSc;
-      const cleanSc = Math.max(-10, Math.min(10, Math.round(sc * 100) / 100));
+      const cleanSc = snapNewsScore01(sc, -10, 10);
       const fallbackRat = it.impact_rationale || scoreNewsRuleJS(it.title, it.summary || "", normCat).rationale;
       let pros = Array.isArray(it.pros) ? it.pros : [];
       let cons = Array.isArray(it.cons) ? it.cons : [];
@@ -6740,7 +6747,7 @@ function getStockNewsFlow(item, analytics) {
       return {
         ...it,
         category: normCat,
-        origScore: Math.round(rawSc * 100) / 100,
+        origScore: snapNewsScore01(rawSc, -10, 10),
         score: cleanSc,
         content: it.content || it.summary || `Dépêche ${it.source || "Presse"} du ${it.date || ""} : « ${it.title || ""} ».`,
         highlights: Array.isArray(it.highlights) ? it.highlights : [],
@@ -6921,7 +6928,7 @@ async function fetchLiveNewsForStock(item, force = false) {
       let inter = 0;
       tk.forEach(w => { if (exTk.has(w)) inter++; });
       const u = tk.size + exTk.size - inter;
-      return u > 0 && inter / u >= 0.52;
+      return u > 0 && inter / u >= 0.50;
     });
   };
 
@@ -7042,8 +7049,7 @@ function adjustNewsScore(ticker, newsId, delta, isCustom = false) {
     const list = (state.customNews && state.customNews[ticker]) || [];
     const entry = list.find(x => x.id === newsId);
     if (entry) {
-      const next = Math.round(((Number(entry.score) || 0) + delta) * 100) / 100;
-      entry.score = Math.max(-10, Math.min(10, next));
+      entry.score = snapNewsScore01((Number(entry.score) || 0) + delta, -10, 10);
       saveLocalState();
       renderStockModal();
     }
@@ -7055,8 +7061,7 @@ function adjustNewsScore(ticker, newsId, delta, isCustom = false) {
   const curVal = curIt ? Number(curIt.score) : 0;
   state.newsOverrides = state.newsOverrides || {};
   state.newsOverrides[ticker] = state.newsOverrides[ticker] || {};
-  const next = Math.round((curVal + delta) * 100) / 100;
-  state.newsOverrides[ticker][newsId] = Math.max(-10, Math.min(10, next));
+  state.newsOverrides[ticker][newsId] = snapNewsScore01(curVal + delta, -10, 10);
   saveLocalState();
   renderStockModal();
 }
@@ -7064,7 +7069,7 @@ function adjustNewsScore(ticker, newsId, delta, isCustom = false) {
 function setExactNewsScore(ticker, newsId, rawVal, isCustom = false) {
   const num = parseFloat(rawVal);
   if (isNaN(num)) return;
-  const clamped = Math.max(-10, Math.min(10, Math.round(num * 100) / 100));
+  const clamped = snapNewsScore01(num, -10, 10);
   if (isCustom) {
     const list = (state.customNews && state.customNews[ticker]) || [];
     const entry = list.find(x => x.id === newsId);
@@ -7111,7 +7116,7 @@ function addCustomNewsNote(e) {
   const date = document.getElementById("cnDate")?.value || new Date().toISOString().slice(0, 10);
   const summary = (document.getElementById("cnSummary")?.value || "").trim();
   const url = (document.getElementById("cnUrl")?.value || "").trim();
-  const cleanSc = Math.max(-10, Math.min(10, Math.round(score * 100) / 100));
+  const cleanSc = snapNewsScore01(score, -10, 10);
 
   state.customNews = state.customNews || {};
   state.customNews[ticker] = state.customNews[ticker] || [];
@@ -7147,7 +7152,7 @@ function deleteCustomNewsNote(ticker, newsId) {
 }
 
 function onCustomNewsSliderLive(val) {
-  const v = Math.round(Number(val) * 100) / 100;
+  const v = snapNewsScore01(val, -10, 10);
   const lbl = document.getElementById("cnScoreLiveLbl");
   const numIn = document.getElementById("cnScoreNum");
   if (numIn && Number(numIn.value) !== v) numIn.value = v;
@@ -8888,8 +8893,8 @@ function renderStockModal() {
         ${activeNewsHelpOpen ? `
           <div class="rounded-xl bg-slate-900/90 border border-sky-500/30 p-3 text-[10.5px] text-slate-300 space-y-1.5 leading-relaxed">
             <div class="font-extrabold text-sky-300">📐 Barème &amp; Fenêtres temporelles (−10,00 à +10,00 • pas ±0,10)</div>
-            <div>• <b>🎯 Recommandations (3 derniers mois / 90j) :</b> Maintien Achat/Vendre (±0,25), Initiation (±0,75), Relèvement (+1,50), Dégradation (−2,00) + révision d'objectif (±0,25 à ±1,50) + bonus Tier-1 (±0,25).</div>
-            <div>• <b>📊 Résultats &amp; Transcripts (année en cours + annuel N−1/N) :</b> Surprise BNPA (−5,50 à +4,00) + CA YoY (−1,75 à +2,00) + Marge opé. (−1,25 à +0,75) + Guidance (+1,50 / −2,50). Résumé <b>Points positifs / négatifs</b> au clic.</div>
+            <div>• <b>🎯 Recommandations (3 derniers mois / 90j) :</b> Maintien Achat/Vendre (±0,30), Initiation (±0,80), Relèvement (+1,50), Dégradation (−2,00) + révision d'objectif (±0,20 à ±1,50) + bonus Tier-1 (±0,30).</div>
+            <div>• <b>📊 Résultats &amp; Transcripts (année en cours + annuel N−1/N) :</b> Surprise BNPA (−5,50 à +4,00) + CA YoY (−1,80 à +2,00) + Marge opé. (−1,30 à +0,80) + Guidance (+1,50 / −2,50). Résumé <b>Points positifs / négatifs</b> au clic.</div>
             <div>• <b>🎤 Communication (Conférences, Investor Days, CMD, Keynotes, SEC 8-K 7.01) :</b> Synthèse <b>Points positifs / négatifs</b> + note d'impact moyenne.</div>
             <div>• <b>News critiques (onglet Toutes) :</b> Fond <span class="text-emerald-300 font-bold">vert émeraude</span> dès <b>+4,00</b> • Fond <span class="text-rose-300 font-bold">rouge corail</span> dès <b>−4,00</b>.</div>
           </div>
