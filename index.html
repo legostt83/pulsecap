@@ -10,6 +10,7 @@
   <link rel="manifest" href="./manifest.json?v=4" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
+  <link rel="preload" as="image" href="./icon-hd.png?v=4" />
   <title>PulseCap v4.13 — Outil Boursier, Recherche & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -750,9 +751,123 @@
     #toastBox {
       transition: all 0.25s ease;
     }
+    /* ======================================================================
+       ÉCRAN D'OUVERTURE GRAND FORMAT (SPLASH SCREEN HTML SUR FOND #01040A)
+       ====================================================================== */
+    #appSplash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: #01040A;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+      opacity: 1;
+      transition: opacity 0.42s ease, transform 0.42s ease;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #appSplash.splash-hide {
+      opacity: 0;
+      transform: scale(1.03);
+      pointer-events: none;
+    }
+    .app-splash-logo-wrap {
+      position: relative;
+      width: min(84vw, 56dvh, 420px);
+      aspect-ratio: 1 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: appSplashIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    .app-splash-logo-wrap::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      box-shadow: inset 0 0 24px 12px #01040A;
+    }
+    .app-splash-logo {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .app-splash-meta {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      text-align: center;
+      animation: appSplashIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+    }
+    .app-splash-sub {
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(212, 175, 110, 0.78);
+      font-weight: 600;
+    }
+    .app-splash-bar {
+      width: min(46vw, 180px);
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+    }
+    .app-splash-bar-fill {
+      width: 45%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #D97706, #F59E0B, #34D399);
+      animation: appSplashSlide 1.15s ease-in-out infinite;
+    }
+    @keyframes appSplashIn {
+      from { opacity: 0; transform: scale(0.95); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    @keyframes appSplashSlide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(240%); }
+    }
   </style>
 </head>
 <body class="min-h-screen antialiased">
+
+<!-- FULLSCREEN SPLASH SCREEN -->
+<div id="appSplash" onclick="hideAppSplash(true)" role="status" aria-label="Chargement de PulseCap">
+  <div class="app-splash-logo-wrap">
+    <img src="./icon-hd.png?v=4" alt="PulseCap" class="app-splash-logo" decoding="async" fetchpriority="high" />
+  </div>
+  <div class="app-splash-meta">
+    <div class="app-splash-sub">Suivi Boursier &bull; Cap 100k&euro;</div>
+    <div class="app-splash-bar"><div class="app-splash-bar-fill"></div></div>
+  </div>
+</div>
+<script>
+(function() {
+  window._splashStart = Date.now();
+  window._splashDone = false;
+  window.hideAppSplash = function(immediate) {
+    if (window._splashDone) return;
+    var el = document.getElementById("appSplash");
+    if (!el) { window._splashDone = true; return; }
+    var elapsed = Date.now() - window._splashStart;
+    var wait = immediate ? 0 : Math.max(0, 950 - elapsed);
+    window._splashDone = true;
+    setTimeout(function() {
+      el.classList.add("splash-hide");
+      setTimeout(function() { if (el && el.parentNode) el.parentNode.removeChild(el); }, 450);
+    }, wait);
+  };
+  setTimeout(function() { window.hideAppSplash(true); }, 2600);
+})();
+</script>
 
 <!-- TOAST NOTIFICATION -->
 <div id="toastBox" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-2xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-xl whitespace-nowrap"></div>
@@ -11989,11 +12104,14 @@ syncLandscapeClass();
 try {
   loadLocalState();
   render();
-  fetchMarketData(false);
+  Promise.resolve(fetchMarketData(false)).finally(() => {
+    if (window.hideAppSplash) window.hideAppSplash(false);
+  });
 } catch (bootErr) {
   console.error("PulseCap boot error:", bootErr);
   const b = document.getElementById("syncBadge");
   if (b) b.innerHTML = `<span class="text-rose-400">⚠️ Erreur démarrage :</span> ${String(bootErr && bootErr.message || bootErr)}`;
+  if (window.hideAppSplash) window.hideAppSplash(true);
 }
 </script>
 </body>
