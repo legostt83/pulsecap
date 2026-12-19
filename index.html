@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.13 — Outil Boursier, Recherche & Cap 100k€</title>
+  <title>PulseCap v4.14 — Outil Boursier, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -880,7 +880,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.13</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.14</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -941,6 +941,14 @@
   <div id="compareModalPanel" class="sheet-panel modal-wide w-full p-4 md:p-5 space-y-4">
     <div class="w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
     <div id="compareModalContent"></div>
+  </div>
+</div>
+
+<!-- 1-VS-1 ARBITRAGE / SWITCH SIMULATOR MODAL (🔀 ARBITRER) -->
+<div id="switchModal" class="hidden fixed inset-0 z-[56] sheet-backdrop flex flex-col justify-end md:justify-center md:p-4" onclick="if(event.target===this) closeSwitchModal()">
+  <div id="switchModalPanel" class="sheet-panel modal-wide w-full p-4 md:p-5 space-y-4">
+    <div class="w-10 h-1 bg-slate-600 rounded-full mx-auto md:hidden"></div>
+    <div id="switchModalContent"></div>
   </div>
 </div>
 
@@ -1211,6 +1219,8 @@ let state = {
   targetCapital: 100000,
   monthlyDca: 500,
   procheMargin: 0.05,
+  autoPortStatus: true,
+  scoreHistory: { lastLabel: "", prev: {}, curr: {} },
   apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "" }
 };
 
@@ -1277,6 +1287,11 @@ let activeNewsDetailId = null;
 let activeNewsHelpOpen = false;
 let activeEditConfirmDelete = false;
 let activeEditBuyOpen = false;
+let activeOrderPlanOpen = false;
+let activeOrderBudget = 500;
+let activeOrderSplit = "30-35-35";
+let activeSwitch = null;
+let activeSwitchConfirmExec = false;
 const liveNewsCache = {};
 let activeFvViewMode = "chart";
 let activeFvDraft = null;
@@ -1325,7 +1340,20 @@ function loadLocalState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed.portfolio && parsed.wl1 && parsed.wl2) {
-        state = { ...state, ...parsed, apiConfig: { ...state.apiConfig, ...(parsed.apiConfig || {}) }, customTickers: parsed.customTickers || {}, fvSims: parsed.fvSims || {}, regStarts: parsed.regStarts || {}, newsOverrides: parsed.newsOverrides || {}, customNews: parsed.customNews || {} };
+        state = {
+          ...state,
+          ...parsed,
+          autoPortStatus: parsed.autoPortStatus !== undefined ? !!parsed.autoPortStatus : true,
+          scoreHistory: parsed.scoreHistory && typeof parsed.scoreHistory === "object"
+            ? { lastLabel: parsed.scoreHistory.lastLabel || "", prev: parsed.scoreHistory.prev || {}, curr: parsed.scoreHistory.curr || {} }
+            : { lastLabel: "", prev: {}, curr: {} },
+          apiConfig: { ...state.apiConfig, ...(parsed.apiConfig || {}) },
+          customTickers: parsed.customTickers || {},
+          fvSims: parsed.fvSims || {},
+          regStarts: parsed.regStarts || {},
+          newsOverrides: parsed.newsOverrides || {},
+          customNews: parsed.customNews || {}
+        };
       }
     }
     // Migration automatique SpaceX (PRIVÉ:SPACEX -> XNAS:SPCX au NASDAQ)
@@ -1592,6 +1620,7 @@ async function fetchMarketData(manual = false) {
     state.wl1.forEach(w => mergeItem(w, false));
     state.wl2.forEach(w => mergeItem(w, false));
 
+    try { recordScoreSnapshot(md.updated_label || ""); } catch (e) {}
     saveLocalState();
     const isLive = Object.values(stocksMap).some(s => s.live_analytics);
     badge.innerHTML = isLive
@@ -1668,9 +1697,10 @@ function fmtEur(v) { return new Intl.NumberFormat("fr-FR", { style: "currency", 
 function fmtNum(v, d = 2) { return new Intl.NumberFormat("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d }).format(v || 0); }
 function fmtPct(v, sign = true) { return (sign && v > 0 ? "+" : "") + ((v || 0) * 100).toFixed(1).replace(".", ",") + " %"; }
 
-function computePortfolioMetrics() {
+function computePortfolioMetrics(customList = null) {
+  const srcList = customList || state.portfolio;
   let totalVal = 0, totalCost = 0, totalWeightedUpside = 0;
-  const rows = state.portfolio.map(p => {
+  const rows = srcList.map(p => {
     const fx = fxOf(p.currency);
     const valEur = (p.qty || 0) * (p.price || 0) * fx;
     const costEur = (p.qty || 0) * (p.pru || 0) * fx;
@@ -1678,22 +1708,44 @@ function computePortfolioMetrics() {
     const pnlPct = p.pru > 0 ? (p.price - p.pru) / p.pru : 0;
     const upside = p.price > 0 && p.consensus > 0 ? (p.consensus - p.price) / p.price : 0;
     const p52 = pos52(p);
+    const analytics = getStockAnalytics(p);
     const sc = getUnifiedStockScores(p);
-    const scoreQual = sc.qualScore;
-    const scorePot = sc.potScore;
+    const tech = getTechChartData(p, analytics);
+    const nf = getStockNewsFlow(p, analytics);
+    const wf = computeWeinsteinAndFomo(p, analytics, tech, sc.reg || { zScore: sc.zScore });
+    const redFlags = computeStockRedFlags(p, analytics, wf, nf);
+    const macroEngine = getMacroEngine(p);
     totalVal += valEur;
     totalCost += costEur;
     totalWeightedUpside += valEur * upside;
-    return { ...p, valEur, costEur, pnlEur, pnlPct, upside, p52, scoreQual, scorePot, zScore: sc.zScore };
+    return {
+      ...p,
+      manualStatus: p.status,
+      valEur, costEur, pnlEur, pnlPct, upside, p52,
+      scoreQual: sc.qualScore, scorePot: sc.potScore,
+      deltaQual: getScoreDelta(p.ticker, "qual"),
+      deltaPot: getScoreDelta(p.ticker, "pot"),
+      zScore: sc.zScore,
+      weinstein: wf,
+      redFlags,
+      newsFlow: nf,
+      macroEngine
+    };
   });
-  rows.forEach(r => r.weight = totalVal > 0 ? r.valEur / totalVal : 0);
+  rows.forEach(r => {
+    r.weight = totalVal > 0 ? r.valEur / totalVal : 0;
+    const autoEval = computeAutoPortfolioStatus(r, r.weinstein, r.newsFlow, r.redFlags);
+    r.autoStatus = autoEval.status;
+    r.autoReason = autoEval.reason;
+    r.status = (state.autoPortStatus && !r.lockStatus) ? r.autoStatus : r.manualStatus;
+  });
 
   const byKey = key => {
     const map = {};
     rows.forEach(r => { map[r[key]] = (map[r[key]] || 0) + r.valEur; });
     return map;
   };
-  const bySector = byKey("sector"), byCycle = byKey("cycle"), byProfile = byKey("profile"), byEnv = byKey("env"), byCurr = byKey("currency");
+  const bySector = byKey("sector"), byCycle = byKey("cycle"), byProfile = byKey("profile"), byEnv = byKey("env"), byCurr = byKey("currency"), byMacro = byKey("macroEngine");
   const maxLineW = rows.length ? Math.max(...rows.map(r => r.weight)) : 0;
   const maxSecEntry = Object.entries(bySector).sort((a, b) => b[1] - a[1])[0] || ["-", 0];
   const maxSecW = totalVal > 0 ? maxSecEntry[1] / totalVal : 0;
@@ -1722,7 +1774,7 @@ function computePortfolioMetrics() {
     rows, totalVal, totalCost, totalPnl: totalVal - totalCost,
     totalPnlPct: totalCost > 0 ? (totalVal - totalCost) / totalCost : 0,
     nPos, maxLineW, maxSecName: maxSecEntry[0], maxSecW, moteurW, specW, activeCycles,
-    weightedUpside, peaW, nonEurW, estCagr, bySector, byCycle, byProfile, byEnv, byCurr, portScore,
+    weightedUpside, peaW, nonEurW, estCagr, bySector, byCycle, byProfile, byEnv, byCurr, byMacro, portScore,
     criteria: [
       { name: "1. Concentration & Conviction", meas: `${fmtPct(maxLineW, false)} • ${nPos} lignes`, target: "≤18% & 7–18 lignes", score: c1, max: 15, diag: nPos > 25 ? `Dispersion élevée (${nPos} lignes) : consolidez les micro-lignes.` : "Conviction bien calibrée." },
       { name: "2. Plafond Sectoriel Macro", meas: fmtPct(maxSecW, false), target: "≤ 25 % / secteur", score: c2, max: 20, diag: maxSecW <= 0.25 ? `Respecté (1er : ${maxSecEntry[0]}).` : `${maxSecEntry[0]} dépasse 25%.` },
@@ -1765,8 +1817,20 @@ function computeWlMetrics(list, pm) {
     const pert = w.price > 0 ? opp + eq : 0;
     const verdict = pert >= 75 ? "⭐ PRIORITAIRE" : pert >= 60 ? "✅ PERTINENT" : pert >= 45 ? "🟠 À SURVEILLER" : "⚪ FAIBLE";
     const promoteReady = (status === "🟢 ACHAT" || w.news === "🔥 Catalyseur fort" || pert >= 75);
+    const analytics = getStockAnalytics(w);
     const sc = w.price > 0 ? getUnifiedStockScores(w) : { qualScore: null, potScore: null, zScore: null };
-    return { ...w, p52, potFv, distBuy, status, opp, eq, pert, verdict, promoteReady, zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore };
+    const tech = w.price > 0 ? getTechChartData(w, analytics) : null;
+    const nf = getStockNewsFlow(w, analytics);
+    const wf = w.price > 0 ? computeWeinsteinAndFomo(w, analytics, tech, { zScore: sc.zScore }) : null;
+    const redFlags = w.price > 0 ? computeStockRedFlags(w, analytics, wf, nf) : [];
+    const macroEngine = getMacroEngine(w);
+    return {
+      ...w, p52, potFv, distBuy, status, opp, eq, pert, verdict, promoteReady,
+      zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore,
+      deltaQual: getScoreDelta(w.ticker, "qual"),
+      deltaPot: getScoreDelta(w.ticker, "pot"),
+      weinstein: wf, redFlags, newsFlow: nf, macroEngine
+    };
   });
 }
 
@@ -1812,7 +1876,93 @@ function newsScorePill(nf) {
   return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${cls}">📰 ${sc > 0 ? "+" : ""}${sc.toFixed(1).replace(".", ",")}</span>`;
 }
 
-function scorePill(label, score) {
+const MACRO_ENGINES = [
+  "🤖 Capex IA & Datacenters",
+  "🛡️ Défense, Spatial & Cyber",
+  "🏰 Compounders & Santé",
+  "🥇 Refuge, Or & Matières 1ères",
+  "🛒 Conso, Plateformes & Finance",
+  "🏗️ Industrie, Robotique & Utilities"
+];
+
+function getMacroEngine(item) {
+  if (!item) return MACRO_ENGINES[5];
+  if (item.macroEngine && MACRO_ENGINES.includes(item.macroEngine)) return item.macroEngine;
+  const sec = (item.sector || "").toLowerCase();
+  const sub = (item.subsector || "").toLowerCase();
+  const nm = (item.name || "").toLowerCase();
+  const tk = (item.ticker || "").toUpperCase();
+
+  // 1. Capex IA & Datacenters (Semis + Optique + Hyperscalers/IA + Refroidissement/Grid Datacenters + Nucléaire IA)
+  if (
+    sec.includes("semi-conducteurs") || sec.includes("optique") ||
+    sub.includes("hyperscalers") ||
+    ["XNYS:VRT", "XNYS:ETN", "XNAS:CEG", "XNYS:GEV", "XETR:ENR", "MTAA:PRY", "XPAR:SU", "XNYS:BE", "XNAS:PLTR", "XNAS:AMSC", "XMAD:ART", "XPAR:ALSTI", "XNYS:VST", "XNYS:PWR", "XNAS:META", "XNAS:MSFT", "XNAS:GOOGL"].includes(tk)
+  ) return "🤖 Capex IA & Datacenters";
+
+  // 2. Défense, Spatial & Cybersécurité
+  if (sec.includes("défense") || sub.includes("cybersécurité")) {
+    return "🛡️ Défense, Spatial & Cyber";
+  }
+
+  // 3. Refuge, Or, Matières Premières & Énergie Fossile / Uranium
+  if (sec.includes("matériaux critiques") || sec.includes("énergie fossile") || sec.includes("nucléaire")) {
+    return "🥇 Refuge, Or & Matières 1ères";
+  }
+
+  // 4. Compounders Qualité, Santé & Paiements B2B / Logiciels Critiques
+  if (
+    sec.includes("santé") || sec.includes("biotech") ||
+    sec.includes("logiciels") ||
+    sub.includes("réseaux de paiement") || sub.includes("bourses & données") || sub.includes("luxe") ||
+    nm.includes("ferrari") || nm.includes("hermès") || nm.includes("lvmh")
+  ) return "🏰 Compounders & Santé";
+
+  // 5. Consommation, Plateformes, Fintech & Banques/Assurances
+  if (sec.includes("consommation") || sec.includes("banques") || sec.includes("paiements")) {
+    return "🛒 Conso, Plateformes & Finance";
+  }
+
+  return "🏗️ Industrie, Robotique & Utilities";
+}
+
+function isPeaEligible(item) {
+  if (!item) return false;
+  if (item.env === "PEA") return true;
+  if (item.yahoo) return yahooToMicAndPea(item.yahoo).pea;
+  const mic = (item.ticker || "").split(":")[0].toUpperCase();
+  return ["XPAR","XAMS","XETR","MTAA","XMAD","XBRU","XCSE","XATH","XOSL","XSTO","XHEL","XLIS","XWBO","XDUB"].includes(mic);
+}
+
+function recordScoreSnapshot(syncLabel) {
+  state.scoreHistory = state.scoreHistory || { lastLabel: "", prev: {}, curr: {} };
+  const sh = state.scoreHistory;
+  const lbl = String(syncLabel || "").trim();
+  const nextCurr = {};
+  const seen = new Set();
+  [...state.portfolio, ...state.wl1, ...state.wl2].forEach(it => {
+    if (!it || !it.ticker || seen.has(it.ticker) || !(it.price > 0)) return;
+    seen.add(it.ticker);
+    const sc = getUnifiedStockScores(it);
+    nextCurr[it.ticker] = { pot: sc.potScore, qual: sc.qualScore, price: it.price };
+  });
+  if (lbl && sh.lastLabel && sh.lastLabel !== lbl && Object.keys(sh.curr || {}).length > 0) {
+    sh.prev = { ...sh.curr };
+  }
+  sh.curr = nextCurr;
+  if (lbl) sh.lastLabel = lbl;
+}
+
+function getScoreDelta(ticker, field) {
+  const sh = state.scoreHistory;
+  if (!sh || !sh.prev || !sh.prev[ticker] || !sh.curr || !sh.curr[ticker]) return 0;
+  const oldV = sh.prev[ticker][field];
+  const newV = sh.curr[ticker][field];
+  if (oldV === undefined || newV === undefined || oldV === null || newV === null) return 0;
+  return Math.round(newV - oldV);
+}
+
+function scorePill(label, score, delta = 0) {
   if (score === null || score === undefined || !isFinite(score)) return "";
   const cls = score >= 75
     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
@@ -1821,7 +1971,239 @@ function scorePill(label, score) {
     : score >= 45
     ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
     : "bg-rose-500/20 text-rose-300 border border-rose-500/30";
-  return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${cls}">${label} ${Math.round(score)}</span>`;
+  const dHtml = (delta && Math.abs(delta) >= 1)
+    ? ` <span class="${delta > 0 ? 'text-emerald-300' : 'text-rose-300'} text-[9px] font-extrabold">${delta > 0 ? '▲+' + delta : '▼' + delta}</span>`
+    : "";
+  return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${cls}">${label} ${Math.round(score)}${dHtml}</span>`;
+}
+
+function computeWeinsteinAndFomo(item, analytics, tech, reg) {
+  const pNow = item && item.price > 0 ? item.price : 0;
+  const p52 = pos52(item || {});
+  const z = reg && isFinite(reg.zScore) ? reg.zScore : null;
+  let mm200Now = null, mm200Prev = null, slopePct = 0, aboveMM200 = null, mm200DistPct = null;
+
+  if (tech && Array.isArray(tech.mm200)) {
+    const validIdx = [];
+    for (let i = 0; i < tech.mm200.length; i++) {
+      if (tech.mm200[i] !== null && isFinite(tech.mm200[i]) && tech.mm200[i] > 0) validIdx.push(i);
+    }
+    if (validIdx.length >= 2) {
+      mm200Now = tech.mm200[validIdx[validIdx.length - 1]];
+      const look = Math.max(0, validIdx.length - (tech.isDaily ? 22 : 6));
+      mm200Prev = tech.mm200[validIdx[look]];
+      if (mm200Prev > 0) slopePct = (mm200Now - mm200Prev) / mm200Prev;
+    }
+  } else if (analytics && analytics.reg_series && Array.isArray(analytics.reg_series.raw_prices) && analytics.reg_series.raw_prices.length >= 45) {
+    const rp = analytics.reg_series.raw_prices;
+    const sma40 = computeSMA(rp, 40);
+    const vIdx = sma40.map((v, i) => v ? i : -1).filter(i => i >= 0);
+    if (vIdx.length >= 2) {
+      mm200Now = sma40[vIdx[vIdx.length - 1]];
+      mm200Prev = sma40[vIdx[Math.max(0, vIdx.length - 6)]];
+      if (mm200Prev > 0) slopePct = (mm200Now - mm200Prev) / mm200Prev;
+    }
+  }
+
+  let stage = null, stageLabel = "Stade N/A", stageCls = "bg-slate-800 text-slate-400 border-slate-700";
+  if (pNow > 0 && mm200Now && mm200Now > 0) {
+    mm200DistPct = (pNow - mm200Now) / mm200Now;
+    aboveMM200 = pNow >= mm200Now;
+    if (mm200DistPct > 0.02 && slopePct > 0.005) {
+      if (p52 >= 0.90 && (z !== null && z >= 1.2)) {
+        stage = 3; stageLabel = "S3 Distribution"; stageCls = "bg-amber-500/20 text-amber-300 border-amber-500/40";
+      } else {
+        stage = 2; stageLabel = "S2 Haussier"; stageCls = "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+      }
+    } else if (mm200DistPct < -0.02 && slopePct < -0.004) {
+      stage = 4; stageLabel = "S4 Baissier"; stageCls = "bg-rose-500/20 text-rose-300 border-rose-500/40";
+    } else if (Math.abs(mm200DistPct) <= 0.06 && Math.abs(slopePct) <= 0.015) {
+      if (p52 >= 0.65) {
+        stage = 3; stageLabel = "S3 Sommet"; stageCls = "bg-amber-500/20 text-amber-300 border-amber-500/40";
+      } else {
+        stage = 1; stageLabel = "S1 Base"; stageCls = "bg-sky-500/20 text-sky-300 border-sky-500/40";
+      }
+    } else if (aboveMM200) {
+      stage = 2; stageLabel = "S2 Reprise"; stageCls = "bg-teal-500/20 text-teal-300 border-teal-500/40";
+    } else {
+      stage = 4; stageLabel = "S4 Repli"; stageCls = "bg-rose-500/15 text-rose-300 border-rose-500/35";
+    }
+  }
+
+  const fomoReasons = [];
+  if (pNow > 0 && item.high52 > 0 && pNow >= item.high52 * 0.95) {
+    fomoReasons.push(`à ${Math.max(0, Math.round((1 - pNow / item.high52) * 100))}% du plus haut 52s (ATH)`);
+  } else if (p52 >= 0.93) {
+    fomoReasons.push(`en sommet de range 52s (${Math.round(p52 * 100)}%)`);
+  }
+  if (z !== null && z >= 1.3) {
+    fomoReasons.push(`tendu sur le canal (+${z.toFixed(1)}σ)`);
+  }
+  if (mm200DistPct !== null && mm200DistPct >= 0.28) {
+    fomoReasons.push(`étiré de +${Math.round(mm200DistPct * 100)}% au-dessus de la MM200`);
+  }
+  const isFomo = fomoReasons.length > 0;
+
+  return { stage, stageLabel, stageCls, aboveMM200, mm200Now, mm200DistPct, slopePct, isFomo, fomoReasons };
+}
+
+function computeStockRedFlags(item, analytics, wf, nf) {
+  const flags = [];
+  if (!item || !analytics) return flags;
+  const q = normalizeQuantForDisplay(item, analytics);
+  const bb = (analytics && analytics.buybacks) || {};
+
+  const shRate = bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null ? bb.annual_rate_pct : q.shares_cagr;
+  if (shRate !== null && shRate !== undefined && isFinite(shRate) && shRate > 1.5) {
+    flags.push({ tag: `Dilution +${Number(shRate).toFixed(1).replace(".", ",")}%/an`, detail: "Le nombre d'actions augmente rapidement (> +1,5%/an)." });
+  }
+  const sbcLast = lastValid(q.sbc_fcf);
+  if (sbcLast !== null && isFinite(sbcLast) && sbcLast > 20) {
+    flags.push({ tag: `SBC/FCF ${sbcLast.toFixed(0)}%`, detail: "Rémunération en actions lourde face au Free Cash Flow (> 20%)." });
+  }
+  const spreadAvg = avgValid(q.roic_minus_wacc);
+  if (spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
+    flags.push({ tag: `ROIC < WACC (${spreadAvg.toFixed(1).replace(".", ",")}%)`, detail: "Rentabilité du capital inférieure au coût du capital." });
+  }
+  const ndLast = lastValid(q.net_debt_ebitda);
+  if (ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
+    flags.push({ tag: `Dette ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`, detail: "Endettement élevé (> 3,2x EBITDA)." });
+  }
+  if (wf && wf.stage === 4) {
+    flags.push({ tag: "Weinstein S4 (Baissier)", detail: "Cours sous une MM200 descendante — attendre stabilisation S1/S2." });
+  }
+  if (nf && nf.counts && nf.counts.total > 0 && nf.avgScore <= -3.0) {
+    flags.push({ tag: `News ${nf.avgScore.toFixed(1).replace(".", ",")}`, detail: "Flux d'actualités nettement dégradé." });
+  }
+  if (isPeaEligible(item) && item.env && item.env !== "PEA") {
+    flags.push({ tag: "Éligible PEA en CTO", detail: "Cette valeur européenne est éligible PEA (fiscalité optimisable)." });
+  }
+  return flags;
+}
+
+function computeAutoPortfolioStatus(row, wf, nf, flags) {
+  const qual = row.scoreQual ?? 60;
+  const pot = row.scorePot ?? 50;
+  const z = row.zScore;
+  const newsSc = nf && nf.counts && nf.counts.total > 0 ? nf.avgScore : 0;
+
+  // 1. Alerte Thèse / Vendre
+  if (qual < 45) return { status: "🔴 VENDRE", reason: `Qualité fondamentale faible (${qual}/100)` };
+  if (newsSc <= -3.5 && wf && wf.aboveMM200 === false) return { status: "🔴 VENDRE", reason: `News ${newsSc.toFixed(1)} + cassure MM200` };
+  if (qual < 55 && row.pnlPct <= -0.35 && flags.length >= 2) return { status: "🔴 VENDRE", reason: `Thèse fragilisée (Qual. ${qual}, ${flags.length} red flags)` };
+
+  // 2. Prise de bénéfice / Alléger
+  if (((z !== null && z >= 1.5) || pot <= 34) && row.pnlPct >= 0.25) {
+    return { status: "💰 PRISE DE BÉNÉFICE", reason: `Tendu (Pot. ${pot}${z !== null ? ", Z +" + z.toFixed(1) + "σ" : ""}) & PV ${fmtPct(row.pnlPct)}` };
+  }
+  if (((z !== null && z >= 1.2) || pot <= 38) && row.weight >= 0.12) {
+    return { status: "🟠 ALLÉGER", reason: `Ligne lourde (${fmtPct(row.weight, false)}) en zone tendue` };
+  }
+
+  // 3. Achat Fort / Renforcer (respecte le filtre Anti-FOMO !)
+  if (qual >= 72 && pot >= 72 && !(wf && wf.isFomo) && newsSc >= -1.0 && ((z !== null && z <= -0.8) || row.p52 <= 0.25)) {
+    return { status: "🟢 ACHAT FORT", reason: `Haute qualité (${qual}) en forte décote (Pot. ${pot})` };
+  }
+  if (qual >= 64 && pot >= 60 && !(wf && wf.isFomo) && newsSc >= -1.5 && ((z !== null && z <= -0.25) || row.upside >= 0.22)) {
+    return { status: "🟢 RENFORCER", reason: `Solide (Qual. ${qual}) & décote attractive (Pot. ${pot})` };
+  }
+
+  // 4. Arbitrer (micro-ligne dispersée ou couple Qual/Pot faible)
+  if (row.valEur > 0 && row.valEur < 110 && row.weight < 0.015 && qual < 72) {
+    return { status: "🔄 ARBITRER", reason: `Micro-ligne (${fmtEur(row.valEur)}) à consolider` };
+  }
+  if (qual < 58 && pot < 52) {
+    return { status: "🔄 ARBITRER", reason: `Couple Qual. ${qual} / Pot. ${pot} inférieur aux cibles WL1` };
+  }
+
+  return { status: "⚪ CONSERVER", reason: `Équilibré (Qual. ${qual} • Pot. ${pot})` };
+}
+
+function computeOrderPlan(item, analytics, tech, reg, wf, budgetEur, splitKey = "30-35-35") {
+  const pNow = item && item.price > 0 ? item.price : 0;
+  if (pNow <= 0) return null;
+  const fx = fxOf(item.currency);
+  const splitsMap = {
+    "30-35-35": [0.30, 0.35, 0.35],
+    "25-35-40": [0.25, 0.35, 0.40],
+    "50-50": [0.50, 0.50]
+  };
+  const weights = splitsMap[splitKey] || splitsMap["30-35-35"];
+  const sum = tech && tech.summary ? tech.summary : null;
+  const supCT = sum && sum.ct && sum.ct.sup > 0 && sum.ct.sup < pNow ? sum.ct.sup : null;
+  const supMT = sum && sum.mt && sum.mt.sup > 0 && sum.mt.sup < pNow ? sum.mt.sup : null;
+  const supLT = sum && sum.lt && sum.lt.sup > 0 && sum.lt.sup < pNow ? sum.lt.sup : null;
+  const mm200 = wf && wf.mm200Now > 0 && wf.mm200Now < pNow * 0.99 && wf.mm200Now > pNow * 0.72 ? wf.mm200Now : null;
+  const dn1 = reg && reg.dn1 && reg.dn1.length ? reg.dn1[reg.histLen - 1] : null;
+  const dn1Valid = dn1 && dn1 < pNow * 0.98 && dn1 > pNow * 0.68 ? dn1 : null;
+  const dn15 = (reg && reg.centerNow && reg.sigma) ? +(reg.centerNow * Math.exp(-1.5 * reg.sigma)).toFixed(2) : null;
+  const dn15Valid = dn15 && dn15 < pNow * 0.95 && dn15 > pNow * 0.58 ? dn15 : null;
+
+  // Palier 1 : si FOMO actif, décale l'entrée de -4% à -6% ou sur Support CT (jamais au prix marché ATH !)
+  let p1, lbl1;
+  if (wf && wf.isFomo) {
+    if (supCT && supCT <= pNow * 0.965 && supCT >= pNow * 0.86) { p1 = supCT; lbl1 = "Repli Support CT (Anti-FOMO)"; }
+    else { p1 = pNow * 0.945; lbl1 = "Repli -5,5% (Anti-FOMO)"; }
+  } else {
+    if (supCT && supCT >= pNow * 0.92 && supCT <= pNow * 0.992) { p1 = supCT; lbl1 = "Support Court Terme"; }
+    else { p1 = pNow * 0.98; lbl1 = "Limite -2% sous cours"; }
+  }
+
+  // Palier 2 : MM200, Canal -1σ, ou Support MT
+  let p2 = null, lbl2 = "";
+  const cand2 = [
+    mm200 ? { p: mm200, lbl: "Moyenne Mobile 200" } : null,
+    dn1Valid ? { p: dn1Valid, lbl: "Canal Régression -1σ" } : null,
+    supMT ? { p: supMT, lbl: "Support Moyen Terme" } : null
+  ].filter(c => c && c.p < p1 * 0.975 && c.p >= p1 * 0.80);
+  if (cand2.length) {
+    cand2.sort((a, b) => b.p - a.p);
+    p2 = cand2[0].p; lbl2 = cand2[0].lbl;
+  } else {
+    p2 = p1 * 0.935; lbl2 = "Palier intermédiaire (-6,5%)";
+  }
+
+  // Palier 3 : Support MT/LT ou Canal -1.5σ
+  let p3 = null, lbl3 = "";
+  const cand3 = [
+    supMT ? { p: supMT, lbl: "Support Moyen Terme" } : null,
+    dn15Valid ? { p: dn15Valid, lbl: "Canal Régression -1,5σ" } : null,
+    supLT ? { p: supLT, lbl: "Support Long Terme" } : null
+  ].filter(c => c && c.p < p2 * 0.97 && c.p >= p2 * 0.78);
+  if (cand3.length) {
+    cand3.sort((a, b) => b.p - a.p);
+    p3 = cand3[0].p; lbl3 = cand3[0].lbl;
+  } else {
+    p3 = p2 * 0.925; lbl3 = "Zone sécurité (-7,5%)";
+  }
+
+  const prices = weights.length === 2 ? [p1, p2] : [p1, p2, p3];
+  const labels = weights.length === 2 ? [lbl1, lbl2] : [lbl1, lbl2, lbl3];
+
+  let totalShares = 0, totalCurrCost = 0;
+  const tiers = weights.map((w, i) => {
+    const limPrice = +prices[i].toFixed(2);
+    const eurAmt = +(budgetEur * w).toFixed(2);
+    const currAmt = fx > 0 ? eurAmt / fx : eurAmt;
+    const sharesFrac = limPrice > 0 ? currAmt / limPrice : 0;
+    const sharesInt = Math.floor(sharesFrac);
+    totalShares += sharesFrac;
+    totalCurrCost += currAmt;
+    return {
+      idx: i + 1,
+      weightPct: Math.round(w * 100),
+      label: labels[i],
+      limitPrice: limPrice,
+      discPct: (limPrice - pNow) / pNow,
+      eurAmt,
+      sharesFrac,
+      sharesInt
+    };
+  });
+
+  const avgPru = totalShares > 0 ? totalCurrCost / totalShares : pNow;
+  const avgDisc = (avgPru - pNow) / pNow;
+  return { tiers, totalShares, avgPru, avgDisc, budgetEur };
 }
 
 function getUnifiedStockScores(item) {
@@ -2291,6 +2673,14 @@ function renderPortefeuille(el, pm) {
         <div class="bg-slate-900/50 rounded-xl p-2"><div class="text-slate-400 text-[10px]">CTO Trade Rep.</div><div class="font-bold text-white">${fmtEur(pm.byEnv["CTO (Trade Republic)"] || 0)}</div></div>
         <div class="bg-slate-900/50 rounded-xl p-2"><div class="text-slate-400 text-[10px]">CTO IBKR</div><div class="font-bold text-white">${fmtEur(pm.byEnv["CTO (IBKR)"] || 0)}</div></div>
       </div>
+      <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-700/40">
+        <button onclick="state.autoPortStatus=!state.autoPortStatus;saveLocalState();render();showToast(state.autoPortStatus?'🤖 Statuts dynamiques activés':'✏️ Statuts manuels activés')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.autoPortStatus ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-slate-900/70 text-slate-300 border-slate-700'}">
+          ${state.autoPortStatus ? '🤖 Statuts : Auto' : '✏️ Statuts : Manuel'}
+        </button>
+        <button onclick="openSwitchModal()" class="px-3 py-1.5 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/40 text-[11px] font-bold transition">
+          🔀 Simuler un arbitrage
+        </button>
+      </div>
     </section>
 
     <div class="space-y-2.5">
@@ -2335,10 +2725,13 @@ function renderPortefeuille(el, pm) {
             </div>
             <div class="flex items-center justify-between gap-2 pt-1">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}">${r.status}</span>
-                ${scorePill("Qual.", r.scoreQual)}
-                ${scorePill("Pot.", r.scorePot)}
-                ${newsScorePill(getStockNewsFlow(r, getStockAnalytics(r)))}
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${r.autoReason || ''}">${r.status}</span>
+                ${scorePill("Qual.", r.scoreQual, r.deltaQual)}
+                ${scorePill("Pot.", r.scorePot, r.deltaPot)}
+                ${r.weinstein && r.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${r.weinstein.stageCls}">${r.weinstein.stageLabel}</span>` : ""}
+                ${r.weinstein && r.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
+                ${r.redFlags && r.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${r.redFlags.length}</span>` : ""}
+                ${newsScorePill(r.newsFlow)}
                 ${zScorePill(r.zScore ?? z)}
               </div>
               <div class="text-[11px] text-slate-400 shrink-0">${fmtNum(r.price)} ${r.currency} • <b class="text-emerald-300">${fmtPct(r.upside)}</b></div>
@@ -2415,9 +2808,12 @@ function renderWatchlists(el, wl1m, wl2m) {
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span>
-                ${scorePill("Qual.", w.scoreQual)}
-                ${scorePill("Pot.", w.scorePot)}
-                ${newsScorePill(getStockNewsFlow(w, getStockAnalytics(w)))}
+                ${scorePill("Qual.", w.scoreQual, w.deltaQual)}
+                ${scorePill("Pot.", w.scorePot, w.deltaPot)}
+                ${w.weinstein && w.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${w.weinstein.stageCls}">${w.weinstein.stageLabel}</span>` : ""}
+                ${w.weinstein && w.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
+                ${w.redFlags && w.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${w.redFlags.length}</span>` : ""}
+                ${newsScorePill(w.newsFlow)}
                 ${zScorePill(w.zScore)}
                 <span class="text-[11px] text-slate-300">${w.price > 0 ? fmtNum(w.price) + " " + w.currency : (w.yahoo ? "En attente MAJ" : "Non coté")}</span>
               </div>
@@ -2474,6 +2870,36 @@ function renderAnalyse(el, pm) {
           <p class="text-[11px] text-slate-400">${c.diag}</p>
         </div>`;
       }).join("")}
+    </section>
+
+    <section class="glass-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-white">🧭 Clusters « Moteurs Macro » (Corrélations cachées)</h2>
+          <p class="text-[11px] text-slate-400">Regroupe les titres exposés au même facteur (ex. Semis + Optique + Refroidissement + Nucléaire IA). Plafond conseillé : ≤ 35 %.</p>
+        </div>
+      </div>
+      <div class="space-y-2">
+        ${MACRO_ENGINES.map(eng => {
+          const valE = (pm.byMacro && pm.byMacro[eng]) || 0;
+          const pct = pm.totalVal > 0 ? valE / pm.totalVal : 0;
+          const over = pct > 0.35;
+          const barCls = over ? "bg-rose-400" : pct > 0.25 ? "bg-amber-400" : "bg-teal-400";
+          const tickersIn = pm.rows.filter(r => r.macroEngine === eng && r.valEur > 0).sort((a,b) => b.valEur - a.valEur).slice(0, 5).map(r => r.name).join(", ");
+          return `<div class="bg-slate-900/60 rounded-xl p-2.5 space-y-1">
+            <div class="flex items-center justify-between text-xs gap-2">
+              <span class="font-bold text-white truncate">${eng}</span>
+              <div class="shrink-0 flex items-center gap-1.5">
+                ${over ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">⚠️ &gt; 35%</span>` : ""}
+                <span class="font-extrabold ${over ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(pct, false)}</span>
+                <span class="text-[10px] text-slate-400">(${fmtEur(valE)})</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${barCls} h-full rounded-full" style="width:${Math.min(100, Math.round(pct * 100))}%"></div></div>
+            ${tickersIn ? `<div class="text-[10px] text-slate-400 truncate">${tickersIn}</div>` : `<div class="text-[10px] text-slate-600">Aucune exposition actuelle</div>`}
+          </div>`;
+        }).join("")}
+      </div>
     </section>
 
     <section class="glass-card p-4 space-y-3"><h2 class="text-sm font-bold text-white">Répartition par Secteur Macro</h2><div class="h-72"><canvas id="chartSector"></canvas></div></section>
@@ -2571,13 +2997,69 @@ function renderObjectif(el, pm, wl1m, wl2m) {
       </div>
     </section>
 
-    <section class="glass-card p-4 space-y-2.5">
-      <h2 class="text-sm font-bold text-white">Plan d'action dynamique</h2>
-      <div class="space-y-2 text-xs">
-        <div class="bg-slate-900/60 rounded-xl p-3 border-l-4 border-emerald-400"><div class="font-bold text-emerald-300">🎯 Prochain DCA (${dca} €)</div><p class="text-slate-300 mt-0.5">${topWl1 ? `Cible n°1 : <b>${topWl1.name}</b> (${topWl1.pert}/100 — ${topWl1.sector}).` : "Ajoutez une cible via Explorer."}</p></div>
-        <div class="bg-slate-900/60 rounded-xl p-3 border-l-4 border-violet-400"><div class="font-bold text-violet-300">🔄 Consolidation (${sellArbCnt} lignes 🔴/🔄)</div><p class="text-slate-300 mt-0.5">Vendre/arbitrer ces ${sellArbCnt} lignes libérerait <b>${fmtEur(sellArbVal)}</b> à redéployer sur vos 🟢 ACHAT FORT.</p></div>
-        <div class="bg-slate-900/60 rounded-xl p-3 border-l-4 border-amber-400"><div class="font-bold text-amber-300">⚡ Levier +100 €/mois</div><p class="text-slate-300 mt-0.5">Passer à <b>${dca + 100} €/mois</b> ferait gagner <b>${monthsSaved} mois</b> sur votre cap (${horizonPlus100.toFixed(1).replace(".",",")} ans).</p></div>
+    <section class="glass-card p-4 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-bold text-white">🎯 Cockpit DCA du mois (${dca} €) &amp; Nettoyage</h2>
+        <button onclick="openSwitchModal()" class="px-2.5 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/40 text-[10.5px] font-bold">🔀 Simulateur Switch</button>
       </div>
+      ${(() => {
+        const dcaPool = [
+          ...pm.rows.filter(r => r.price > 0 && (r.status.includes("ACHAT") || r.status.includes("RENFORCER") || (r.scoreQual >= 70 && r.scorePot >= 62))).map(r => ({ ...r, _src: "portfolio", _tag: "💼 Renforcer" })),
+          ...wl1m.filter(w => w.price > 0).map(w => ({ ...w, _src: "wl1", _tag: "⭐ Entrer WL1" }))
+        ];
+        const scoredDca = dcaPool.map(c => {
+          const engW = pm.totalVal > 0 ? ((pm.byMacro && pm.byMacro[c.macroEngine]) || 0) / pm.totalVal : 0;
+          const peaBonus = (isPeaEligible(c) && pm.peaW < 0.45) ? 6 : 0;
+          const engBonus = engW < 0.15 ? 8 : engW < 0.30 ? 3 : -10;
+          const fomoPen = (c.weinstein && c.weinstein.isFomo) ? -18 : 0;
+          const s4Pen = (c.weinstein && c.weinstein.stage === 4) ? -8 : 0;
+          const dcaScore = Math.round(((c.scoreQual ?? 60) * 0.45) + ((c.scorePot ?? 55) * 0.45) + peaBonus + engBonus + fomoPen + s4Pen);
+          return { ...c, dcaScore };
+        }).sort((a, b) => b.dcaScore - a.dcaScore).slice(0, 3);
+
+        const cleanupRows = pm.rows
+          .filter(r => r.status === "🔴 VENDRE" || r.status === "🔄 ARBITRER" || (r.valEur > 0 && r.valEur < 110 && r.weight < 0.015))
+          .sort((a, b) => a.valEur - b.valEur);
+        const cleanTotal = cleanupRows.reduce((s, r) => s + r.valEur, 0);
+
+        return `
+          <div class="space-y-2 text-xs">
+            <div class="text-[11px] font-bold text-emerald-300">Top 3 allocations prioritaires (Qualité + Potentiel + Équilibre − Anti-FOMO)</div>
+            ${scoredDca.map((c, idx) => `
+              <div onclick="openStockModal('${c._src}','${c.ticker}','cours');activeOrderPlanOpen=true;activeOrderBudget=${dca};renderStockModal()" class="bg-slate-900/70 hover:bg-slate-900 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer border border-slate-800">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">#${idx+1}</span>
+                    <span class="font-bold text-white truncate">${c.name}</span>
+                    <span class="text-[10px] text-slate-400">${c._tag}</span>
+                    ${c.weinstein && c.weinstein.isFomo ? '<span class="text-[9px] px-1 rounded bg-amber-500/20 text-amber-300">⚠️ FOMO</span>' : ''}
+                  </div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">Qual. ${c.scoreQual ?? '-'} • Pot. ${c.scorePot ?? '-'} • ${c.macroEngine}</div>
+                </div>
+                <span class="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-bold">📐 3 Ordres</span>
+              </div>
+            `).join("")}
+
+            <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-violet-300">🧹 Poche Nettoyage / Arbitrage (${cleanupRows.length} lignes)</span>
+                <span class="font-extrabold text-white">${fmtEur(cleanTotal)} libérables</span>
+              </div>
+              ${cleanupRows.length ? cleanupRows.slice(0, 6).map(r => `
+                <div class="bg-slate-900/60 rounded-xl p-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5"><span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${statusPillClass(r.status)}">${r.status}</span><span class="font-bold text-white truncate">${r.name}</span></div>
+                    <div class="text-[10px] text-slate-400">${fmtEur(r.valEur)} (${fmtPct(r.weight, false)}) • Qual. ${r.scoreQual} • Pot. ${r.scorePot}</div>
+                  </div>
+                  <button onclick="openSwitchModal('${r.ticker}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-violet-500/25 text-violet-200 border border-violet-400/40 text-[10px] font-bold">🔀 Arbitrer</button>
+                </div>
+              `).join("") : `<div class="text-[11px] text-slate-400">Aucune micro-ligne ou alerte à nettoyer.</div>`}
+            </div>
+
+            <div class="bg-slate-900/60 rounded-xl p-2.5 border-l-4 border-amber-400"><div class="font-bold text-amber-300">⚡ Levier +100 €/mois</div><p class="text-slate-300 mt-0.5">Passer à <b>${dca + 100} €/mois</b> ferait gagner <b>${monthsSaved} mois</b> sur votre cap (${horizonPlus100.toFixed(1).replace(".",",")} ans).</p></div>
+          </div>
+        `;
+      })()}
     </section>
 
     <section class="glass-card p-4 space-y-2">
@@ -4975,37 +5457,39 @@ function computeRadar6Axes(item, analytics, q, reg, pot) {
 function computePotentialScore(item, analytics, reg, cons) {
   const val = (analytics && analytics.valuation) || {};
   const pNow = item.price > 0 ? item.price : 0;
+  const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  // Signal 1 : Position dans le canal Hiboo (Z-score entre -2σ et +2σ) -> 40 pts
+  // Signal 1 : Position continue dans le canal Hiboo (Z-score entre -1.8σ et +1.8σ) -> 40 pts
   let p1 = 20, p1Txt = "N/A";
   if (reg && isFinite(reg.zScore)) {
     const z = reg.zScore;
     p1Txt = `${z > 0 ? "+" : ""}${z.toFixed(2)} σ (${fmtPct(reg.devPct)})`;
-    // Interpolation linéaire douce : -1.8σ -> 40 pts ; 0σ -> 22 pts ; +1.8σ -> 2 pts
-    const clamped = Math.max(-1.8, Math.min(1.8, z));
-    p1 = Math.round(21 - (clamped / 1.8) * 19);
+    const clamped = clampR(z, -1.8, 1.8);
+    p1 = 21 - (clamped / 1.8) * 19;
   }
 
-  // Signal 2 : Valorisation relative (PER / P-FCF vs médiane hist. + compression vers N+2) -> 30 pts
+  // Signal 2 : Valorisation relative continue (PER / P-FCF vs médiane hist. + compression N→N+2) -> 30 pts
   let multPts = 10, compPts = 5;
-  const peCur = val.pe_current, peMed = val.pe_median;
-  const pfcfCur = val.pfcf_current, pfcfMed = val.pfcf_median;
+  const peCur = val.pe_current, peMed = val.pe_median_10y ?? val.pe_median;
+  const pfcfCur = val.pfcf_current, pfcfMed = val.pfcf_median_10y ?? val.pfcf_median;
   let relDiff = null;
   if (peCur && peMed && peMed > 0) relDiff = (peCur - peMed) / peMed;
   else if (pfcfCur && pfcfMed && pfcfMed > 0) relDiff = (pfcfCur - pfcfMed) / pfcfMed;
-  if (relDiff !== null) {
-    multPts = relDiff <= -0.20 ? 20 : relDiff <= -0.05 ? 16 : relDiff <= 0.10 ? 11 : relDiff <= 0.25 ? 6 : 2;
+  if (relDiff !== null && isFinite(relDiff)) {
+    // Continu : -35% -> 20 pts | 0% -> 11 pts | +35% -> 2 pts
+    multPts = clampR(11 - (relDiff / 0.35) * 9, 2, 20);
   }
   const per0 = cons && cons.per ? cons.per[0] : null;
   const per2 = cons && cons.per ? cons.per[2] : null;
   if (per0 && per2 && per0 > 0) {
     const comp = (per0 - per2) / per0;
-    compPts = comp >= 0.25 ? 10 : comp >= 0.12 ? 8 : comp >= 0.03 ? 5 : 2;
+    // Continu : -10% -> 1 pt | +35% -> 10 pts
+    compPts = clampR(1 + ((comp + 0.10) / 0.45) * 9, 1, 10);
   }
   const p2 = multPts + compPts;
   const p2Txt = `${relDiff !== null ? fmtPct(relDiff) + " / méd." : "Méd. N/A"}${per0 && per2 ? ` • PER ${per0}x→${per2}x` : ""}`;
 
-  // Signal 3 : Marge de sécurité (Consensus + Prix Juste / FV perso) -> 30 pts
+  // Signal 3 : Marge de sécurité continue (Consensus + Prix Juste / FV perso) -> 30 pts
   const upsides = [];
   if (cons && cons.upside_pct !== null && isFinite(cons.upside_pct)) upsides.push(cons.upside_pct);
   const customFv = item.fv > 0 ? item.fv : (item.customConsensus && item.consensus > 0 ? item.consensus : null);
@@ -5014,7 +5498,8 @@ function computePotentialScore(item, analytics, reg, cons) {
   if (upsides.length) {
     const avgUp = upsides.reduce((a, b) => a + b, 0) / upsides.length;
     p3Txt = fmtPct(avgUp) + (upsides.length > 1 ? " (Cons. & FV)" : " vs cible");
-    p3 = avgUp >= 0.35 ? 30 : avgUp >= 0.22 ? 25 : avgUp >= 0.12 ? 19 : avgUp >= 0.03 ? 13 : avgUp >= -0.08 ? 7 : 2;
+    // Continu : -15% -> 2 pts | +15% -> 16 pts | +45% -> 30 pts
+    p3 = clampR(2 + ((avgUp + 0.15) / 0.60) * 28, 2, 30);
   }
 
   const score = Math.max(0, Math.min(100, Math.round(p1 + p2 + p3)));
@@ -5024,9 +5509,9 @@ function computePotentialScore(item, analytics, reg, cons) {
     score,
     label,
     pillars: [
-      { name: "Position canal Hiboo", meas: p1Txt, pts: p1, max: 40 },
-      { name: "Multiples & Compression", meas: p2Txt, pts: p2, max: 30 },
-      { name: "Marge séc. (Cons./FV)", meas: p3Txt, pts: p3, max: 30 }
+      { name: "Position canal Hiboo", meas: p1Txt, pts: Math.round(p1), max: 40 },
+      { name: "Multiples & Compression", meas: p2Txt, pts: Math.round(p2), max: 30 },
+      { name: "Marge séc. (Cons./FV)", meas: p3Txt, pts: Math.round(p3), max: 30 }
     ]
   };
 }
@@ -8651,6 +9136,8 @@ function openStockModal(source, ticker, initialTab = "cours") {
   }
   activeEditConfirmDelete = false;
   activeEditBuyOpen = false;
+  activeOrderPlanOpen = false;
+  activeOrderBudget = state.monthlyDca || 500;
   document.getElementById("stockModal").classList.remove("hidden");
   renderStockModal();
   if ((!item.price || item.price <= 0) && item.yahoo) {
@@ -10590,9 +11077,13 @@ function renderStockModal() {
             <div><label class="text-slate-400">PRU (${item.currency})</label><input id="edPru" type="number" step="0.01" value="${item.pru}" class="w-full p-2 mt-1" /></div>
           </div>
           <div class="grid grid-cols-2 gap-2.5">
-            <div><label class="text-slate-400">Statut (Action)</label><select id="edStatus" class="w-full p-2 mt-1">${PORT_STATUSES.map(s=>`<option ${s===item.status?'selected':''}>${s}</option>`).join("")}</select></div>
+            <div><label class="text-slate-400">Statut manuel</label><select id="edStatus" class="w-full p-2 mt-1">${PORT_STATUSES.map(s=>`<option ${s===item.status?'selected':''}>${s}</option>`).join("")}</select></div>
             <div><label class="text-slate-400">Fondam. (/10)</label><input id="edFund" type="number" step="0.5" min="1" max="10" value="${item.fund}" class="w-full p-2 mt-1" /></div>
           </div>
+          <label class="flex items-center gap-2 text-[11px] text-slate-300 bg-slate-900/70 rounded-xl px-3 py-2 border border-slate-800 cursor-pointer">
+            <input id="edLockStatus" type="checkbox" ${item.lockStatus ? 'checked' : ''} class="accent-emerald-400" />
+            <span>🔒 Verrouiller ce statut manuel (ignorer le statut automatique sur cette ligne)</span>
+          </label>
         ` : `
           <div class="grid grid-cols-2 gap-2.5">
             <div><label class="text-slate-400">Seuil Achat</label><input id="edBuy" type="number" step="0.01" value="${item.buy}" class="w-full p-2 mt-1" /></div>
@@ -10600,7 +11091,20 @@ function renderStockModal() {
           </div>
           <div><label class="text-slate-400">Signal News / Fondam.</label><select id="edNews" class="w-full p-2 mt-1">${NEWS_SIGNALS.map(s=>`<option ${s===item.news?'selected':''}>${s}</option>`).join("")}</select></div>
         `}
-        <div><label class="text-slate-400">Notes</label><textarea id="edNotes" rows="2" class="w-full p-2 mt-1">${item.notes||""}</textarea></div>
+        <div>
+          <label class="text-slate-400">Moteur Macro (Cluster de corrélation)</label>
+          <select id="edMacroEngine" class="w-full p-2 mt-1">
+            <option value="">Auto (${getMacroEngine({ ...item, macroEngine: "" })})</option>
+            ${MACRO_ENGINES.map(m => `<option value="${m}" ${item.macroEngine===m?'selected':''}>${m}</option>`).join("")}
+          </select>
+        </div>
+        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-2.5 space-y-2">
+          <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">📋 Thèse structurée (Affichée sur la fiche)</div>
+          <div><label class="text-[11px] text-emerald-300">🐂 Thèse Bull (Pourquoi détenir)</label><input id="edThesisBull" value="${(item.thesisBull||"").replace(/"/g,"&quot;")}" placeholder="ex. Monopole hybrid bonding HBM4, marges FCF > 35%" class="w-full p-2 mt-0.5" /></div>
+          <div><label class="text-[11px] text-amber-300">🐻 Risque Bear (Point de vigilance)</label><input id="edThesisBear" value="${(item.thesisBear||"").replace(/"/g,"&quot;")}" placeholder="ex. Cycle capex semi-conducteurs ou concentration clients" class="w-full p-2 mt-0.5" /></div>
+          <div><label class="text-[11px] text-rose-300">🚪 Condition d'invalidation / Sortie</label><input id="edThesisExit" value="${(item.thesisExit||"").replace(/"/g,"&quot;")}" placeholder="ex. Perte de parts de marché ou ROIC < 15% sur 2 trimestres" class="w-full p-2 mt-0.5" /></div>
+        </div>
+        <div><label class="text-slate-400">Notes libres</label><textarea id="edNotes" rows="2" class="w-full p-2 mt-1">${item.notes||""}</textarea></div>
         <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">💾 Enregistrer</button>
         <div class="pt-2 border-t border-slate-800/80 space-y-2">
           <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">${isPort ? "Sortir ou transférer cette position" : "Déplacer, acheter ou retirer cette valeur"}</div>
@@ -10666,21 +11170,106 @@ function renderStockModal() {
           <div class="text-xl font-extrabold text-white">${item.price > 0 ? fmtNum(item.price) + " " + item.currency : (item.yahoo ? "En attente MAJ" : "Non coté")}</div>
           <div class="text-[11px] text-slate-400">Range 52s : ${fmtNum(item.low52)} – ${fmtNum(item.high52)} (${Math.round(p52*100)}%)</div>
         </div>
-        <div class="flex gap-1.5">
-          <a href="${zbUrl}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold">🔗 Zonebourse</a>
+        <div class="flex gap-1.5 flex-wrap justify-end">
+          <button type="button" onclick="activeOrderPlanOpen=!activeOrderPlanOpen;renderStockModal()" class="px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${activeOrderPlanOpen ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'}">📐 Ordres</button>
+          <button type="button" onclick="${source==='portfolio' ? `openSwitchModal('${ticker}')` : `openSwitchModal(null,'${source}','${ticker}')`}" class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-bold transition">🔀 Arbitrer</button>
           <button type="button" onclick="openCompareModal('${source}','${ticker}')" class="px-2.5 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/40 text-xs font-bold transition">⚖️ Comparer</button>
+          <a href="${zbUrl}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-bold">🔗 ZB</a>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+      <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px] flex-wrap">
         <div class="flex items-center gap-1.5 text-slate-200 font-semibold">
           <span class="text-sm leading-none">${countryInfo.flag}</span>
           <span>${countryInfo.label}</span>
+          <span class="text-slate-600">•</span>
+          <span class="text-[10.5px] text-teal-300">${getMacroEngine(item)}</span>
         </div>
-        <div class="text-slate-600">|</div>
         <div class="text-slate-300">
-          <span class="text-slate-400">Capitalisation :</span> <b class="text-white">${fmtMarketCap(analytics.market_cap, item.currency)}</b>
+          <span class="text-slate-400">Capi :</span> <b class="text-white">${fmtMarketCap(analytics.market_cap, item.currency)}</b>
         </div>
       </div>
+      ${(() => {
+        const scM = item.price > 0 ? getUnifiedStockScores(item) : { qualScore: null, potScore: null, zScore: null };
+        const techM = item.price > 0 ? getTechChartData(item, analytics) : null;
+        const regM = (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10)
+          ? computeHibooRegression(analytics.reg_series, getDefaultRegStartDate(analytics.reg_series.dates, "5y"), { withDividends: true })
+          : { zScore: scM.zScore };
+        const nfM = getStockNewsFlow(item, analytics);
+        const wfM = item.price > 0 ? computeWeinsteinAndFomo(item, analytics, techM, regM) : null;
+        const flagsM = item.price > 0 ? computeStockRedFlags(item, analytics, wfM, nfM) : [];
+        let extra = "";
+        if (wfM) {
+          extra += `<div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/70">
+            ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
+            ${scorePill("Pot.", scM.potScore, getScoreDelta(item.ticker, "pot"))}
+            ${wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
+            ${wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
+          </div>`;
+        }
+        if (flagsM.length) {
+          extra += `<div class="bg-rose-950/40 border border-rose-500/35 rounded-xl px-2.5 py-2 space-y-1 text-[10.5px]">
+            <div class="font-bold text-rose-300">🚩 ${flagsM.length} Point${flagsM.length > 1 ? "s" : ""} de vigilance détecté${flagsM.length > 1 ? "s" : ""}</div>
+            <div class="flex flex-wrap gap-1.5">${flagsM.map(f => `<span title="${f.detail}" class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/30 font-semibold">${f.tag}</span>`).join("")}</div>
+          </div>`;
+        }
+        if (item.thesisBull || item.thesisBear || item.thesisExit) {
+          extra += `<div class="bg-slate-950/65 border border-slate-800 rounded-xl px-2.5 py-2 space-y-1 text-[10.5px]">
+            ${item.thesisBull ? `<div><span class="text-emerald-300 font-bold">🐂 Bull :</span> <span class="text-slate-200">${item.thesisBull}</span></div>` : ""}
+            ${item.thesisBear ? `<div><span class="text-amber-300 font-bold">🐻 Bear :</span> <span class="text-slate-200">${item.thesisBear}</span></div>` : ""}
+            ${item.thesisExit ? `<div><span class="text-rose-300 font-bold">🚪 Sortie :</span> <span class="text-slate-200">${item.thesisExit}</span></div>` : ""}
+          </div>`;
+        }
+        if (activeOrderPlanOpen && item.price > 0) {
+          const plan = computeOrderPlan(item, analytics, techM, regM, wfM, activeOrderBudget, activeOrderSplit);
+          const peaWarn = isPeaEligible(item) && item.env !== "PEA";
+          extra += `<div class="bg-slate-950/90 border border-emerald-500/40 rounded-2xl p-3 space-y-2.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-bold text-emerald-300">📐 Plan d'Ordres Limites Échelonnés</div>
+              <button type="button" onclick="activeOrderPlanOpen=false;renderStockModal()" class="text-[11px] text-slate-400 px-1.5">✕</button>
+            </div>
+            ${wfM && wfM.isFomo ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200">⚠️ <b>Filtre Anti-FOMO actif :</b> évitez l'achat au marché (${wfM.fomoReasons.join(", ")}). Le palier 1 a été automatiquement décalé sur repli.</div>` : ""}
+            ${peaWarn ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-200">💡 <b>Alerte Enveloppe :</b> cette valeur est éligible <b>PEA</b> (0% impôt après 5 ans) — privilégiez votre PEA plutôt que le CTO.</div>` : ""}
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[10px] text-slate-400">Montant à déployer (€)</label>
+                <input type="number" min="50" step="50" value="${activeOrderBudget}" onchange="activeOrderBudget=Math.max(50,+this.value||500);renderStockModal()" class="w-full p-1.5 mt-0.5 text-xs font-bold" />
+              </div>
+              <div>
+                <label class="text-[10px] text-slate-400">Répartition paliers</label>
+                <select onchange="activeOrderSplit=this.value;renderStockModal()" class="w-full p-1.5 mt-0.5 text-xs font-semibold">
+                  <option value="30-35-35" ${activeOrderSplit==='30-35-35'?'selected':''}>3 paliers (30 / 35 / 35%)</option>
+                  <option value="25-35-40" ${activeOrderSplit==='25-35-40'?'selected':''}>Pyramidal fort (25 / 35 / 40%)</option>
+                  <option value="50-50" ${activeOrderSplit==='50-50'?'selected':''}>2 paliers (50 / 50%)</option>
+                </select>
+              </div>
+            </div>
+            <div class="flex gap-1.5">
+              ${[250, 500, 1000, 2000].map(v => `<button type="button" onclick="activeOrderBudget=${v};renderStockModal()" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${activeOrderBudget===v ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}">${v} €</button>`).join("")}
+            </div>
+            ${plan ? `
+              <div class="space-y-1.5">
+                ${plan.tiers.map(t => `
+                  <div class="bg-slate-900/90 rounded-xl p-2 flex items-center justify-between gap-2 border border-slate-800">
+                    <div class="min-w-0">
+                      <div class="font-bold text-white text-[11px]">Palier ${t.idx} (${t.weightPct}%) • <span class="text-emerald-300">${fmtNum(t.limitPrice)} ${item.currency}</span> <span class="text-[10px] text-slate-400">(${fmtPct(t.discPct)})</span></div>
+                      <div class="text-[10px] text-slate-400">${t.label}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="font-bold text-white text-[11px]">${fmtEur(t.eurAmt)}</div>
+                      <div class="text-[10px] text-sky-300">${t.sharesFrac.toFixed(3).replace(".", ",")} act.${t.sharesInt >= 1 ? ` (${t.sharesInt} ent.)` : ""}</div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+              <div class="flex items-center justify-between pt-1.5 border-t border-slate-800 text-[11px]">
+                <span class="text-slate-400">PRU moyen si 100% exécuté :</span>
+                <span class="font-extrabold text-emerald-300">${fmtNum(plan.avgPru)} ${item.currency} (${fmtPct(plan.avgDisc)} vs cours)</span>
+              </div>
+            ` : ""}
+          </div>`;
+        }
+        return extra;
+      })()}
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
     <div class="modal-tabs-grid grid grid-cols-4 sm:grid-cols-8 gap-1 bg-slate-900 p-1 rounded-xl text-[10.5px] font-bold">
@@ -12007,6 +12596,18 @@ function saveStockEdits(e) {
     item.sell = parseFloat(document.getElementById("edSell").value) || 0;
     item.news = document.getElementById("edNews").value;
   }
+  if (source === "portfolio") {
+    const lkEl = document.getElementById("edLockStatus");
+    item.lockStatus = !!(lkEl && lkEl.checked);
+  }
+  const meEl = document.getElementById("edMacroEngine");
+  if (meEl) item.macroEngine = meEl.value || "";
+  const tbEl = document.getElementById("edThesisBull");
+  const trEl = document.getElementById("edThesisBear");
+  const teEl = document.getElementById("edThesisExit");
+  if (tbEl) item.thesisBull = tbEl.value.trim();
+  if (trEl) item.thesisBear = trEl.value.trim();
+  if (teEl) item.thesisExit = teEl.value.trim();
   item.notes = document.getElementById("edNotes").value;
   saveLocalState();
   closeStockModal();
@@ -12195,7 +12796,314 @@ function syncLandscapeClass() {
 let _orientTimer = null;
 let _orientTimer2 = null;
 const handleViewportRotate = () => {
-  const layoutChanged = syncLandscapeClass();
+  const layoutChanged = 
+// ============================================================================
+// SIMULATEUR D'ARBITRAGE "SWITCH 1-VS-1" (AVEC FISCALITÉ PEA/CTO & SIMULATION NOTE)
+// ============================================================================
+function openSwitchModal(sellTicker = null, buySource = null, buyTicker = null) {
+  const pm = computePortfolioMetrics();
+  const sortedSell = [...pm.rows].sort((a, b) => {
+    const pA = (a.status === "🔴 VENDRE" ? 0 : a.status === "🔄 ARBITRER" ? 1 : a.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3);
+    const pB = (b.status === "🔴 VENDRE" ? 0 : b.status === "🔄 ARBITRER" ? 1 : b.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3);
+    return pA - pB || (a.scoreQual ?? 50) - (b.scoreQual ?? 50);
+  });
+  const defSell = sellTicker || (sortedSell[0] ? sortedSell[0].ticker : "");
+
+  const wl1m = computeWlMetrics(state.wl1, pm).filter(w => w.price > 0).sort((a, b) => b.pert - a.pert);
+  let defBuySrc = buySource, defBuyTk = buyTicker;
+  if (!defBuyTk) {
+    if (wl1m[0]) { defBuySrc = "wl1"; defBuyTk = wl1m[0].ticker; }
+    else if (pm.rows[0]) { defBuySrc = "portfolio"; defBuyTk = pm.rows[0].ticker; }
+  }
+  activeSwitch = {
+    sellTicker: defSell,
+    sellPct: 100,
+    buySource: defBuySrc || "wl1",
+    buyTicker: defBuyTk || ""
+  };
+  activeSwitchConfirmExec = false;
+  document.getElementById("switchModal").classList.remove("hidden");
+  renderSwitchModal();
+}
+
+function closeSwitchModal() {
+  document.getElementById("switchModal").classList.add("hidden");
+  activeSwitch = null;
+  activeSwitchConfirmExec = false;
+}
+
+function setSwitchTarget(combinedVal) {
+  if (!activeSwitch || !combinedVal) return;
+  const sep = combinedVal.indexOf("|");
+  if (sep === -1) return;
+  activeSwitch.buySource = combinedVal.slice(0, sep);
+  activeSwitch.buyTicker = combinedVal.slice(sep + 1);
+  activeSwitchConfirmExec = false;
+  renderSwitchModal();
+}
+
+function executeSwitchInPortfolio() {
+  if (!activeSwitch) return;
+  const pm = computePortfolioMetrics();
+  const sellRow = pm.rows.find(r => r.ticker === activeSwitch.sellTicker);
+  const buyList = state[activeSwitch.buySource] || [];
+  const buyItem = buyList.find(x => x.ticker === activeSwitch.buyTicker);
+  if (!sellRow || !buyItem || buyItem.price <= 0) return showToast("Sélection invalide", true);
+
+  const frac = Math.max(0.05, Math.min(1, (activeSwitch.sellPct || 100) / 100));
+  const grossEur = sellRow.valEur * frac;
+  const realizedPnl = sellRow.pnlEur * frac;
+  const taxEur = (sellRow.env !== "PEA" && realizedPnl > 0) ? realizedPnl * 0.30 : 0;
+  const netEur = Math.max(0, grossEur - taxEur);
+
+  // 1. Reduce or remove sold line
+  const sIdx = state.portfolio.findIndex(x => x.ticker === sellRow.ticker);
+  if (sIdx !== -1) {
+    if (frac >= 0.999) {
+      state.portfolio.splice(sIdx, 1);
+    } else {
+      state.portfolio[sIdx].qty = +(state.portfolio[sIdx].qty * (1 - frac)).toFixed(4);
+    }
+  }
+
+  // 2. Add or reinforce bought line
+  const buyFx = fxOf(buyItem.currency);
+  const addQty = buyItem.price > 0 && buyFx > 0 ? +(netEur / (buyItem.price * buyFx)).toFixed(4) : 0;
+  const existingP = state.portfolio.find(x => x.ticker === buyItem.ticker);
+  if (existingP) {
+    const oldCost = existingP.qty * existingP.pru;
+    const newQty = +(existingP.qty + addQty).toFixed(4);
+    existingP.pru = newQty > 0 ? +((oldCost + addQty * buyItem.price) / newQty).toFixed(2) : existingP.pru;
+    existingP.qty = newQty;
+  } else {
+    state.portfolio.unshift({
+      ticker: buyItem.ticker, yahoo: buyItem.yahoo, name: buyItem.name,
+      env: isPeaEligible(buyItem) ? "PEA" : (buyItem.env || "CTO (IBKR)"),
+      sector: buyItem.sector, subsector: buyItem.subsector || "", cycle: buyItem.cycle,
+      profile: buyItem.profile, lynch: buyItem.lynch, currency: buyItem.currency,
+      price: buyItem.price, low52: buyItem.low52 || 0, high52: buyItem.high52 || 0,
+      consensus: buyItem.fv || buyItem.consensus || buyItem.price,
+      fund: 8.0, status: "⚪ CONSERVER",
+      qty: addQty, pru: buyItem.price,
+      notes: buyItem.notes || ""
+    });
+    if (activeSwitch.buySource !== "portfolio") {
+      state[activeSwitch.buySource] = state[activeSwitch.buySource].filter(x => x.ticker !== buyItem.ticker);
+    }
+  }
+
+  saveLocalState();
+  closeSwitchModal();
+  if (activeModalStock) closeStockModal();
+  render();
+  showToast(`🔀 Switch exécuté : ${sellRow.name} → ${buyItem.name} (${fmtEur(netEur)})`);
+}
+
+function renderSwitchModal() {
+  if (!activeSwitch) return;
+  const container = document.getElementById("switchModalContent");
+  if (!container) return;
+
+  const pm = computePortfolioMetrics();
+  const wl1m = computeWlMetrics(state.wl1, pm).filter(w => w.price > 0);
+  const wl2m = computeWlMetrics(state.wl2, pm).filter(w => w.price > 0);
+
+  const sellRow = pm.rows.find(r => r.ticker === activeSwitch.sellTicker) || pm.rows[0];
+  if (sellRow) activeSwitch.sellTicker = sellRow.ticker;
+
+  const allBuyPool = [
+    ...wl1m.map(w => ({ ...w, _src: "wl1", _grp: "⭐ Watchlist Prioritaire" })),
+    ...pm.rows.filter(r => !sellRow || r.ticker !== sellRow.ticker).map(r => ({ ...r, _src: "portfolio", _grp: "💼 Renforcer Portefeuille" })),
+    ...wl2m.map(w => ({ ...w, _src: "wl2", _grp: "📦 Watchlist 2" }))
+  ];
+  let buyItem = allBuyPool.find(x => x._src === activeSwitch.buySource && x.ticker === activeSwitch.buyTicker) || allBuyPool[0];
+  if (buyItem) {
+    activeSwitch.buySource = buyItem._src;
+    activeSwitch.buyTicker = buyItem.ticker;
+  }
+
+  if (!sellRow || !buyItem) {
+    container.innerHTML = `<div class="flex justify-between items-center"><h2 class="text-base font-bold text-white">🔀 Simulateur d'Arbitrage</h2><button onclick="closeSwitchModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400">✕</button></div><p class="text-xs text-slate-400">Ajoutez au moins une position en Portefeuille et une cible cotée.</p>`;
+    return;
+  }
+
+  const frac = Math.max(0.1, Math.min(1, (activeSwitch.sellPct || 100) / 100));
+  const grossEur = sellRow.valEur * frac;
+  const realizedPnl = sellRow.pnlEur * frac;
+  const isSellPea = sellRow.env === "PEA";
+  const isBuyPea = isPeaEligible(buyItem);
+  const taxEur = (!isSellPea && realizedPnl > 0) ? realizedPnl * 0.30 : 0;
+  const taxLossCredit = (!isSellPea && realizedPnl < 0) ? Math.abs(realizedPnl) : 0;
+  const netEur = Math.max(0, grossEur - taxEur);
+  const buyFx = fxOf(buyItem.currency);
+  const buyShares = buyItem.price > 0 && buyFx > 0 ? netEur / (buyItem.price * buyFx) : 0;
+
+  // Simulate post-switch portfolio for exact Note Portefeuille & Macro Engine delta
+  const simPort = state.portfolio.map(p => ({ ...p }));
+  const sIdx = simPort.findIndex(p => p.ticker === sellRow.ticker);
+  if (sIdx !== -1) {
+    if (frac >= 0.999) simPort.splice(sIdx, 1);
+    else simPort[sIdx].qty = +(simPort[sIdx].qty * (1 - frac)).toFixed(4);
+  }
+  const exBuy = simPort.find(p => p.ticker === buyItem.ticker);
+  if (exBuy) {
+    exBuy.qty = +(exBuy.qty + buyShares).toFixed(4);
+  } else {
+    simPort.push({
+      ticker: buyItem.ticker, yahoo: buyItem.yahoo, name: buyItem.name,
+      env: isBuyPea ? "PEA" : (buyItem.env || "CTO (IBKR)"),
+      sector: buyItem.sector, subsector: buyItem.subsector || "", cycle: buyItem.cycle,
+      profile: buyItem.profile, lynch: buyItem.lynch, currency: buyItem.currency,
+      price: buyItem.price, low52: buyItem.low52 || 0, high52: buyItem.high52 || 0,
+      consensus: buyItem.fv || buyItem.consensus || buyItem.price,
+      fund: 8.0, status: "⚪ CONSERVER", qty: buyShares, pru: buyItem.price
+    });
+  }
+  const pmAfter = computePortfolioMetrics(simPort);
+
+  const buyUpside = buyItem._src === "portfolio" ? buyItem.upside : buyItem.potFv;
+  const dQual = Math.round((buyItem.scoreQual ?? 60) - (sellRow.scoreQual ?? 60));
+  const dPot = Math.round((buyItem.scorePot ?? 50) - (sellRow.scorePot ?? 50));
+  const dUps = buyUpside - sellRow.upside;
+  const dPortScore = pmAfter.portScore - pm.portScore;
+  const sameMacro = sellRow.macroEngine === buyItem.macroEngine;
+  const buyEngAfterW = pmAfter.totalVal > 0 ? ((pmAfter.byMacro && pmAfter.byMacro[buyItem.macroEngine]) || 0) / pmAfter.totalVal : 0;
+  const buyFomo = !!(buyItem.weinstein && buyItem.weinstein.isFomo);
+
+  // Verdict
+  let verdictCls = "bg-emerald-500/20 border-emerald-400/40 text-emerald-200";
+  let verdictTitle = "✅ Arbitrage pertinent";
+  let verdictSub = "Améliore le couple Qualité / Potentiel sans alourdir le risque.";
+  if (buyFomo) {
+    verdictCls = "bg-amber-500/20 border-amber-400/40 text-amber-200";
+    verdictTitle = "⚠️ Cible en zone FOMO / ATH";
+    verdictSub = "L'arbitrage peut attendre un repli : placez des ordres limites échelonnés plutôt qu'un achat au marché.";
+  } else if (dQual < -12 || (dQual + dPot) < -10) {
+    verdictCls = "bg-rose-500/20 border-rose-400/40 text-rose-200";
+    verdictTitle = "🚫 Déconseillé (Dégradation Qualité/Potentiel)";
+    verdictSub = "Vous échangez un actif mieux noté contre une cible moins convaincante.";
+  } else if (buyEngAfterW > 0.35 && sameMacro) {
+    verdictCls = "bg-amber-500/20 border-amber-400/40 text-amber-200";
+    verdictTitle = "⚠️ Rotation interne même Moteur Macro";
+    verdictSub = `Même moteur (${buyItem.macroEngine}, ${fmtPct(buyEngAfterW, false)} > 35%) : améliore la ligne mais ne diversifie pas.`;
+  } else if (dQual >= 8 && dPot >= 8) {
+    verdictTitle = "🚀 Excellent arbitrage asymétrique";
+    verdictSub = `Gain simultané en Qualité (+${dQual} pts) et en Potentiel (+${dPot} pts).`;
+  }
+
+  const fmtDeltaInt = v => `<span class="font-extrabold ${v > 0 ? 'text-emerald-300' : v < 0 ? 'text-rose-300' : 'text-slate-400'}">${v > 0 ? '+' : ''}${v} pts</span>`;
+  const envWarn = isSellPea && !isBuyPea
+    ? `<div class="text-[11px] px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200">⚠️ <b>Attention Enveloppe :</b> vendre sur <b>PEA</b> ne permet pas d'acheter une valeur <b>CTO</b> sans retrait du PEA (clôture si &lt; 5 ans).</div>`
+    : (!isSellPea && isBuyPea
+      ? `<div class="text-[11px] px-3 py-2 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-200">💡 <b>Optimisation PEA :</b> ${buyItem.name} est éligible <b>PEA</b> — pensez à l'acheter dans votre PEA plutôt que sur CTO.</div>`
+      : "");
+
+  const grpHtml = (grpName, srcKey) => {
+    const items = allBuyPool.filter(x => x._src === srcKey);
+    if (!items.length) return "";
+    return `<optgroup label="${grpName}">${items.map(x => `<option value="${x._src}|${x.ticker}" ${x._src===activeSwitch.buySource && x.ticker===activeSwitch.buyTicker ? 'selected' : ''}>${x.name} (Qual. ${x.scoreQual ?? '-'} • Pot. ${x.scorePot ?? '-'})</option>`).join("")}</optgroup>`;
+  };
+
+  container.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <div>
+        <h2 class="text-base md:text-lg font-extrabold text-white">🔀 Simulateur d'Arbitrage 1-vs-1</h2>
+        <p class="text-[11px] text-slate-400">Impact fiscal PEA/CTO, delta Qualité/Potentiel, Note Portefeuille &amp; Moteurs Macro</p>
+      </div>
+      <button onclick="closeSwitchModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400">✕</button>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+      <div class="glass-card p-3 space-y-2 border-rose-500/30">
+        <div class="font-bold text-rose-300">1. Ligne à vendre / alléger (Portefeuille)</div>
+        <select onchange="activeSwitch.sellTicker=this.value;activeSwitchConfirmExec=false;renderSwitchModal()" class="w-full p-2 text-xs font-semibold">
+          ${pm.rows.map(r => `<option value="${r.ticker}" ${r.ticker===sellRow.ticker ? 'selected' : ''}>${r.name} • ${fmtEur(r.valEur)} (${r.status})</option>`).join("")}
+        </select>
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="text-[10.5px] text-slate-400">Part vendue :</span>
+          <div class="flex gap-1">
+            ${[25, 50, 75, 100].map(pct => `<button type="button" onclick="activeSwitch.sellPct=${pct};renderSwitchModal()" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${activeSwitch.sellPct===pct ? 'bg-rose-500 text-white' : 'bg-slate-800 text-slate-300'}">${pct}%</button>`).join("")}
+          </div>
+        </div>
+        <div class="text-[10.5px] text-slate-400">${sellRow.env} • ${sellRow.macroEngine}</div>
+      </div>
+
+      <div class="glass-card p-3 space-y-2 border-emerald-500/30">
+        <div class="font-bold text-emerald-300">2. Cible de remplacement</div>
+        <select onchange="setSwitchTarget(this.value)" class="w-full p-2 text-xs font-semibold">
+          ${grpHtml("⭐ Watchlist Prioritaire", "wl1")}
+          ${grpHtml("💼 Renforcer Portefeuille", "portfolio")}
+          ${grpHtml("📦 Watchlist 2", "wl2")}
+        </select>
+        <div class="flex items-center justify-between text-[10.5px] text-slate-300">
+          <span>${isBuyPea ? "✅ Éligible PEA" : "🌍 CTO"} • ${buyItem.macroEngine}</span>
+          ${buyItem.weinstein && buyItem.weinstein.stage ? `<span class="px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${buyItem.weinstein.stageCls}">${buyItem.weinstein.stageLabel}</span>` : ""}
+        </div>
+        <div class="text-[10.5px] text-slate-400">Cours : <b class="text-white">${fmtNum(buyItem.price)} ${buyItem.currency}</b> • Est. <b class="text-emerald-300">${buyShares.toFixed(3).replace(".", ",")} act.</b></div>
+      </div>
+    </div>
+
+    <div class="rounded-2xl p-3 border ${verdictCls} space-y-0.5">
+      <div class="font-extrabold text-sm">${verdictTitle}</div>
+      <div class="text-[11px] opacity-90">${verdictSub}</div>
+    </div>
+
+    ${envWarn}
+
+    <!-- BILAN FISCAL & CASH -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+      <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+        <div class="text-[10px] text-slate-400">Cash brut libéré</div>
+        <div class="font-extrabold text-white text-sm mt-0.5">${fmtEur(grossEur)}</div>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+        <div class="text-[10px] text-slate-400">PV/MV réalisée</div>
+        <div class="font-extrabold text-sm mt-0.5 ${realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${realizedPnl >= 0 ? '+' : ''}${fmtEur(realizedPnl)}</div>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+        <div class="text-[10px] text-slate-400">${isSellPea ? 'Fiscalité PEA' : (taxLossCredit > 0 ? 'MV reportable 10a' : 'PFU 30% estimé')}</div>
+        <div class="font-extrabold text-sm mt-0.5 ${taxEur > 0 ? 'text-amber-300' : 'text-emerald-300'}">${isSellPea ? '0 € (Exo.)' : (taxLossCredit > 0 ? '+' + fmtEur(taxLossCredit) : '-' + fmtEur(taxEur))}</div>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-2.5 border border-emerald-500/30">
+        <div class="text-[10px] text-emerald-300">Net à réinvestir</div>
+        <div class="font-extrabold text-emerald-300 text-sm mt-0.5">${fmtEur(netEur)}</div>
+      </div>
+    </div>
+
+    <!-- DELTA QUALITÉ / POTENTIEL / PORTEFEUILLE -->
+    <div class="glass-card p-3 text-xs space-y-2">
+      <div class="font-bold text-white">Bilan Comparatif Avant / Après Switch</div>
+      <div class="grid grid-cols-4 gap-2 text-center">
+        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Qualité</div><div class="mt-0.5">${fmtDeltaInt(dQual)}</div><div class="text-[9.5px] text-slate-500">${sellRow.scoreQual} → ${buyItem.scoreQual ?? '-'}</div></div>
+        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Potentiel</div><div class="mt-0.5">${fmtDeltaInt(dPot)}</div><div class="text-[9.5px] text-slate-500">${sellRow.scorePot} → ${buyItem.scorePot ?? '-'}</div></div>
+        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Upside</div><div class="mt-0.5 font-extrabold ${dUps >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(dUps)}</div><div class="text-[9.5px] text-slate-500">${fmtPct(sellRow.upside)} → ${fmtPct(buyUpside)}</div></div>
+        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Note Portef.</div><div class="mt-0.5">${fmtDeltaInt(dPortScore)}</div><div class="text-[9.5px] text-slate-500">${pm.portScore} → ${pmAfter.portScore}/100</div></div>
+      </div>
+      <div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/80 text-slate-300">
+        <span>Poids <b>${buyItem.macroEngine}</b> après switch :</span>
+        <span class="font-extrabold ${buyEngAfterW > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(buyEngAfterW, false)} ${buyEngAfterW > 0.35 ? '⚠️ (>35%)' : '✅'}</span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+      <button type="button" onclick="closeSwitchModal();openStockModal('${buyItem._src}','${buyItem.ticker}','cours');activeOrderPlanOpen=true;activeOrderBudget=${Math.max(50, Math.round(netEur))};renderStockModal()" class="py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 font-bold">
+        📐 Préparer 3 ordres limites (${fmtEur(netEur)})
+      </button>
+      ${!activeSwitchConfirmExec ? `
+        <button type="button" onclick="activeSwitchConfirmExec=true;renderSwitchModal()" class="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold">
+          ⚡ Exécuter ce switch dans PulseCap
+        </button>
+      ` : `
+        <div class="flex gap-1.5">
+          <button type="button" onclick="executeSwitchInPortfolio()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">✅ Confirmer</button>
+          <button type="button" onclick="activeSwitchConfirmExec=false;renderSwitchModal()" class="px-3 py-2.5 rounded-xl bg-slate-800 text-slate-200 font-semibold">Annuler</button>
+        </div>
+      `}
+    </div>
+  `;
+}
+
+syncLandscapeClass();
   clearTimeout(_orientTimer);
   clearTimeout(_orientTimer2);
   _orientTimer = setTimeout(() => {
