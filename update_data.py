@@ -563,9 +563,9 @@ TICKERS = {
     "name": "Yangzijiang Shipbuilding",
     "currency": "SGD"
   },
-  "PRIVÉ:SPACEX": {
-    "yahoo": None,
-    "name": "SpaceX (Non coté)",
+  "XNAS:SPCX": {
+    "yahoo": "SPCX",
+    "name": "SpaceX",
     "currency": "USD"
   },
   "XNYS:MTZ": {
