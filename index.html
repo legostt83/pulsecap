@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.14 — Outil Boursier, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v4.15 — Outil Boursier, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -880,7 +880,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.14</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.15</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1271,6 +1271,8 @@ let activeRegFsShowSide = true;
 let activeRegSyncPeriod = false;
 let activeShowQualityInfo = false;
 let activeShowPotentialInfo = false;
+let activeShowBalanceInfo = false;
+let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
 let activeRegChartRef = null;
 let activeRegObjRef = null;
@@ -1786,15 +1788,119 @@ function computePortfolioMetrics(customList = null) {
   };
 }
 
-function computeBalanceScore(sector, cycle, profile, env, pm) {
-  const secW = pm.totalVal > 0 ? (pm.bySector[sector] || 0) / pm.totalVal : 0;
-  const cycW = pm.totalVal > 0 ? (pm.byCycle[cycle] || 0) / pm.totalVal : 0;
-  const prfW = pm.totalVal > 0 ? (pm.byProfile[profile] || 0) / pm.totalVal : 0;
-  const sSec = secW === 0 ? 20 : secW <= 0.12 ? 14 : secW <= 0.22 ? 7 : 0;
-  const sCyc = cycW === 0 ? 15 : cycW <= 0.15 ? 10 : cycW <= 0.30 ? 5 : 0;
-  const sPrf = prfW <= 0.15 ? 8 : prfW <= 0.30 ? 4 : 0;
-  const sEnv = ((env === "PEA" && pm.peaW < 0.45) || (env !== "PEA" && pm.peaW >= 0.45)) ? 7 : 3;
-  return { total: sSec + sCyc + sPrf + sEnv, secW, cycW, prfW };
+function computeBalanceScore(itemOrSector, cycleArg, profileArg, envArg, pmArg) {
+  let item, pm;
+  if (itemOrSector && typeof itemOrSector === "object") {
+    item = itemOrSector;
+    pm = cycleArg;
+  } else {
+    item = { sector: itemOrSector, cycle: cycleArg, profile: profileArg, env: envArg, currency: "EUR" };
+    pm = pmArg;
+  }
+  const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const sector = item.sector || "";
+  const cycle = item.cycle || "";
+  const profile = item.profile || "";
+  const env = item.env || "";
+  const curr = (item.currency || "EUR").toUpperCase();
+  const macroEngine = getMacroEngine(item);
+  const peaOk = isPeaEligible(item) || env === "PEA";
+
+  const tot = pm && pm.totalVal > 0 ? pm.totalVal : 0;
+  const engW = tot > 0 ? ((pm.byMacro && pm.byMacro[macroEngine]) || 0) / tot : 0;
+  const secW = tot > 0 ? ((pm.bySector && pm.bySector[sector]) || 0) / tot : 0;
+  const cycW = tot > 0 ? ((pm.byCycle && pm.byCycle[cycle]) || 0) / tot : 0;
+  const prfW = tot > 0 ? ((pm.byProfile && pm.byProfile[profile]) || 0) / tot : 0;
+  const currW = tot > 0 ? ((pm.byCurr && pm.byCurr[curr]) || 0) / tot : 0;
+  const moteurW = pm ? (pm.moteurW || 0) : 0;
+  const specW = pm ? (pm.specW || 0) : 0;
+  const peaW = pm ? (pm.peaW || 0) : 0;
+  const nonEurW = pm ? (pm.nonEurW || 0) : 0;
+  const activeCycles = pm ? (pm.activeCycles || 0) : 0;
+
+  // 1. Moteur Macro / Cluster (15 pts max — continu 0% -> 15 pts, 35% -> 0 pt)
+  const sMacro = clampR(15 * (1 - engW / 0.35), 0, 15);
+
+  // 2. Secteur Macro (10 pts max — continu 0% -> 10 pts, 25% -> 0 pt)
+  const sSec = clampR(10 * (1 - secW / 0.25), 0, 10);
+
+  // 3. Cycle Macro (10 pts max — continu 0% -> 10 pts, 35% -> 0 pt + bonus +2 si régime manquant et < 4 régimes)
+  let sCyc = clampR(10 * (1 - cycW / 0.35), 0, 10);
+  if (cycW < 0.03 && activeCycles < 4) sCyc = Math.min(10, sCyc + 2);
+
+  // 4. Équilibre Core-Satellite (8 pts max — adapté au rôle de l'actif)
+  let sCore = 4;
+  let coreMeas = "";
+  if (profile === "Spéculatif / Satellite") {
+    sCore = moteurW > 0.55 ? 0 : clampR(5 * (1 - specW / 0.15), 0, 5);
+    coreMeas = `Spéc. ${fmtPct(specW, false)} / 15% max`;
+  } else if (profile === "Offensif (Croissance)") {
+    sCore = moteurW <= 0.45 ? 8 : clampR(8 * (1 - (moteurW - 0.45) / 0.10), 0, 8);
+    coreMeas = `Moteur ${fmtPct(moteurW, false)} (cible 30–55%)`;
+  } else {
+    // Cœur, Défensif, Rendement, Couverture/Refuge : stabilisateurs favorisés quand le bloc Moteur dépasse 45–50%
+    const baseStab = clampR(5.5 * (1 - prfW / 0.45), 1.0, 5.5);
+    const stabBoost = moteurW > 0.45 ? clampR(((moteurW - 0.45) / 0.10) * 3.5, 0, 3.5) : 0;
+    sCore = clampR(baseStab + stabBoost, 0, 8);
+    coreMeas = `Moteur ${fmtPct(moteurW, false)} • Profil ${fmtPct(prfW, false)}`;
+  }
+
+  // 5. Enveloppe PEA (4 pts) & Devise / Change (3 pts) = 7 pts max
+  const sEnv = ((peaOk && peaW < 0.45) || (!peaOk && peaW >= 0.45)) ? 4 : 1;
+  let sFx = 1.5;
+  if (curr === "EUR") {
+    if (nonEurW > 0.55) sFx = 3;
+    else if (nonEurW < 0.25) sFx = 0;
+    else sFx = 1.5;
+  } else {
+    if (currW >= 0.50 || nonEurW >= 0.65) sFx = 0;
+    else if (nonEurW < 0.35) sFx = 3;
+    else if (currW <= 0.10 && nonEurW <= 0.55) sFx = 2;
+    else sFx = 1.5;
+  }
+  const sEnvFx = sEnv + sFx;
+
+  const total = Math.round(clampR(sMacro + sSec + sCyc + sCore + sEnvFx, 0, 50));
+  const label = total >= 38 ? "Très diversifiant" : total >= 28 ? "Bon équilibre" : total >= 18 ? "Neutre" : "Redondant / Concentré";
+
+  return {
+    total,
+    label,
+    macroEngine,
+    engW, secW, cycW, prfW, currW, peaW, nonEurW,
+    pillars: [
+      { name: "1. Moteur Macro (Cluster)", meas: `${macroEngine} (${fmtPct(engW, false)} / 35%)`, pts: +sMacro.toFixed(1), max: 15 },
+      { name: "2. Secteur Macro", meas: `${fmtPct(secW, false)} / 25% max`, pts: +sSec.toFixed(1), max: 10 },
+      { name: "3. Cycle Macro", meas: `${fmtPct(cycW, false)} (${activeCycles} régimes)`, pts: +sCyc.toFixed(1), max: 10 },
+      { name: "4. Core-Satellite", meas: coreMeas, pts: +sCore.toFixed(1), max: 8 },
+      { name: "5. Enveloppe & Devise", meas: `${peaOk ? "PEA" : "CTO"} (${sEnv}/4) • ${curr} ${fmtPct(currW, false)} (${String(sFx).replace(".", ",")}/3)`, pts: +sEnvFx.toFixed(1), max: 7 }
+    ]
+  };
+}
+
+function renderBalanceBreakdownHtml(bal) {
+  if (!bal || !Array.isArray(bal.pillars)) return "";
+  return `
+    <div class="space-y-1.5 pt-2 border-t border-slate-800/80 text-[10.5px]">
+      ${bal.pillars.map(p => {
+        const ratio = p.max > 0 ? p.pts / p.max : 0;
+        const barCol = ratio >= 0.72 ? "bg-emerald-400" : ratio >= 0.42 ? "bg-amber-400" : "bg-rose-400";
+        const txtCol = ratio >= 0.72 ? "text-emerald-300" : ratio >= 0.42 ? "text-amber-300" : "text-rose-300";
+        return `
+          <div class="space-y-0.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-slate-200 truncate">${p.name}</span>
+              <span class="shrink-0 font-extrabold ${txtCol}">${String(p.pts).replace(".", ",")} / ${p.max}</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div class="${barCol} h-full rounded-full" style="width:${Math.round(ratio * 100)}%"></div>
+            </div>
+            <div class="text-[9.5px] text-slate-400 truncate">${p.meas}</div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
 }
 
 function computeWlMetrics(list, pm) {
@@ -1813,7 +1919,8 @@ function computeWlMetrics(list, pm) {
       opp += distBuy <= 0 ? 25 : distBuy <= state.procheMargin ? 18 : distBuy <= 0.10 ? 10 : distBuy <= 0.15 ? 5 : 0;
       opp += potFv >= 0.30 ? 25 : potFv >= 0.20 ? 20 : potFv >= 0.15 ? 15 : potFv >= 0.10 ? 10 : potFv >= 0.05 ? 5 : 0;
     }
-    const eq = w.price > 0 ? computeBalanceScore(w.sector, w.cycle, w.profile, w.env, pm).total : 0;
+    const balObj = w.price > 0 ? computeBalanceScore(w, pm) : null;
+    const eq = balObj ? balObj.total : 0;
     const pert = w.price > 0 ? opp + eq : 0;
     const verdict = pert >= 75 ? "⭐ PRIORITAIRE" : pert >= 60 ? "✅ PERTINENT" : pert >= 45 ? "🟠 À SURVEILLER" : "⚪ FAIBLE";
     const promoteReady = (status === "🟢 ACHAT" || w.news === "🔥 Catalyseur fort" || pert >= 75);
@@ -1829,7 +1936,7 @@ function computeWlMetrics(list, pm) {
       zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore,
       deltaQual: getScoreDelta(w.ticker, "qual"),
       deltaPot: getScoreDelta(w.ticker, "pot"),
-      weinstein: wf, redFlags, newsFlow: nf, macroEngine
+      weinstein: wf, redFlags, newsFlow: nf, macroEngine, balObj
     };
   });
 }
@@ -2422,6 +2529,7 @@ async function openDiscoverStock(encodedItem) {
     loading: true, liveOk: false
   };
 
+  activeDiscoverBalanceInfo = false;
   document.getElementById("discoverModal").classList.remove("hidden");
   renderDiscoverModal();
 
@@ -2459,7 +2567,7 @@ function renderDiscoverModal() {
   destroyCharts();
   const d = discoverDraft;
   const pm = computePortfolioMetrics();
-  const bal = computeBalanceScore(d.sector, d.cycle, d.profile, d.env, pm);
+  const bal = computeBalanceScore(d, pm);
   const p52 = pos52(d);
   const zbUrl = "https://www.zonebourse.com/recherche/?q=" + encodeURIComponent(d.name);
 
@@ -2494,13 +2602,19 @@ function renderDiscoverModal() {
       `}
     </div>
 
-    <!-- LIVE PORTFOLIO BALANCE IMPACT -->
-    <div class="glass-card p-3 flex items-center justify-between gap-2 text-xs">
-      <div>
-        <div class="font-bold text-teal-300">⚖️ Impact Équilibrage sur votre Portefeuille</div>
-        <div class="text-[11px] text-slate-400 mt-0.5">Poids actuel du secteur : <b class="text-white">${fmtPct(bal.secW, false)}</b> • Cycle : <b class="text-white">${fmtPct(bal.cycW, false)}</b></div>
+    <!-- LIVE PORTFOLIO BALANCE IMPACT (ÉQUILIBRE v2 — 5 PILIERS CONTINUS) -->
+    <div onclick="activeDiscoverBalanceInfo=!activeDiscoverBalanceInfo;renderDiscoverModal()" class="glass-card p-3 text-xs space-y-2 cursor-pointer border border-teal-500/25">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-bold text-teal-300 flex items-center gap-1.5">
+            <span>⚖️ Équilibre Portefeuille (${bal.label})</span>
+            <span class="text-[10px] text-slate-400">${activeDiscoverBalanceInfo ? "▲" : "▾ détail"}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-0.5 truncate">${bal.macroEngine} (<b class="text-white">${fmtPct(bal.engW, false)}</b>) • Secteur <b class="text-white">${fmtPct(bal.secW, false)}</b> • ${d.currency}</div>
+        </div>
+        <div class="shrink-0 px-2.5 py-1.5 rounded-xl font-extrabold text-sm ${bal.total >= 36 ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40' : bal.total >= 24 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35'}">${bal.total}/50</div>
       </div>
-      <div class="px-2.5 py-1.5 rounded-xl font-extrabold text-sm ${bal.total >= 35 ? 'bg-emerald-500/25 text-emerald-300' : bal.total >= 22 ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-300'}">${bal.total}/50</div>
+      ${activeDiscoverBalanceInfo ? renderBalanceBreakdownHtml(bal) : ""}
     </div>
 
     <!-- 1-CLICK ADD FORM -->
@@ -2520,7 +2634,7 @@ function renderDiscoverModal() {
         </div>
         <div>
           <label class="text-slate-400">Devise</label>
-          <select onchange="discoverDraft.currency=this.value" class="w-full p-2 mt-1">
+          <select onchange="discoverDraft.currency=this.value;renderDiscoverModal()" class="w-full p-2 mt-1">
             ${Object.keys(state.fx).map(c => `<option ${d.currency===c?'selected':''}>${c}</option>`).join("")}
           </select>
         </div>
@@ -2764,6 +2878,7 @@ function renderWatchlists(el, wl1m, wl2m) {
   else if (wlSort === "pot") filtered.sort((a, b) => (b.scorePot ?? -1) - (a.scorePot ?? -1));
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
   else if (wlSort === "upside") filtered.sort((a, b) => b.potFv - a.potFv);
+  else if (wlSort === "eq") filtered.sort((a, b) => (b.eq ?? 0) - (a.eq ?? 0));
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
 
   el.innerHTML = `
@@ -2775,6 +2890,7 @@ function renderWatchlists(el, wl1m, wl2m) {
       <input value="${wlSearch}" oninput="wlSearch=this.value;render()" placeholder="🔍 Filtrer dans cette watchlist..." class="flex-1 px-3 py-2 text-sm" />
       <select onchange="wlSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
         <option value="pertinence" ${wlSort==='pertinence'?'selected':''}>Tri: Pertinence</option>
+        <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Équilibre (/50)</option>
         <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité</option>
         <option value="pot" ${wlSort==='pot'?'selected':''}>Tri: Potentiel</option>
         <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
@@ -2802,7 +2918,7 @@ function renderWatchlists(el, wl1m, wl2m) {
               </div>
               <div class="text-right shrink-0">
                 <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${w.pert}/100</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">Opp ${w.opp} + Éq ${w.eq}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Opp ${w.opp} + <span class="${w.eq >= 36 ? 'text-emerald-300 font-bold' : w.eq >= 24 ? 'text-teal-300 font-semibold' : 'text-amber-300'}">Éq ${w.eq}</span></div>
               </div>
             </div>
             <div class="flex items-center justify-between gap-2">
@@ -9120,6 +9236,7 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeFvFullscreen = false;
   activeShowQualityInfo = false;
   activeShowPotentialInfo = false;
+  activeShowBalanceInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
   activeBbInfo = null;
@@ -9137,6 +9254,7 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeEditConfirmDelete = false;
   activeEditBuyOpen = false;
   activeOrderPlanOpen = false;
+  activeShowBalanceInfo = false;
   activeOrderBudget = state.monthlyDca || 500;
   document.getElementById("stockModal").classList.remove("hidden");
   renderStockModal();
@@ -11197,13 +11315,30 @@ function renderStockModal() {
         const nfM = getStockNewsFlow(item, analytics);
         const wfM = item.price > 0 ? computeWeinsteinAndFomo(item, analytics, techM, regM) : null;
         const flagsM = item.price > 0 ? computeStockRedFlags(item, analytics, wfM, nfM) : [];
+        const pmM = computePortfolioMetrics();
+        const balM = computeBalanceScore(item, pmM);
+        const balPillCls = balM.total >= 36
+          ? "bg-teal-500/20 text-teal-200 border-teal-400/40"
+          : balM.total >= 24
+          ? "bg-amber-500/20 text-amber-200 border-amber-400/35"
+          : "bg-rose-500/20 text-rose-200 border-rose-400/35";
         let extra = "";
-        if (wfM) {
+        if (wfM || balM) {
           extra += `<div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/70">
             ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
             ${scorePill("Pot.", scM.potScore, getScoreDelta(item.ticker, "pot"))}
-            ${wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
-            ${wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
+            <button type="button" onclick="activeShowBalanceInfo=!activeShowBalanceInfo;renderStockModal()" class="text-[10px] font-bold px-2 py-0.5 rounded border transition ${balPillCls}">⚖️ Éq. ${balM.total}/50 ${activeShowBalanceInfo ? "▲" : "▾"}</button>
+            ${wfM && wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
+            ${wfM && wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
+          </div>`;
+        }
+        if (activeShowBalanceInfo && balM) {
+          extra += `<div class="bg-slate-950/85 border border-teal-500/35 rounded-xl p-2.5 space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-bold text-teal-300">⚖️ Détail Équilibre Portefeuille — ${balM.total}/50 <span class="text-[10px] font-semibold text-slate-400">(${balM.label})</span></div>
+              <button type="button" onclick="activeShowBalanceInfo=false;renderStockModal()" class="text-[11px] text-slate-400 px-1">✕</button>
+            </div>
+            ${renderBalanceBreakdownHtml(balM)}
           </div>`;
         }
         if (flagsM.length) {
