@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.16 — Outil Boursier, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v4.16.1 — Outil Boursier, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -880,7 +880,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.16</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.16.1</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -12977,6 +12977,10 @@ function resetAllData() {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeSwitch) {
+    closeSwitchModal();
+    return;
+  }
   if (e.key === "Escape" && activeCompare) {
     closeCompareModal();
     return;
@@ -13009,17 +13013,6 @@ document.addEventListener("fullscreenchange", () => {
   }
 });
 
-function syncLandscapeClass() {
-  const isLand = (window.innerWidth > window.innerHeight) && (window.innerHeight <= 640) && (window.innerWidth <= 1180);
-  const changed = document.documentElement.classList.contains("mobile-landscape-mode") !== isLand;
-  document.documentElement.classList.toggle("mobile-landscape-mode", isLand);
-  return changed;
-}
-
-let _orientTimer = null;
-let _orientTimer2 = null;
-const handleViewportRotate = () => {
-  const layoutChanged = 
 // ============================================================================
 // SIMULATEUR D'ARBITRAGE "SWITCH 1-VS-1" (AVEC FISCALITÉ PEA/CTO & SIMULATION NOTE)
 // ============================================================================
@@ -13326,7 +13319,17 @@ function renderSwitchModal() {
   `;
 }
 
-syncLandscapeClass();
+function syncLandscapeClass() {
+  const isLand = (window.innerWidth > window.innerHeight) && (window.innerHeight <= 640) && (window.innerWidth <= 1180);
+  const changed = document.documentElement.classList.contains("mobile-landscape-mode") !== isLand;
+  document.documentElement.classList.toggle("mobile-landscape-mode", isLand);
+  return changed;
+}
+
+let _orientTimer = null;
+let _orientTimer2 = null;
+const handleViewportRotate = () => {
+  const layoutChanged = syncLandscapeClass();
   clearTimeout(_orientTimer);
   clearTimeout(_orientTimer2);
   _orientTimer = setTimeout(() => {
