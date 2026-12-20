@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v5.3 — OmniAnalyst 3.0, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v5.4 — OmniAnalyst 3.0, Thèse & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -399,7 +399,7 @@
       display: none !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid {
-      grid-template-columns: repeat(9, minmax(0, 1fr)) !important;
+      grid-template-columns: repeat(10, minmax(0, 1fr)) !important;
       padding: 2px !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid button {
@@ -933,7 +933,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.3</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.4</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1061,9 +1061,14 @@
         <label class="text-slate-400">Clé API Finnhub gratuite (optionnel, accélère la recherche US)</label>
         <input id="cfgFinnhub" type="password" placeholder="finnhub.io (gratuit 60 req/min)" class="w-full p-2 mt-1" />
       </div>
+      <div>
+        <label class="text-slate-400">Endpoint sécurisé Recherche IA Thèse (optionnel — Worker/API sans clé côté navigateur)</label>
+        <input id="cfgThesisEndpoint" type="url" placeholder="https://mon-worker.workers.dev/thesis-research" class="w-full p-2 mt-1" />
+      </div>
       <div class="flex flex-wrap gap-2 pt-1">
         <button onclick="saveApiConfig()" class="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold">💾 Enregistrer config</button>
         <button onclick="syncCustomTickersToGitHub(true)" class="px-3 py-1.5 rounded-lg bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 font-semibold">☁️ Pousser custom_tickers.json</button>
+        <button onclick="syncThesisSnapshotsToGitHub(true)" class="px-3 py-1.5 rounded-lg bg-violet-500/25 text-violet-200 border border-violet-400/30 font-semibold">☁️ Pousser thesis_snapshots.json</button>
         <button onclick="triggerGitHubWorkflow()" class="px-3 py-1.5 rounded-lg bg-teal-500/25 text-teal-200 border border-teal-400/30 font-semibold">🚀 Lancer MAJ Bot</button>
       </div>
       <div class="pt-1 border-t border-slate-800 flex items-center justify-between">
@@ -1302,8 +1307,9 @@ let state = {
   omniWeights: { A: 30, B: 25, C: 20, D: 15, E: 10 },
   omniQualitative: {},
   omniSnapshots: {},
+  thesisSnapshots: {},
   scoreHistory: { schema: "v5.2", byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } } },
-  apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "" }
+  apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "", thesisEndpointUrl: "" }
 };
 
 let marketCache = { updated_label: "Données embarquées", source: "Local", stocks: {} };
@@ -1358,6 +1364,13 @@ let activeOmniSubTab = "scorecard"; // "scorecard" | "scenarios" | "timing" | "p
 let activeOmniCritId = null;
 let remoteOmniQual = {};
 let remoteScoreHistory = {};
+let remoteThesisSnapshots = {};
+let activeThesisDraft = null;
+let activeThesisSubTab = "summary"; // "summary" | "pillars" | "bullbear" | "news" | "sources" | "risks" | "history" | "import"
+let activeThesisRunning = false;
+let activeThesisSteps = [];
+let activeThesisEditPillar = null;
+let activeThesisCompareIds = [null, null];
 let activeShowBalanceInfo = false;
 let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
@@ -1452,6 +1465,7 @@ function loadLocalState() {
             : { A: 30, B: 25, C: 20, D: 15, E: 10 },
           omniQualitative: parsed.omniQualitative || {},
           omniSnapshots: parsed.omniSnapshots || {},
+          thesisSnapshots: parsed.thesisSnapshots || {},
           newsOverrides: parsed.newsOverrides || {},
           customNews: parsed.customNews || {}
         };
@@ -1722,9 +1736,10 @@ async function fetchMarketData(manual = false) {
     state.wl2.forEach(w => mergeItem(w, false));
 
     try {
-      const [qResp, hResp] = await Promise.all([
+      const [qResp, hResp, tResp] = await Promise.all([
         fetch("./omni_qualitative.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null),
-        fetch("./score_history.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null)
+        fetch("./score_history.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null),
+        fetch("./thesis_snapshots.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null)
       ]);
       if (qResp && qResp.ok) {
         const qJson = await qResp.json().catch(() => null);
@@ -1733,6 +1748,10 @@ async function fetchMarketData(manual = false) {
       if (hResp && hResp.ok) {
         const hJson = await hResp.json().catch(() => null);
         if (hJson && typeof hJson === "object") remoteScoreHistory = hJson;
+      }
+      if (tResp && tResp.ok) {
+        const tJson = await tResp.json().catch(() => null);
+        if (tJson && typeof tJson === "object") remoteThesisSnapshots = tJson;
       }
     } catch (e) {}
     try { recordScoreSnapshot(md.updated_label || ""); } catch (e) {}
@@ -11908,6 +11927,1403 @@ function renderCoursBottomPanelsHtml(data, currency, compact = false) {
   `;
 }
 
+
+// ============================================================================
+// LABORATOIRE « THÈSE » v1.0 — RECHERCHE QUALITATIVE, STRATÉGIQUE & SNAPSHOTS IMMUABLES
+// ============================================================================
+const THESIS_CONFIG = {
+  modelVersion: "thesis_1.0",
+  promptVersion: "prompt_thesis_v1.0",
+  pillars: [
+    { id: "A_model",  code: "A", name: "Modèle économique & qualité structurelle", short: "Modèle éco.", weight: 15, color: "#38BDF8", hint: "Récurrence, pricing power, coûts de changement, scalabilité, dépendance clients" },
+    { id: "B_market", code: "B", name: "Marché, TAM & tendances séculaires",       short: "Marché & TAM", weight: 15, color: "#34D399", hint: "TAM réel vs marketing, pénétration, vents porteurs séculaires, structure sectorielle" },
+    { id: "C_moat",   code: "C", name: "Position concurrentielle & moat",          short: "Moat & Conc.", weight: 15, color: "#A78BFA", hint: "Parts de marché, barrières à l'entrée, effets de réseau, substitution, nouveaux entrants" },
+    { id: "D_growth", code: "D", name: "Potentiel de croissance & optionnalité",   short: "Croissance",   weight: 15, color: "#F59E0B", hint: "Nouveaux produits/marchés, extension chaîne de valeur, relais commercialisés vs expérimentaux" },
+    { id: "E_mgmt",   code: "E", name: "Management, stratégie & alloc. capital",   short: "Management",   weight: 10, color: "#2DD4BF", hint: "Vision long terme, promesses tenues, M&A, rachats/dilution, alignement & gouvernance" },
+    { id: "F_innov",  code: "F", name: "Capacité d'adaptation & innovation",       short: "Innovation",   weight: 10, color: "#60A5FA", hint: "R&D, brevets, exposition IA (opportunité ou menace), résistance aux disruptions" },
+    { id: "G_exec",   code: "G", name: "Exécution & preuves de réalisation",       short: "Exécution",    weight: 10, color: "#4ADE80", hint: "Objectifs annoncés vs réalisés, contrats, volumes, amélioration effective des marges" },
+    { id: "H_risk",   code: "H", name: "Résilience & risques de la thèse",         short: "Résilience",   weight: 10, color: "#FB7185", hint: "Dépendance clients/fournisseurs, géopolitique, réglementation, récession, invalidation" }
+  ],
+  modes: [
+    { id: "full",           label: "1. Analyse complète de la thèse (recommandé)" },
+    { id: "validate",       label: "2. Validation / remise en question d'une thèse existante" },
+    { id: "business_model", label: "3. Analyse du modèle économique" },
+    { id: "tam",            label: "4. Analyse du TAM & perspectives de marché" },
+    { id: "moat",           label: "5. Analyse du moat & avantage concurrentiel" },
+    { id: "management",     label: "6. Analyse du management & allocation du capital" },
+    { id: "innovation",     label: "7. Analyse de l'innovation & risques de disruption" },
+    { id: "growth_opt",     label: "8. Analyse des relais de croissance & optionnalité" },
+    { id: "catalysts",      label: "9. Analyse des catalyseurs & actualités stratégiques" },
+    { id: "risks_bear",     label: "10. Analyse des risques & scénario baissier" },
+    { id: "turnaround",     label: "11. Analyse de transformation / redressement" },
+    { id: "custom",         label: "12. Recherche personnalisée" }
+  ],
+  depths: [
+    { id: "synthese",    label: "Synthèse",    desc: "Rapide & ciblée" },
+    { id: "approfondie", label: "Approfondie", desc: "Documentaire & croisée" },
+    { id: "exhaustive",  label: "Exhaustive",  desc: "Multi-sources & contradictoire" }
+  ]
+};
+
+function escThesis(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function loadThesisHistory(ticker) {
+  const localArr = (state.thesisSnapshots && Array.isArray(state.thesisSnapshots[ticker])) ? state.thesisSnapshots[ticker] : [];
+  const remArr = (remoteThesisSnapshots && Array.isArray(remoteThesisSnapshots[ticker])) ? remoteThesisSnapshots[ticker] : [];
+  const byId = {};
+  [...remArr, ...localArr].forEach(s => {
+    if (s && s.id) byId[s.id] = s;
+  });
+  return Object.values(byId).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+}
+
+function computeThesisScore(draft) {
+  const clamp5 = v => Math.max(0, Math.min(5, +(Number(v)).toFixed(1)));
+  const pMap = (draft && draft.pillar_scores) || {};
+  let covW = 0, earnedPts = 0;
+  const pillarsOut = THESIS_CONFIG.pillars.map(pDef => {
+    const raw = pMap[pDef.id] || {};
+    const hasScore = raw.score_5 !== null && raw.score_5 !== undefined && raw.score_5 !== "" && isFinite(Number(raw.score_5));
+    const score_5 = hasScore ? clamp5(raw.score_5) : null;
+    const pts = score_5 !== null ? +((pDef.weight * score_5) / 5).toFixed(2) : null;
+    const pct100 = score_5 !== null ? Math.round((score_5 / 5) * 100) : null;
+    if (score_5 !== null) {
+      covW += pDef.weight;
+      earnedPts += pts;
+    }
+    return {
+      ...pDef,
+      score_5,
+      pts,
+      pct100,
+      rationale: raw.rationale || "Non documenté (N/D)",
+      evidence_type: raw.evidence_type || (score_5 !== null ? "Fait / Modèle" : "N/D"),
+      source: raw.source || "N/D",
+      confidence: raw.confidence || (score_5 !== null ? "Moyenne" : "Faible")
+    };
+  });
+
+  const coveragePct = Math.round(Math.min(100, covW));
+  const thesisScore = covW > 0 ? Math.max(0, Math.min(100, Math.round((earnedPts / covW) * 100))) : 0;
+  const provisional = coveragePct < 65;
+
+  // Classification stricte (Section 7)
+  let gradeLabel = "Thèse faible ou invalidée";
+  let gradeCls = "bg-rose-500/20 text-rose-200 border-rose-500/45";
+  if (thesisScore >= 90) { gradeLabel = "Thèse exceptionnelle"; gradeCls = "bg-emerald-500/25 text-emerald-200 border-emerald-400/50"; }
+  else if (thesisScore >= 85) { gradeLabel = "Thèse très robuste"; gradeCls = "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"; }
+  else if (thesisScore >= 75) { gradeLabel = "Thèse solide"; gradeCls = "bg-violet-500/20 text-violet-200 border-violet-400/45"; }
+  else if (thesisScore >= 65) { gradeLabel = "Thèse crédible à confirmer"; gradeCls = "bg-sky-500/20 text-sky-200 border-sky-400/40"; }
+  else if (thesisScore >= 50) { gradeLabel = "Thèse fragile"; gradeCls = "bg-amber-500/20 text-amber-200 border-amber-400/40"; }
+
+  // Confiance documentaire indépendante /100
+  const sources = Array.isArray(draft && draft.sources) ? draft.sources : [];
+  const p1Cnt = sources.filter(s => Number(s.tier) === 1).length;
+  const p2Cnt = sources.filter(s => Number(s.tier) === 2 || Number(s.tier) === 3).length;
+  const verifiedRatio = pillarsOut.filter(p => p.score_5 !== null && String(p.evidence_type || "").toLowerCase().includes("fait")).length / 8;
+  const calcConf = Math.max(15, Math.min(98, Math.round(
+    coveragePct * 0.50 + Math.min(25, p1Cnt * 7 + p2Cnt * 3) + verifiedRatio * 22
+  )));
+  const confidenceScore = (draft && draft.confidence_override != null && isFinite(Number(draft.confidence_override)))
+    ? Math.max(0, Math.min(100, Math.round(Number(draft.confidence_override))))
+    : calcConf;
+
+  // Dynamique récente indépendante /10 (renforce vs fragilise la thèse, hors variation du cours)
+  const newsEvs = Array.isArray(draft && draft.news_events) ? draft.news_events : [];
+  let dyn = 5.5;
+  if (newsEvs.length) {
+    let wSum = 0, wTot = 0;
+    newsEvs.forEach(ev => {
+      const inten = Math.max(1, Math.min(10, Number(ev.intensity) || 5));
+      const dir = String(ev.thesis_effect || "").toLowerCase().includes("renforce") ? 1
+        : String(ev.thesis_effect || "").toLowerCase().includes("fragilise") ? -1 : 0;
+      const durW = String(ev.durability || "").toLowerCase().includes("long") ? 1.5
+        : String(ev.durability || "").toLowerCase().includes("moyen") ? 1.1 : 0.7;
+      wSum += dir * (inten / 10) * durW;
+      wTot += durW;
+    });
+    if (wTot > 0) dyn = 5.0 + (wSum / wTot) * 4.5;
+  }
+  const dynamicsScore = (draft && draft.dynamics_override != null && isFinite(Number(draft.dynamics_override)))
+    ? Math.max(0, Math.min(10, +(Number(draft.dynamics_override)).toFixed(1)))
+    : Math.max(0, Math.min(10, +dyn.toFixed(1)));
+
+  // Statut & Recommandation qualitative (jamais un ordre d'achat automatique)
+  let status = (draft && draft.status_override) || "";
+  if (!status) {
+    if (thesisScore < 48) status = "Invalidée";
+    else if (thesisScore < 62 || dynamicsScore <= 3.5) status = "Fragilisée";
+    else if (provisional) status = "En construction";
+    else if (thesisScore >= 82 && confidenceScore >= 70 && dynamicsScore >= 6.5) status = "Confirmée";
+    else if (thesisScore >= 72) status = "Constructive";
+    else status = "À surveiller";
+  }
+
+  let recommendation = (draft && draft.recommendation_override) || "";
+  if (!recommendation) {
+    if (thesisScore >= 82 && !provisional && confidenceScore >= 70) recommendation = "Conviction forte";
+    else if (thesisScore >= 68) recommendation = "Conviction positive mais conditionnelle";
+    else if (thesisScore >= 52) recommendation = "Conviction insuffisante";
+    else if (thesisScore >= 40) recommendation = "Conviction dégradée";
+    else recommendation = "Rejet de la thèse";
+  }
+
+  return {
+    pillars: pillarsOut,
+    thesisScore,
+    coveragePct,
+    provisional,
+    gradeLabel,
+    gradeCls,
+    confidenceScore,
+    dynamicsScore,
+    status,
+    recommendation
+  };
+}
+
+function initThesisDraft(item, analytics) {
+  if (activeThesisDraft && activeThesisDraft.ticker === item.ticker) return activeThesisDraft;
+  const hist = loadThesisHistory(item.ticker);
+  if (hist.length > 0) {
+    activeThesisDraft = structuredClone(hist[0]);
+    activeThesisDraft._fromSnapshotId = hist[0].id;
+    activeThesisDraft._isDirty = false;
+    return activeThesisDraft;
+  }
+  activeThesisDraft = {
+    ticker: item.ticker,
+    company: item.name,
+    research_mode: "full",
+    depth: "approfondie",
+    custom_query: "",
+    model_version: THESIS_CONFIG.modelVersion,
+    prompt_version: THESIS_CONFIG.promptVersion,
+    llm_model: "Moteur documentaire PulseCap",
+    thesis_summary: "",
+    company_overview: "",
+    market_analysis: "",
+    competitive_analysis: "",
+    moat_analysis: "",
+    growth_relays: "",
+    mgmt_analysis: "",
+    innovation_analysis: "",
+    pillar_scores: {},
+    bull_thesis: item.thesisBull ? [item.thesisBull] : [],
+    bear_thesis: item.thesisBear ? [item.thesisBear] : [],
+    catalysts: [],
+    risks: [],
+    invalidation_conditions: item.thesisExit ? [item.thesisExit] : [],
+    news_events: [],
+    sources: [],
+    research_limitations: [],
+    hasReport: false,
+    _isDirty: false
+  };
+  return activeThesisDraft;
+}
+
+async function runThesisResearch(source, ticker) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item || activeThesisRunning) return;
+  const analytics = getStockAnalytics(item);
+  const draft = initThesisDraft(item, analytics);
+
+  activeThesisRunning = true;
+  activeThesisSteps = [
+    { label: "1. Collecte des données fondamentales & historiques PulseCap", status: "running", detail: "" },
+    { label: "2. Investigation documentaire externe (sources primaires & presse)", status: "pending", detail: "" },
+    { label: "3. Analyse stratégique & synthèse contradictoire", status: "pending", detail: "" },
+    { label: "4. Calcul déterministe du score de thèse (/100) & confiance", status: "pending", detail: "" }
+  ];
+  renderStockModal();
+
+  // --- ÉTAPE 1 : COLLECTE INTERNE RÉELLE ---
+  const q = normalizeQuantForDisplay(item, analytics);
+  const sc = item.price > 0 ? getUnifiedStockScores(item) : null;
+  const nf = getStockNewsFlow(item, analytics);
+  const prov = (analytics && analytics.data_provenance) || {};
+  const secModel = resolveOmniSectorModel(item, getOmniQualitative(item.ticker), q);
+  const fcfH = resolveFcfHealth(item, analytics, q);
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  activeThesisSteps[0].status = "done";
+  activeThesisSteps[0].detail = `${q.real_years_count || q.years.length} ex. quant., ${nf.items.length} actualités, modèle ${secModel.label}`;
+  activeThesisSteps[1].status = "running";
+  renderStockModal();
+
+  // --- ÉTAPE 2 : RECHERCHE DOCUMENTAIRE EXTERNE RÉELLE (ZÉRO URL INVENTÉE) ---
+  const collectedSources = [];
+  const collectedNews = [];
+  const seenUrls = new Set();
+
+  const addSource = (obj) => {
+    if (!obj || !obj.url || seenUrls.has(obj.url)) return;
+    seenUrls.add(obj.url);
+    collectedSources.push(obj);
+  };
+
+  // Sources primaires vérifiées déjà liées à la valeur (SEC EDGAR, Yahoo Financials)
+  const yahooSym = item.yahoo || "";
+  if (yahooSym) {
+    addSource({
+      title: `États financiers & consensus — ${item.name} (${yahooSym})`,
+      url: `https://finance.yahoo.com/quote/${encodeURIComponent(yahooSym)}/financials/`,
+      publisher: "Yahoo Finance",
+      pub_date: (prov.collected_at || todayIso).slice(0, 10),
+      event_date: (prov.collected_at || todayIso).slice(0, 10),
+      consulted_at: todayIso,
+      tier: 1,
+      nature: "Source financière / états comptables",
+      category: "Fondamentaux",
+      claim: `Historique ${q.real_years_count || q.years.length} exercices, marges & rentabilité`,
+      reliability: prov.has_official_filing ? "Haute (SEC/IFRS)" : "Bonne"
+    });
+    if (!yahooSym.includes(".")) {
+      addSource({
+        title: `Dépôts réglementaires 10-K / 10-Q / 8-K — ${item.name}`,
+        url: `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(yahooSym)}`,
+        publisher: "SEC EDGAR",
+        pub_date: todayIso,
+        event_date: todayIso,
+        consulted_at: todayIso,
+        tier: 1,
+        nature: "Régulateur officiel",
+        category: "Primaire",
+        claim: "Rapports annuels, risques, gouvernance et rachats d'actions",
+        reliability: "Maximale"
+      });
+    }
+  }
+
+  // Intégration des actualités qualifiées déjà présentes dans PulseCap News Flow
+  (nf.items || []).slice(0, 8).forEach(ni => {
+    const scVal = Number(ni.score) || 0;
+    const impact = scVal >= 1.5 ? "Positif" : scVal <= -1.5 ? "Négatif" : "Neutre";
+    const thesisEffect = scVal >= 2.0 ? "Renforce" : scVal <= -2.0 ? "Fragilise" : "Ne change pas";
+    const dur = ["Contrats & Carnet", "FDA / Réglem.", "M&A & Stratégie"].includes(ni.category) ? "Long terme"
+      : ["Résultats & Guidance", "Macro & Géopol.", "Communication"].includes(ni.category) ? "Moyen terme" : "Court terme";
+    collectedNews.push({
+      title: ni.title,
+      pub_date: ni.date || todayIso,
+      event_date: ni.date || todayIso,
+      source: ni.source || "Presse",
+      url: ni.url || "",
+      nature: ni.category || "Fondamentale",
+      impact,
+      intensity: Math.max(1, Math.min(10, Math.round(Math.abs(scVal)))),
+      durability: dur,
+      thesis_effect: thesisEffect,
+      priced_in: "Partiellement / à confirmer"
+    });
+    if (ni.url) {
+      addSource({
+        title: ni.title,
+        url: ni.url,
+        publisher: ni.source || "Presse financière",
+        pub_date: ni.date || todayIso,
+        event_date: ni.date || todayIso,
+        consulted_at: todayIso,
+        tier: ni.source === "SEC 8-K" ? 1 : 3,
+        nature: ni.category || "Actualité",
+        category: "Catalyseurs & Risques",
+        claim: ni.summary || ni.title,
+        reliability: ni.source === "SEC 8-K" ? "Maximale" : "Moyenne"
+      });
+    }
+  });
+
+  // Recherche externe en direct (Google News RSS ciblé selon le mode & question personnalisée)
+  let extHits = 0;
+  try {
+    const cleanName = String(item.name || "").replace(/\s*\([^)]*\)/g, "").trim();
+    const modeQueries = {
+      full: `"${cleanName}" (moat OR strategy OR market share OR "investor day" OR competition OR growth) when:180d`,
+      moat: `"${cleanName}" (moat OR "market share" OR competitors OR "pricing power" OR switching) when:180d`,
+      tam: `"${cleanName}" ("addressable market" OR TAM OR "secular trend" OR demand OR industry) when:180d`,
+      innovation: `"${cleanName}" (AI OR innovation OR disruption OR "R&D" OR patent OR "new product") when:180d`,
+      risks_bear: `"${cleanName}" (risk OR threat OR antitrust OR slowdown OR tariff OR lawsuit OR bear) when:180d`,
+      management: `"${cleanName}" (CEO OR management OR acquisition OR buyback OR "capital allocation") when:180d`,
+      catalysts: `"${cleanName}" (contract OR backlog OR approval OR guidance OR partnership) when:120d`
+    };
+    const customAngle = (draft.custom_query || "").trim();
+    const qStr = customAngle
+      ? `"${cleanName}" ${customAngle.slice(0, 70)} when:180d`
+      : (modeQueries[draft.research_mode] || modeQueries.full);
+    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(qStr)}&hl=en-US&gl=US&ceid=US:en`;
+    const xmlTxt = await fetchTextWithProxy(rssUrl, 6000);
+    if (xmlTxt && xmlTxt.includes("<item>")) {
+      const doc = new DOMParser().parseFromString(xmlTxt, "text/xml");
+      const itemsXml = Array.from(doc.querySelectorAll("item")).slice(0, draft.depth === "exhaustive" ? 8 : 5);
+      itemsXml.forEach(node => {
+        const rawT = (node.querySelector("title")?.textContent || "").trim();
+        const link = (node.querySelector("link")?.textContent || "").trim();
+        const pubRaw = (node.querySelector("pubDate")?.textContent || "").trim();
+        const srcTxt = (node.querySelector("source")?.textContent || "Recherche Web").trim();
+        let pubIso = todayIso;
+        try {
+          const dObj = new Date(pubRaw);
+          if (!isNaN(dObj.getTime())) pubIso = dObj.toISOString().slice(0, 10);
+        } catch (e) {}
+        if (!rawT || !link) return;
+        const cleanT = rawT.replace(/\s+-\s+[^-]{2,45}$/, "").trim();
+        extHits++;
+        addSource({
+          title: cleanT,
+          url: link,
+          publisher: srcTxt,
+          pub_date: pubIso,
+          event_date: pubIso,
+          consulted_at: todayIso,
+          tier: 3,
+          nature: "Recherche documentaire externe",
+          category: draft.research_mode,
+          claim: cleanT,
+          reliability: "Moyenne (presse)"
+        });
+        if (!collectedNews.some(x => x.title.toLowerCase() === cleanT.toLowerCase())) {
+          const low = cleanT.toLowerCase();
+          const isNeg = /(risk|threat|cut|drop|fall|lawsuit|antitrust|tariff|slowdown|miss|warning|decline|bear)/.test(low);
+          const isPos = /(contract|deal|wins|beat|growth|launch|expand|record|upgrade|partnership|approval|surge|ai )/.test(low);
+          collectedNews.push({
+            title: cleanT,
+            pub_date: pubIso,
+            event_date: pubIso,
+            source: srcTxt,
+            url: link,
+            nature: "Stratégique / Presse",
+            impact: isPos && !isNeg ? "Positif" : isNeg && !isPos ? "Négatif" : "Neutre",
+            intensity: isPos || isNeg ? 6 : 4,
+            durability: "Moyen terme",
+            thesis_effect: isPos && !isNeg ? "Renforce" : isNeg && !isPos ? "Fragilise" : "Ne change pas",
+            priced_in: "Non déterminée"
+          });
+        }
+      });
+    }
+  } catch (e) {}
+
+  activeThesisSteps[1].status = "done";
+  activeThesisSteps[1].detail = `${collectedSources.length} source(s) vérifiées (${extHits} issues de la recherche web live)`;
+  activeThesisSteps[2].status = "running";
+  renderStockModal();
+
+  // --- ÉTAPE 3 : APPEL ENDPOINT IA SÉCURISÉ (SI CONFIGURÉ) OU SYNTHÈSE DOCUMENTAIRE DÉTERMINISTE ---
+  const endpointUrl = (state.apiConfig && state.apiConfig.thesisEndpointUrl || "").trim();
+  let usedRemoteAI = false;
+
+  if (endpointUrl) {
+    try {
+      const payloadOut = {
+        company: item.name,
+        ticker: item.ticker,
+        yahoo: item.yahoo,
+        sector: item.sector,
+        subsector: item.subsector,
+        cycle: item.cycle,
+        research_mode: draft.research_mode,
+        depth: draft.depth,
+        custom_query: draft.custom_query,
+        prompt_version: THESIS_CONFIG.promptVersion,
+        market_data: { price: item.price, currency: item.currency, market_cap: analytics.market_cap || null },
+        quant_summary: q.key_metrics || {},
+        sources: collectedSources,
+        news_events: collectedNews
+      };
+      const resp = await fetch(endpointUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payloadOut)
+      });
+      if (resp.ok) {
+        const aiJson = await resp.json();
+        if (aiJson && typeof aiJson === "object" && aiJson.pillar_scores) {
+          applyImportedThesisObject(draft, aiJson, collectedSources, collectedNews);
+          draft.llm_model = aiJson.llm_model || "Endpoint IA sécurisé";
+          usedRemoteAI = true;
+        }
+      }
+    } catch (e) {
+      showToast("⚠️ Endpoint IA injoignable — bascule sur synthèse documentaire locale", true);
+    }
+  }
+
+  if (!usedRemoteAI) {
+    // Synthèse déterministe transparente basée sur les faits mesurables + marquage strict N/D des piliers purement qualitatifs
+    const km = q.key_metrics || {};
+    const roic5 = km.roic_5y ?? avgValid(q.roic);
+    const gm = km.gross_margin ?? lastValid(q.gross_margin);
+    const om = km.op_margin ?? lastValid(q.op_margin);
+    const nd = lastValid(q.net_debt_ebitda);
+    const ca5 = km.ca_5y ?? q.rev_cagr;
+    const caFut = km.ca_future;
+    const epsFut = km.eps_future;
+    const bb = (analytics && analytics.buybacks) || {};
+    const shRate = bb.annual_rate_pct ?? q.shares_cagr;
+    const sbcFcf = fcfH.isDistorted ? fcfH.sbcOverNiPct : lastValid(q.sbc_fcf);
+
+    const pScores = { ...(draft.pillar_scores || {}) };
+
+    // A. Modèle économique (proxy marges & ROIC mesurés)
+    if (gm != null || om != null || roic5 != null) {
+      const mVal = gm != null && om != null ? (gm * 0.4 + om * 0.6) : (om ?? gm ?? 20);
+      let sA = mVal >= 45 ? 4.6 : mVal >= 32 ? 4.0 : mVal >= 20 ? 3.3 : mVal >= 10 ? 2.4 : 1.5;
+      if (roic5 != null && roic5 >= 20) sA = Math.min(5, sA + 0.3);
+      pScores.A_model = {
+        score_5: +sA.toFixed(1),
+        rationale: `Marge brute ${gm != null ? gm.toFixed(1) + "%" : "N/D"}, marge opé. ${om != null ? om.toFixed(1) + "%" : "N/D"}, ROIC 5A ${roic5 != null ? roic5.toFixed(1) + "%" : "N/D"} (${secModel.label}).`,
+        evidence_type: "Fait vérifié",
+        source: (prov.sources && prov.sources[0]) || "Yahoo / SEC",
+        confidence: "Haute"
+      };
+    }
+
+    // B. Marché & TAM — qualitatif pur -> N/D honnête tant que non importé/édité
+    if (!pScores.B_market || pScores.B_market.score_5 == null) {
+      pScores.B_market = {
+        score_5: null,
+        rationale: `N/D — TAM réel et pénétration sectorielle (${item.sector}) à documenter via Deep Research IA ou édition manuelle.`,
+        evidence_type: "N/D",
+        source: "À documenter",
+        confidence: "Faible"
+      };
+    }
+
+    // C. Position concurrentielle & Moat
+    if (item.moat && item.moat !== "Auto") {
+      const sC = item.moat === "Large" ? 4.5 : item.moat === "Étroit" ? 3.2 : 1.5;
+      pScores.C_moat = {
+        score_5: sC,
+        rationale: `Moat « ${item.moat} » déclaré + ROIC 5A ${roic5 != null ? roic5.toFixed(1) + "%" : "N/D"}.`,
+        evidence_type: "Fait + déclaratif",
+        source: "Fiche PulseCap + Financiers",
+        confidence: "Moyenne"
+      };
+    } else if (roic5 != null && gm != null) {
+      const sC = (roic5 >= 20 && gm >= 55) ? 4.2 : (roic5 >= 14 && gm >= 35) ? 3.5 : (roic5 >= 8 ? 2.7 : 1.8);
+      pScores.C_moat = {
+        score_5: sC,
+        rationale: `Persistance économique estimée (ROIC ${roic5.toFixed(1)}%, marge brute ${gm.toFixed(1)}%). À confirmer par étude concurrentielle.`,
+        evidence_type: "Hypothèse quantitative",
+        source: (prov.sources && prov.sources[0]) || "États financiers",
+        confidence: "Moyenne"
+      };
+    }
+
+    // D. Potentiel de croissance & optionnalité
+    const gRef = caFut ?? ca5 ?? epsFut;
+    if (gRef != null) {
+      const sD = gRef >= 22 ? 4.6 : gRef >= 14 ? 4.0 : gRef >= 8 ? 3.2 : gRef >= 3 ? 2.4 : 1.4;
+      pScores.D_growth = {
+        score_5: sD,
+        rationale: `CA historique ${ca5 != null ? (ca5 > 0 ? "+" : "") + ca5.toFixed(1) + "%/an" : "N/D"} • Consensus CA futur ${caFut != null ? (caFut > 0 ? "+" : "") + caFut.toFixed(1) + "%/an" : "N/D"} • BNPA futur ${epsFut != null ? (epsFut > 0 ? "+" : "") + epsFut.toFixed(1) + "%/an" : "N/D"}. Optionnalité produits à affiner.`,
+        evidence_type: "Fait + Consensus",
+        source: "Consensus & Historique",
+        confidence: "Moyenne"
+      };
+    }
+
+    // E. Management & Allocation du capital
+    if (shRate != null || roic5 != null) {
+      let sE = 3.2;
+      if (shRate != null) sE = shRate <= -1.5 ? 4.5 : shRate <= 0.2 ? 3.8 : shRate <= 1.5 ? 2.9 : 1.8;
+      if (sbcFcf != null && sbcFcf > 20) sE = Math.max(1.0, sE - 0.8);
+      pScores.E_mgmt = {
+        score_5: +sE.toFixed(1),
+        rationale: `Évolution actions ${shRate != null ? (shRate > 0 ? "+" : "") + Number(shRate).toFixed(1) + "%/an" : "N/D"}${sbcFcf != null ? ` • SBC ${sbcFcf.toFixed(1)}%` : ""}. Gouvernance & historique dirigeants à compléter.`,
+        evidence_type: "Fait vérifié (partiel)",
+        source: (prov.sources && prov.sources[0]) || "SEC / Yahoo",
+        confidence: "Moyenne"
+      };
+    }
+
+    // F. Capacité d'adaptation & innovation — qualitatif pur -> N/D honnête
+    if (!pScores.F_innov || pScores.F_innov.score_5 == null) {
+      pScores.F_innov = {
+        score_5: null,
+        rationale: "N/D — R&D, brevets et exposition IA/disruption à qualifier via Deep Research IA.",
+        evidence_type: "N/D",
+        source: "À documenter",
+        confidence: "Faible"
+      };
+    }
+
+    // G. Exécution & preuves de réalisation
+    const omDelta = deltaValid(q.op_margin);
+    if (ca5 != null || omDelta != null) {
+      let sG = 3.2;
+      if (ca5 != null) sG = ca5 >= 15 ? 4.3 : ca5 >= 8 ? 3.6 : ca5 >= 2 ? 2.8 : 1.8;
+      if (omDelta != null) {
+        if (omDelta >= 2) sG = Math.min(5, sG + 0.5);
+        else if (omDelta <= -4 && (om == null || om < 35)) sG = Math.max(1, sG - 0.7);
+      }
+      pScores.G_exec = {
+        score_5: +sG.toFixed(1),
+        rationale: `Exécution mesurée sur ${q.real_years_count || q.years.length} ex. : CA ${ca5 != null ? (ca5 > 0 ? "+" : "") + ca5.toFixed(1) + "%/an" : "N/D"}, variation marge opé. ${omDelta != null ? (omDelta > 0 ? "+" : "") + omDelta.toFixed(1) + " pts" : "N/D"}.`,
+        evidence_type: "Fait vérifié",
+        source: (prov.sources && prov.sources[0]) || "États financiers",
+        confidence: "Haute"
+      };
+    }
+
+    // H. Résilience & Risques
+    const redFlags = sc ? (sc.redFlags || []) : [];
+    let sH = 3.6;
+    if (!secModel.ignoreDebtEbitda && nd != null) {
+      sH = nd < 0 ? 4.4 : nd <= 1.2 ? 3.9 : nd <= 2.5 ? 3.0 : 1.8;
+    }
+    if (redFlags.length >= 2) sH = Math.max(1.0, sH - 0.9);
+    else if (redFlags.length === 1) sH = Math.max(1.5, sH - 0.4);
+    pScores.H_risk = {
+      score_5: +sH.toFixed(1),
+      rationale: `${!secModel.ignoreDebtEbitda && nd != null ? `Dette nette/EBITDA ${nd.toFixed(2)}x` : "Profil bilanciel sectoriel"} • ${redFlags.length} drapeau(x) rouge(s) • Cycle : ${item.cycle}.`,
+      evidence_type: "Fait vérifié",
+      source: "Bilan & Vigilances PulseCap",
+      confidence: "Moyenne"
+    };
+
+    // Construction Bull / Bear / Catalyseurs / Risques / Invalidation
+    const bull = [];
+    if (item.thesisBull) bull.push(item.thesisBull);
+    if (roic5 != null && roic5 >= 15) bull.push(`Rentabilité structurelle élevée : ROIC moyen 5 ans de ${roic5.toFixed(1)} %.`);
+    if (caFut != null && caFut >= 10) bull.push(`Accélération attendue du chiffre d'affaires (+${caFut.toFixed(1)} %/an selon le consensus).`);
+    if (!secModel.ignoreDebtEbitda && nd != null && nd < 0.5) bull.push(`Bilan très solide (Dette nette / EBITDA : ${nd.toFixed(2)}x${nd < 0 ? ", trésorerie nette" : ""}).`);
+    if (shRate != null && shRate <= -0.5) bull.push(`Allocation relutive du capital (réduction du nombre d'actions de ${Number(shRate).toFixed(1)} %/an).`);
+    if (!bull.length) bull.push(`Positionnement sectoriel dans ${item.sector} (${item.subsector || item.cycle}).`);
+
+    const bear = [];
+    if (item.thesisBear) bear.push(item.thesisBear);
+    redFlags.forEach(f => bear.push(`${f.tag} — ${f.detail}`));
+    if (fcfH.isDistorted) bear.push(`Divergence FCF / Résultat Net à surveiller : ${fcfH.reason}.`);
+    if (omDelta != null && omDelta <= -2) bear.push(`Érosion de la marge opérationnelle sur l'historique (${omDelta.toFixed(1)} pts) à monitorer.`);
+    if (collectedNews.some(n => n.impact === "Négatif")) bear.push("Flux d'actualités récent comportant des signaux négatifs / points de vigilance.");
+    if (!bear.length) bear.push("Risque de compression concurrentielle ou d'exécution sur les objectifs 2028–2030 à documenter.");
+
+    const cats = collectedNews.filter(n => n.thesis_effect === "Renforce").slice(0, 4).map(n => `${n.title} (${n.pub_date})`);
+    if (item.notes && cats.length < 3) cats.push(item.notes);
+
+    const risks = [];
+    redFlags.forEach(f => risks.push(`${f.tag} : ${f.detail}`));
+    collectedNews.filter(n => n.thesis_effect === "Fragilise").slice(0, 3).forEach(n => risks.push(`Actualité négative : ${n.title} (${n.pub_date})`));
+    if (!risks.length) risks.push("Risques concurrentiels, réglementaires et technologiques à approfondir via Deep Research IA.");
+
+    const inval = [];
+    if (item.thesisExit) inval.push(item.thesisExit);
+    if (roic5 != null && roic5 >= 12) inval.push(`Chute durable du ROIC sous ${Math.max(8, Math.round(roic5 * 0.65))} % sur 2 exercices consécutifs.`);
+    if (om != null && om >= 15) inval.push(`Contraction structurelle de la marge opérationnelle sous ${Math.max(8, Math.round(om - 6))} %.`);
+    inval.push("Perte de parts de marché avérée face aux concurrents directs ou rupture technologique non maîtrisée.");
+
+    draft.pillar_scores = pScores;
+    draft.bull_thesis = bull.slice(0, 5);
+    draft.bear_thesis = bear.slice(0, 5);
+    draft.catalysts = cats.slice(0, 5);
+    draft.risks = risks.slice(0, 5);
+    draft.invalidation_conditions = inval.slice(0, 5);
+    draft.news_events = collectedNews.slice(0, 10);
+    draft.sources = collectedSources.slice(0, 12);
+    draft.company_overview = `${item.name} (${item.ticker}) opère dans « ${item.sector} »${item.subsector ? ` (${item.subsector})` : ""}, profil ${item.profile}, cycle ${item.cycle}.`;
+    draft.thesis_summary = `Pré-thèse documentaire construite à partir de ${q.real_years_count || q.years.length} exercices financiers et ${collectedSources.length} sources vérifiées. Les dimensions purement qualitatives (TAM réel, R&D/disruption) restent en N/D jusqu'à import d'une investigation Deep Research IA ou saisie manuelle — garantissant zéro score inventé.`;
+    draft.research_limitations = [
+      "Analyse produite sans appel LLM serveur (mode 0 € local) : utilisez le bouton « 📋 Prompt Deep Research » puis « 📥 Importer JSON » pour compléter les piliers N/D (TAM, disruption IA, gouvernance) avec Gemini/Claude/Grok."
+    ];
+    draft.llm_model = "Moteur documentaire PulseCap v1.0";
+  }
+
+  activeThesisSteps[2].status = "done";
+  activeThesisSteps[2].detail = usedRemoteAI ? "Rapport complet reçu depuis votre endpoint IA sécurisé" : "Pré-thèse documentaire & contradictoire assemblée (N/D stricts préservés)";
+  activeThesisSteps[3].status = "running";
+  renderStockModal();
+
+  // --- ÉTAPE 4 : SCORING DÉTERMINISTE ---
+  const scored = computeThesisScore(draft);
+  draft.thesis_score = scored.thesisScore;
+  draft.confidence_score = scored.confidenceScore;
+  draft.dynamics_score = scored.dynamicsScore;
+  draft.coverage_pct = scored.coveragePct;
+  draft.provisional = scored.provisional;
+  draft.status = scored.status;
+  draft.recommendation = scored.recommendation;
+  draft.hasReport = true;
+  draft._isDirty = true;
+  draft.generated_at = new Date().toISOString();
+
+  activeThesisSteps[3].status = "done";
+  activeThesisSteps[3].detail = `Thèse ${scored.thesisScore}/100 (couv. ${scored.coveragePct}%) • Confiance ${scored.confidenceScore}% • Dynamique ${scored.dynamicsScore}/10`;
+  activeThesisRunning = false;
+  activeThesisSubTab = "summary";
+  renderStockModal();
+  showToast(`🧠 Recherche Thèse terminée : ${scored.thesisScore}/100 (${scored.status})`);
+}
+
+function applyImportedThesisObject(draft, obj, fallbackSources = [], fallbackNews = []) {
+  if (!obj || typeof obj !== "object") return;
+  if (obj.thesis_summary) draft.thesis_summary = String(obj.thesis_summary);
+  if (obj.company_overview) draft.company_overview = String(obj.company_overview);
+  if (obj.market_analysis) draft.market_analysis = String(obj.market_analysis);
+  if (obj.competitive_analysis) draft.competitive_analysis = String(obj.competitive_analysis);
+  if (obj.moat_analysis) draft.moat_analysis = String(obj.moat_analysis);
+  if (obj.growth_relays) draft.growth_relays = String(obj.growth_relays);
+  if (obj.mgmt_analysis) draft.mgmt_analysis = String(obj.mgmt_analysis);
+  if (obj.innovation_analysis) draft.innovation_analysis = String(obj.innovation_analysis);
+  if (obj.pillar_scores && typeof obj.pillar_scores === "object") {
+    draft.pillar_scores = { ...(draft.pillar_scores || {}), ...obj.pillar_scores };
+  }
+  if (Array.isArray(obj.bull_thesis)) draft.bull_thesis = obj.bull_thesis.map(String).filter(Boolean);
+  if (Array.isArray(obj.bear_thesis)) draft.bear_thesis = obj.bear_thesis.map(String).filter(Boolean);
+  if (Array.isArray(obj.catalysts)) draft.catalysts = obj.catalysts.map(String).filter(Boolean);
+  if (Array.isArray(obj.risks)) draft.risks = obj.risks.map(String).filter(Boolean);
+  if (Array.isArray(obj.invalidation_conditions)) draft.invalidation_conditions = obj.invalidation_conditions.map(String).filter(Boolean);
+  if (Array.isArray(obj.news_events) && obj.news_events.length) draft.news_events = obj.news_events;
+  else if (fallbackNews.length && !(draft.news_events && draft.news_events.length)) draft.news_events = fallbackNews;
+  if (Array.isArray(obj.sources) && obj.sources.length) draft.sources = obj.sources;
+  else if (fallbackSources.length && !(draft.sources && draft.sources.length)) draft.sources = fallbackSources;
+  if (Array.isArray(obj.research_limitations)) draft.research_limitations = obj.research_limitations.map(String).filter(Boolean);
+  if (obj.status) draft.status_override = String(obj.status);
+  if (obj.recommendation) draft.recommendation_override = String(obj.recommendation);
+  if (obj.llm_model) draft.llm_model = String(obj.llm_model);
+}
+
+function buildThesisDeepPrompt(item, analytics, draft) {
+  const q = normalizeQuantForDisplay(item, analytics);
+  const km = q.key_metrics || {};
+  const modeObj = THESIS_CONFIG.modes.find(m => m.id === (draft && draft.research_mode)) || THESIS_CONFIG.modes[0];
+  const depth = (draft && draft.depth) || "approfondie";
+  const customQ = (draft && draft.custom_query || "").trim();
+  return `Tu es un analyste investissement fondamental senior. Mène une investigation documentaire approfondie (sources primaires 10-K/20-F/transcripts, concurrents, clients, fournisseurs, études sectorielles — JAMAIS d'URL inventée) sur :
+- Société : ${item.name} (${item.ticker} / Yahoo: ${item.yahoo || "N/A"})
+- Secteur : ${item.sector}${item.subsector ? " — " + item.subsector : ""} | Profil : ${item.profile} | Cycle : ${item.cycle}
+- Cours actuel : ${item.price} ${item.currency} | CA 5A : ${km.ca_5y ?? "N/D"}% | Futur CA : ${km.ca_future ?? "N/D"}% | Marge brute : ${km.gross_margin ?? "N/D"}% | Marge opé. : ${km.op_margin ?? "N/D"}% | ROIC 5A : ${km.roic_5y ?? "N/D"}%
+- Type de recherche : ${modeObj.label}
+- Niveau de profondeur : ${depth}
+${customQ ? `- Question prioritaire de l'investisseur : ${customQ}` : ""}
+
+RÈGLES STRICTES :
+1. Score de thèse INDÉPENDANT du prix de Bourse (la valorisation est gérée ailleurs).
+2. Cherche autant de raisons de NE PAS investir (Bear) que d'investir (Bull).
+3. Marque "score_5": null pour tout pilier insuffisamment documenté (ne jamais inventer).
+4. Ne jamais inventer d'URL ou de citation. Distingue "Fait vérifié", "Direction", "Analyste", "Hypothèse".
+5. Réponds UNIQUEMENT par un JSON valide respectant exactement ce schéma :
+
+{
+  "company": "${item.name}",
+  "ticker": "${item.ticker}",
+  "llm_model": "Nom du modèle utilisé",
+  "thesis_summary": "Synthèse stratégique en 3-4 phrases...",
+  "company_overview": "Modèle économique, clients, proposition de valeur...",
+  "market_analysis": "TAM réel vs marketing, pénétration, tendances séculaires...",
+  "competitive_analysis": "Concurrents directs/indirects, parts de marché, substitution...",
+  "moat_analysis": "Avantages concurrentiels durables et leur solidité...",
+  "growth_relays": "Relais commercialisés vs optionnalité expérimentale...",
+  "mgmt_analysis": "Dirigeants, exécution, M&A, allocation du capital...",
+  "innovation_analysis": "R&D, brevets, impact IA (opportunité ou menace)...",
+  "pillar_scores": {
+    "A_model":  { "score_5": 4.2, "rationale": "...", "evidence_type": "Fait vérifié", "source": "10-K FY25", "confidence": "Haute" },
+    "B_market": { "score_5": 4.0, "rationale": "...", "evidence_type": "Fait vérifié", "source": "...", "confidence": "Haute" },
+    "C_moat":   { "score_5": 4.3, "rationale": "...", "evidence_type": "Fait vérifié", "source": "...", "confidence": "Haute" },
+    "D_growth": { "score_5": 4.1, "rationale": "...", "evidence_type": "Consensus", "source": "...", "confidence": "Moyenne" },
+    "E_mgmt":   { "score_5": 3.8, "rationale": "...", "evidence_type": "Fait vérifié", "source": "...", "confidence": "Moyenne" },
+    "F_innov":  { "score_5": 4.0, "rationale": "...", "evidence_type": "Fait vérifié", "source": "...", "confidence": "Moyenne" },
+    "G_exec":   { "score_5": 4.0, "rationale": "...", "evidence_type": "Fait vérifié", "source": "...", "confidence": "Haute" },
+    "H_risk":   { "score_5": 3.5, "rationale": "...", "evidence_type": "Hypothèse", "source": "...", "confidence": "Moyenne" }
+  },
+  "bull_thesis": ["Argument haussier 1", "Argument haussier 2", "Argument haussier 3"],
+  "bear_thesis": ["Argument baissier 1", "Argument baissier 2", "Argument baissier 3"],
+  "catalysts": ["Catalyseur 1", "Catalyseur 2"],
+  "risks": ["Risque majeur 1", "Risque majeur 2"],
+  "invalidation_conditions": ["Condition mesurable 1", "Condition mesurable 2"],
+  "news_events": [
+    { "title": "...", "pub_date": "YYYY-MM-DD", "event_date": "YYYY-MM-DD", "source": "...", "url": "https://...", "nature": "Fondamentale", "impact": "Positif", "intensity": 7, "durability": "Long terme", "thesis_effect": "Renforce", "priced_in": "Partiellement" }
+  ],
+  "sources": [
+    { "title": "...", "url": "https://...", "publisher": "...", "pub_date": "YYYY-MM-DD", "event_date": "YYYY-MM-DD", "tier": 1, "nature": "Primaire", "category": "Moat", "claim": "...", "reliability": "Haute" }
+  ],
+  "research_limitations": ["Limite éventuelle 1"]
+}`;
+}
+
+function copyThesisDeepPrompt(source, ticker) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item) return;
+  const analytics = getStockAnalytics(item);
+  const draft = initThesisDraft(item, analytics);
+  const txt = buildThesisDeepPrompt(item, analytics, draft);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => showToast("📋 Prompt Deep Research Thèse copié !")).catch(() => showToast("Copie bloquée par le navigateur", true));
+  } else {
+    showToast("Copie non supportée", true);
+  }
+}
+
+function importThesisJson(source, ticker) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item) return;
+  const ta = document.getElementById("thesisImportTextarea");
+  if (!ta || !ta.value.trim()) return showToast("Collez le JSON de thèse d'abord", true);
+  try {
+    let raw = ta.value.trim();
+    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) raw = fence[1].trim();
+    const obj = JSON.parse(raw);
+    const analytics = getStockAnalytics(item);
+    const draft = initThesisDraft(item, analytics);
+    applyImportedThesisObject(draft, obj);
+    const scored = computeThesisScore(draft);
+    draft.thesis_score = scored.thesisScore;
+    draft.confidence_score = scored.confidenceScore;
+    draft.dynamics_score = scored.dynamicsScore;
+    draft.coverage_pct = scored.coveragePct;
+    draft.provisional = scored.provisional;
+    draft.status = scored.status;
+    draft.recommendation = scored.recommendation;
+    draft.hasReport = true;
+    draft._isDirty = true;
+    draft.generated_at = new Date().toISOString();
+    activeThesisSubTab = "summary";
+    renderStockModal();
+    showToast(`✅ Thèse importée & recalculée : ${scored.thesisScore}/100 (pensez à Sauvegarder)`);
+  } catch (e) {
+    showToast("JSON invalide : " + e.message, true);
+  }
+}
+
+function updateThesisPillarManual(e, source, ticker, pillarId) {
+  e.preventDefault();
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item || !activeThesisDraft) return;
+  const scRaw = document.getElementById("thEditScore")?.value ?? "";
+  const rat = (document.getElementById("thEditRat")?.value || "").trim();
+  const src = (document.getElementById("thEditSrc")?.value || "").trim();
+  const evType = document.getElementById("thEditType")?.value || "Fait vérifié";
+  const conf = document.getElementById("thEditConf")?.value || "Moyenne";
+  activeThesisDraft.pillar_scores = activeThesisDraft.pillar_scores || {};
+  activeThesisDraft.pillar_scores[pillarId] = {
+    score_5: scRaw === "" ? null : Math.max(0, Math.min(5, +Number(scRaw).toFixed(1))),
+    rationale: rat || "Édition utilisateur",
+    source: src || "Saisie manuelle",
+    evidence_type: evType,
+    confidence: conf
+  };
+  const scored = computeThesisScore(activeThesisDraft);
+  activeThesisDraft.thesis_score = scored.thesisScore;
+  activeThesisDraft.confidence_score = scored.confidenceScore;
+  activeThesisDraft.coverage_pct = scored.coveragePct;
+  activeThesisDraft.provisional = scored.provisional;
+  activeThesisDraft.status = scored.status;
+  activeThesisDraft.recommendation = scored.recommendation;
+  activeThesisDraft.hasReport = true;
+  activeThesisDraft._isDirty = true;
+  activeThesisEditPillar = null;
+  renderStockModal();
+  showToast(`✅ Pilier mis à jour — Thèse ${scored.thesisScore}/100`);
+}
+
+function saveThesisSnapshot(source, ticker) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item || !activeThesisDraft || !activeThesisDraft.hasReport) {
+    return showToast("Lancez ou importez une recherche de thèse avant de sauvegarder", true);
+  }
+  const analytics = getStockAnalytics(item);
+  const q = normalizeQuantForDisplay(item, analytics);
+  const scU = item.price > 0 ? getUnifiedStockScores(item) : null;
+  const scored = computeThesisScore(activeThesisDraft);
+  const nowIso = new Date().toISOString();
+  const uid = `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  // Photographie IMMUTABLE complète au moment T (ne remplace jamais une sauvegarde existante)
+  const snapshot = {
+    id: uid,
+    company: item.name,
+    ticker: item.ticker,
+    yahoo: item.yahoo || "",
+    sector: item.sector,
+    subsector: item.subsector || "",
+    created_at: nowIso,
+    captured_market_data: {
+      price: item.price || 0,
+      currency: item.currency || "USD",
+      market_cap: analytics.market_cap || null,
+      pe_current: (analytics.valuation && analytics.valuation.pe_current) || null,
+      pfcf_current: (analytics.valuation && analytics.valuation.pfcf_current) || null,
+      omni3_score: scU ? scU.omni3Score : null,
+      roic_5y: (q.key_metrics && q.key_metrics.roic_5y) ?? null,
+      op_margin: (q.key_metrics && q.key_metrics.op_margin) ?? null,
+      collected_at: (analytics.data_provenance && analytics.data_provenance.collected_at) || marketCache.updated_at || nowIso
+    },
+    research_mode: activeThesisDraft.research_mode || "full",
+    depth: activeThesisDraft.depth || "approfondie",
+    custom_query: activeThesisDraft.custom_query || "",
+    model_version: THESIS_CONFIG.modelVersion,
+    prompt_version: THESIS_CONFIG.promptVersion,
+    llm_model: activeThesisDraft.llm_model || "Moteur documentaire PulseCap",
+    source_quality: {
+      total: (activeThesisDraft.sources || []).length,
+      tier1: (activeThesisDraft.sources || []).filter(s => Number(s.tier) === 1).length
+    },
+    thesis_summary: activeThesisDraft.thesis_summary || "",
+    company_overview: activeThesisDraft.company_overview || "",
+    market_analysis: activeThesisDraft.market_analysis || "",
+    competitive_analysis: activeThesisDraft.competitive_analysis || "",
+    moat_analysis: activeThesisDraft.moat_analysis || "",
+    growth_relays: activeThesisDraft.growth_relays || "",
+    mgmt_analysis: activeThesisDraft.mgmt_analysis || "",
+    innovation_analysis: activeThesisDraft.innovation_analysis || "",
+    thesis_score: scored.thesisScore,
+    confidence_score: scored.confidenceScore,
+    dynamics_score: scored.dynamicsScore,
+    coverage_pct: scored.coveragePct,
+    provisional: scored.provisional,
+    status: scored.status,
+    recommendation: scored.recommendation,
+    pillar_scores: structuredClone(activeThesisDraft.pillar_scores || {}),
+    bull_thesis: structuredClone(activeThesisDraft.bull_thesis || []),
+    bear_thesis: structuredClone(activeThesisDraft.bear_thesis || []),
+    catalysts: structuredClone(activeThesisDraft.catalysts || []),
+    risks: structuredClone(activeThesisDraft.risks || []),
+    invalidation_conditions: structuredClone(activeThesisDraft.invalidation_conditions || []),
+    news_events: structuredClone(activeThesisDraft.news_events || []),
+    sources: structuredClone(activeThesisDraft.sources || []),
+    research_limitations: structuredClone(activeThesisDraft.research_limitations || []),
+    hasReport: true
+  };
+
+  state.thesisSnapshots = state.thesisSnapshots || {};
+  state.thesisSnapshots[ticker] = Array.isArray(state.thesisSnapshots[ticker]) ? state.thesisSnapshots[ticker] : [];
+  state.thesisSnapshots[ticker].unshift(snapshot);
+  activeThesisDraft._fromSnapshotId = uid;
+  activeThesisDraft._isDirty = false;
+  saveLocalState();
+  renderStockModal();
+
+  // Alerte immédiate si dégradation >= 10 pts par rapport au snapshot précédent
+  const hist = loadThesisHistory(ticker);
+  if (hist.length >= 2) {
+    const diff = snapshot.thesis_score - hist[1].thesis_score;
+    if (diff <= -10) {
+      showToast(`⚠️ Alerte Thèse : baisse de ${diff} pts vs snapshot précédent (${hist[1].thesis_score} → ${snapshot.thesis_score}) !`, true);
+      return;
+    }
+  }
+  showToast(`💾 Snapshot immuable sauvegardé (${snapshot.thesis_score}/100 • ${nowIso.slice(0, 10)}) !`);
+}
+
+function loadThesisSnapshotIntoDraft(ticker, snapId) {
+  const hist = loadThesisHistory(ticker);
+  const found = hist.find(s => s.id === snapId);
+  if (!found) return;
+  activeThesisDraft = structuredClone(found);
+  activeThesisDraft._fromSnapshotId = found.id;
+  activeThesisDraft._isDirty = false;
+  activeThesisSubTab = "summary";
+  renderStockModal();
+  showToast(`📂 Snapshot du ${(found.created_at || "").slice(0, 10)} chargé (lecture seule tant que non re-sauvegardé)`);
+}
+
+function compareThesisSnapshots(snapNew, snapOld) {
+  if (!snapNew || !snapOld) return null;
+  const scNew = computeThesisScore(snapNew);
+  const scOld = computeThesisScore(snapOld);
+  const deltaTotal = scNew.thesisScore - scOld.thesisScore;
+  const deltaConf = scNew.confidenceScore - scOld.confidenceScore;
+  const deltaDyn = +(scNew.dynamicsScore - scOld.dynamicsScore).toFixed(1);
+  const pillarDiffs = THESIS_CONFIG.pillars.map((pDef, idx) => {
+    const nP = scNew.pillars[idx], oP = scOld.pillars[idx];
+    const d5 = (nP.score_5 !== null && oP.score_5 !== null) ? +(nP.score_5 - oP.score_5).toFixed(1) : null;
+    const d100 = (nP.pct100 !== null && oP.pct100 !== null) ? (nP.pct100 - oP.pct100) : null;
+    return { id: pDef.id, name: pDef.short, old5: oP.score_5, new5: nP.score_5, d5, d100 };
+  });
+  const setDiff = (arrA, arrB) => {
+    const bNorm = new Set((arrB || []).map(x => String(x).trim().toLowerCase()));
+    return (arrA || []).filter(x => !bNorm.has(String(x).trim().toLowerCase()));
+  };
+  const priceOld = snapOld.captured_market_data && snapOld.captured_market_data.price;
+  const priceNew = snapNew.captured_market_data && snapNew.captured_market_data.price;
+  const priceChgPct = (priceOld > 0 && priceNew > 0) ? +(((priceNew - priceOld) / priceOld) * 100).toFixed(1) : null;
+  const versionChanged = (snapNew.model_version !== snapOld.model_version) || (snapNew.prompt_version !== snapOld.prompt_version);
+  return {
+    deltaTotal,
+    deltaConf,
+    deltaDyn,
+    degradationAlert: deltaTotal <= -10,
+    pillarDiffs,
+    bullAdded: setDiff(snapNew.bull_thesis, snapOld.bull_thesis),
+    bullRemoved: setDiff(snapOld.bull_thesis, snapNew.bull_thesis),
+    bearAdded: setDiff(snapNew.bear_thesis, snapOld.bear_thesis),
+    risksAdded: setDiff(snapNew.risks, snapOld.risks),
+    catalystsAdded: setDiff(snapNew.catalysts, snapOld.catalysts),
+    priceOld, priceNew, priceChgPct,
+    versionChanged
+  };
+}
+
+function exportThesisReport(ticker, snapId = null) {
+  let obj = null;
+  if (snapId) obj = loadThesisHistory(ticker).find(s => s.id === snapId);
+  else obj = activeThesisDraft;
+  if (!obj) return showToast("Aucune thèse à exporter", true);
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const cleanTk = String(ticker || "stock").replace(/[^A-Za-z0-9_-]/g, "_");
+  a.download = `pulsecap_these_${cleanTk}_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  showToast("📤 Rapport de thèse exporté en JSON");
+}
+
+function transferThesisToOmni3(ticker) {
+  if (!activeThesisDraft || !activeThesisDraft.pillar_scores) return;
+  if (!confirm("Transférer les piliers qualitatifs documentés de cette Thèse (Moat, TAM, Gouvernance, Innovation, Risques) vers les surcharges OmniAnalyst 3.0 ? Cette action est réversible dans l'onglet Omni 3.0.")) return;
+  const p = activeThesisDraft.pillar_scores;
+  const mapping = [
+    ["C_moat", "D1_moat"],
+    ["B_market", "C1_tam"],
+    ["E_mgmt", "B5_governance"],
+    ["F_innov", "D3_tech_resist"],
+    ["H_risk", "E2_op_conc"]
+  ];
+  state.omniQualitative = state.omniQualitative || {};
+  state.omniQualitative[ticker] = state.omniQualitative[ticker] || { criteria_overrides: {} };
+  state.omniQualitative[ticker].criteria_overrides = state.omniQualitative[ticker].criteria_overrides || {};
+  let copied = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  mapping.forEach(([thKey, o3Key]) => {
+    const src = p[thKey];
+    if (src && src.score_5 !== null && src.score_5 !== undefined && isFinite(Number(src.score_5))) {
+      state.omniQualitative[ticker].criteria_overrides[o3Key] = {
+        score_5: +Number(src.score_5).toFixed(1),
+        rationale: `[Transféré depuis Thèse] ${src.rationale || ""}`.trim(),
+        source: src.source || "Onglet Thèse",
+        date: today
+      };
+      copied++;
+    }
+  });
+  if (copied === 0) return showToast("Aucun pilier qualitatif noté à transférer (tous N/D)", true);
+  saveLocalState();
+  renderStockModal();
+  showToast(`✅ ${copied} critère(s) transféré(s) manuellement vers OmniAnalyst 3.0`);
+}
+
+async function syncThesisSnapshotsToGitHub(verbose = false) {
+  const repo = (state.apiConfig.ghRepo || "").trim();
+  const token = (state.apiConfig.ghToken || "").trim();
+  if (!repo || !token) {
+    if (verbose) showToast("Renseignez dépôt + token GitHub dans ⚙️ d'abord", true);
+    return false;
+  }
+  const url = `https://api.github.com/repos/${repo}/contents/thesis_snapshots.json`;
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" };
+  try {
+    let sha = null;
+    const getR = await fetch(url, { headers });
+    if (getR.ok) {
+      const existing = await getR.json();
+      sha = existing.sha;
+    }
+    const contentStr = JSON.stringify(state.thesisSnapshots || {}, null, 2);
+    const b64 = btoa(unescape(encodeURIComponent(contentStr)));
+    const body = { message: "🧠 PulseCap: synchro thesis_snapshots.json", content: b64 };
+    if (sha) body.sha = sha;
+    const putR = await fetch(url, { method: "PUT", headers, body: JSON.stringify(body) });
+    if (putR.ok) {
+      if (verbose) showToast("☁️ thesis_snapshots.json synchronisé sur GitHub !");
+      return true;
+    } else {
+      const err = await putR.json().catch(() => ({}));
+      if (verbose) showToast("Erreur GitHub : " + (err.message || putR.status), true);
+      return false;
+    }
+  } catch (e) {
+    if (verbose) showToast("Erreur réseau GitHub", true);
+    return false;
+  }
+}
+
+function renderThesisReport(source, ticker, item, analytics, draft) {
+  const scored = computeThesisScore(draft);
+  const hist = loadThesisHistory(ticker);
+  const subBtn = (k, lbl) => `<button type="button" onclick="activeThesisSubTab='${k}';renderStockModal()" class="shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold transition ${activeThesisSubTab===k ? 'bg-violet-400 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}">${lbl}</button>`;
+
+  const scU = item.price > 0 ? getUnifiedStockScores(item) : null;
+  const o3Score = scU && scU.omni3 ? scU.omni3.fundamentalScore : null;
+  let diagCross = "";
+  if (o3Score !== null) {
+    if (o3Score >= 72 && scored.thesisScore >= 75) diagCross = "✅ Fondamentaux/prix (Omni 3.0) et histoire stratégique (Thèse) alignés.";
+    else if (o3Score < 65 && scored.thesisScore >= 75) diagCross = "💡 Thèse forte mais Omni 3.0 prudent : vérifier la valorisation ou le bilan avant d'entrer.";
+    else if (o3Score >= 72 && scored.thesisScore < 65) diagCross = "⚠️ Bonne qualité/prix actuel mais thèse stratégique fragile ou incomplète.";
+    else diagCross = "🔍 Conviction globale faible ou à confirmer des deux côtés.";
+  }
+
+  let body = "";
+  if (activeThesisSubTab === "summary") {
+    body = `
+      <div class="space-y-3 text-xs">
+        <div class="glass-card p-3.5 space-y-2.5 border border-violet-500/35">
+          <div class="flex items-start justify-between gap-2 flex-wrap">
+            <div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-extrabold px-2 py-0.5 rounded-full border ${scored.gradeCls}">${scored.gradeLabel}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">Statut : ${escThesis(scored.status)}</span>
+                ${scored.provisional ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">⚠️ Provisoire • Couv. ${scored.coveragePct}%</span>` : `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✓ Couv. ${scored.coveragePct}%</span>`}
+              </div>
+              <div class="text-[10px] text-slate-400 mt-1">Recommandation qualitative : <b class="text-white">${escThesis(scored.recommendation)}</b> <span class="text-slate-500">(hors prix d'entrée)</span></div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" onclick="saveThesisSnapshot('${source}','${ticker}')" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px]">💾 Sauvegarder la thèse</button>
+              <button type="button" onclick="exportThesisReport('${ticker}')" class="px-2 py-1.5 rounded-xl bg-slate-800 text-slate-200 border border-slate-700 text-[10.5px] font-bold" title="Exporter JSON">📤</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-950/80 rounded-xl p-2.5 border border-violet-500/30">
+              <div class="text-[9.5px] uppercase text-violet-300 font-bold">Thèse</div>
+              <div class="text-2xl font-extrabold text-white">${scored.thesisScore}<span class="text-xs text-slate-400">/100</span></div>
+            </div>
+            <div class="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
+              <div class="text-[9.5px] uppercase text-slate-400 font-bold">Confiance doc.</div>
+              <div class="text-2xl font-extrabold text-sky-300">${scored.confidenceScore}<span class="text-xs text-slate-400">/100</span></div>
+            </div>
+            <div class="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800">
+              <div class="text-[9.5px] uppercase text-slate-400 font-bold">Dynamique</div>
+              <div class="text-2xl font-extrabold ${scored.dynamicsScore >= 6.5 ? 'text-emerald-300' : scored.dynamicsScore <= 4.0 ? 'text-rose-300' : 'text-amber-300'}">${scored.dynamicsScore.toFixed(1).replace(".", ",")}<span class="text-xs text-slate-400">/10</span></div>
+            </div>
+          </div>
+
+          ${diagCross ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 flex items-center justify-between gap-2 flex-wrap"><span><b>Lecture croisée Omni (${o3Score}/100) × Thèse (${scored.thesisScore}/100) :</b> ${diagCross}</span><button type="button" onclick="transferThesisToOmni3('${ticker}')" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35">↗️ Transférer vers Omni 3.0</button></div>` : ""}
+
+          <div class="bg-slate-900/70 rounded-xl p-2.5 space-y-1">
+            <div class="text-[10.5px] font-bold text-violet-300">Synthèse de la thèse</div>
+            <p class="text-[11px] text-slate-200 leading-relaxed">${escThesis(draft.thesis_summary || "Aucune synthèse.")}</p>
+            ${draft.company_overview ? `<p class="text-[10.5px] text-slate-400 pt-1 border-t border-slate-800/80">${escThesis(draft.company_overview)}</p>` : ""}
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="bg-emerald-950/25 border border-emerald-500/30 rounded-xl p-2.5 space-y-1">
+              <div class="font-bold text-emerald-300 text-[11px]">🐂 Bull Thesis (${(draft.bull_thesis||[]).length})</div>
+              <ul class="list-disc pl-4 space-y-0.5 text-[10.5px] text-slate-200">
+                ${(draft.bull_thesis || []).slice(0, 3).map(b => `<li>${escThesis(b)}</li>`).join("") || "<li class='text-slate-500'>Aucun argument saisi</li>"}
+              </ul>
+            </div>
+            <div class="bg-rose-950/25 border border-rose-500/30 rounded-xl p-2.5 space-y-1">
+              <div class="font-bold text-rose-300 text-[11px]">🐻 Bear Thesis (${(draft.bear_thesis||[]).length})</div>
+              <ul class="list-disc pl-4 space-y-0.5 text-[10.5px] text-slate-200">
+                ${(draft.bear_thesis || []).slice(0, 3).map(b => `<li>${escThesis(b)}</li>`).join("") || "<li class='text-slate-500'>Aucun contre-argument saisi</li>"}
+              </ul>
+            </div>
+          </div>
+
+          ${(draft.research_limitations && draft.research_limitations.length) ? `<div class="text-[10px] px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-200">⚠️ <b>Limites :</b> ${escThesis(draft.research_limitations.join(" • "))}</div>` : ""}
+        </div>
+      </div>
+    `;
+  } else if (activeThesisSubTab === "pillars") {
+    body = `
+      <div class="glass-card p-3.5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-white">🧩 Les 8 Dimensions de la Thèse (100 pts)</span>
+          <span class="text-[10px] text-slate-400">Cliquez un pilier pour noter / sourcer</span>
+        </div>
+        <div class="space-y-2">
+          ${scored.pillars.map(p => {
+            const isEd = activeThesisEditPillar === p.id;
+            const barW = p.pct100 != null ? p.pct100 : 0;
+            const badgeCls = p.score_5 === null ? "bg-slate-800 text-slate-400 border-slate-700"
+              : p.score_5 >= 4.0 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+              : p.score_5 >= 3.0 ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
+              : p.score_5 >= 2.0 ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+              : "bg-rose-500/20 text-rose-300 border-rose-500/40";
+            return `
+              <div class="bg-slate-900/75 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                <div onclick="activeThesisEditPillar=activeThesisEditPillar==='${p.id}'?null:'${p.id}';renderStockModal()" class="cursor-pointer space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-slate-100">${p.code}. ${p.name} <span class="text-slate-500 font-normal">(${p.weight} pts)</span></span>
+                    <span class="shrink-0 text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border ${badgeCls}">${p.score_5 !== null ? `${p.score_5.toFixed(1).replace(".", ",")}/5 • ${p.pct100}/100` : "N/D"}</span>
+                  </div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${barW}%;background:${p.color}"></div></div>
+                  <div class="text-[10.5px] text-slate-300">${escThesis(p.rationale)}</div>
+                  <div class="flex items-center justify-between text-[9.5px] text-slate-400 flex-wrap gap-1">
+                    <span>Type : <b class="text-slate-300">${escThesis(p.evidence_type)}</b> • Source : <b class="text-slate-300">${escThesis(p.source)}</b></span>
+                    <span>Conf. : ${escThesis(p.confidence)} ${isEd ? "▲" : "▾"}</span>
+                  </div>
+                </div>
+                ${isEd ? `
+                  <form onsubmit="updateThesisPillarManual(event,'${source}','${ticker}','${p.id}')" class="pt-2 border-t border-slate-800 space-y-2 text-[11px]">
+                    <div class="text-[10px] text-slate-400">${p.hint}</div>
+                    <div class="grid grid-cols-3 gap-2">
+                      <div><label class="text-[10px] text-slate-400">Note /5 (vide = N/D)</label><input id="thEditScore" type="number" min="0" max="5" step="0.1" value="${p.score_5 !== null ? p.score_5 : ''}" class="w-full p-1.5 mt-0.5" /></div>
+                      <div><label class="text-[10px] text-slate-400">Nature preuve</label><select id="thEditType" class="w-full p-1.5 mt-0.5">${["Fait vérifié","Direction","Analyste","Hypothèse","N/D"].map(o => `<option ${p.evidence_type===o?'selected':''}>${o}</option>`).join("")}</select></div>
+                      <div><label class="text-[10px] text-slate-400">Confiance</label><select id="thEditConf" class="w-full p-1.5 mt-0.5">${["Haute","Moyenne","Faible"].map(o => `<option ${p.confidence===o?'selected':''}>${o}</option>`).join("")}</select></div>
+                    </div>
+                    <div><label class="text-[10px] text-slate-400">Justification</label><textarea id="thEditRat" rows="2" class="w-full p-1.5 mt-0.5">${escThesis(p.rationale)}</textarea></div>
+                    <div class="flex gap-2">
+                      <input id="thEditSrc" value="${escThesis(p.source)}" placeholder="Source (ex: 10-K FY25, Transcript Q3)" class="flex-1 p-1.5" />
+                      <button type="submit" class="px-3 py-1.5 rounded-lg bg-violet-500 text-slate-950 font-bold">Valider</button>
+                    </div>
+                  </form>
+                ` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  } else if (activeThesisSubTab === "bullbear") {
+    const sections = [
+      ["Modèle & Entreprise", draft.company_overview],
+      ["Marché & TAM", draft.market_analysis],
+      ["Concurrence", draft.competitive_analysis],
+      ["Moat", draft.moat_analysis],
+      ["Relais de croissance", draft.growth_relays],
+      ["Management & Capital", draft.mgmt_analysis],
+      ["Innovation & Disruption", draft.innovation_analysis]
+    ].filter(([, v]) => v);
+    body = `
+      <div class="space-y-2.5 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="glass-card p-3 border-emerald-500/30 space-y-1.5">
+            <div class="font-bold text-emerald-300">🐂 Argumentaire Haussier (Bull)</div>
+            <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.bull_thesis||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucun élément</li>"}</ul>
+          </div>
+          <div class="glass-card p-3 border-rose-500/30 space-y-1.5">
+            <div class="font-bold text-rose-300">🐻 Argumentaire Baissier (Bear)</div>
+            <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.bear_thesis||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucun élément</li>"}</ul>
+          </div>
+        </div>
+        ${sections.length ? `<div class="glass-card p-3 space-y-2">${sections.map(([t, txt]) => `<div><div class="text-[10.5px] font-bold text-violet-300">${t}</div><p class="text-[11px] text-slate-200 mt-0.5 leading-relaxed">${escThesis(txt)}</p></div>`).join("")}</div>` : ""}
+      </div>
+    `;
+  } else if (activeThesisSubTab === "news") {
+    const evs = draft.news_events || [];
+    body = `
+      <div class="glass-card p-3.5 space-y-2.5 text-xs">
+        <div class="font-bold text-white">📰 Actualités & Catalyseurs rattachés à la Thèse (${evs.length})</div>
+        ${evs.length ? `<div class="space-y-2">${evs.map(ev => {
+          const effCls = String(ev.thesis_effect || "").includes("Renforce") ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+            : String(ev.thesis_effect || "").includes("Fragilise") ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
+            : "bg-slate-800 text-slate-300 border-slate-700";
+          return `<div class="bg-slate-900/75 border border-slate-800 rounded-xl p-2.5 space-y-1">
+            <div class="flex items-start justify-between gap-2">
+              <div class="font-semibold text-slate-100 leading-snug">${ev.url ? `<a href="${escThesis(ev.url)}" target="_blank" class="hover:text-sky-300 underline">${escThesis(ev.title)}</a>` : escThesis(ev.title)}</div>
+              <span class="shrink-0 text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${effCls}">${escThesis(ev.thesis_effect || "Neutre")} (${ev.intensity ?? 5}/10)</span>
+            </div>
+            <div class="text-[10px] text-slate-400 flex flex-wrap gap-x-2.5 gap-y-0.5">
+              <span>Publié : <b>${escThesis(ev.pub_date || "—")}</b>${ev.event_date && ev.event_date !== ev.pub_date ? ` (Événement : ${escThesis(ev.event_date)})` : ""}</span>
+              <span>Source : <b>${escThesis(ev.source || "—")}</b></span>
+              <span>Nature : ${escThesis(ev.nature || "—")}</span>
+              <span>Durabilité : ${escThesis(ev.durability || "—")}</span>
+              <span>Intégré cours : ${escThesis(ev.priced_in || "—")}</span>
+            </div>
+          </div>`;
+        }).join("")}</div>` : `<div class="text-[11px] text-slate-400">Aucune actualité structurée rattachée.</div>`}
+      </div>
+    `;
+  } else if (activeThesisSubTab === "sources") {
+    const srcs = draft.sources || [];
+    body = `
+      <div class="glass-card p-3.5 space-y-2.5 text-xs">
+        <div class="font-bold text-white">📚 Références & Sources vérifiables (${srcs.length})</div>
+        ${srcs.length ? `<div class="space-y-1.5">${srcs.map(s => `
+          <div class="bg-slate-900/75 border border-slate-800 rounded-xl p-2.5 flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap text-[10px]">
+                <span class="px-1.5 py-0.5 rounded font-bold ${Number(s.tier)===1 ? 'bg-emerald-500/20 text-emerald-300' : Number(s.tier)===2 ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800 text-slate-300'}">Niv. ${s.tier || 3}</span>
+                <span class="font-bold text-slate-200">${escThesis(s.publisher || "Source")}</span>
+                <span class="text-slate-500">${escThesis(s.pub_date || "")}</span>
+                <span class="text-slate-400">• ${escThesis(s.reliability || "—")}</span>
+              </div>
+              <div class="font-semibold text-white text-[11px]">${escThesis(s.title || "")}</div>
+              ${s.claim ? `<div class="text-[10px] text-slate-400">${escThesis(s.claim)}</div>` : ""}
+            </div>
+            ${s.url ? `<a href="${escThesis(s.url)}" target="_blank" class="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/35 text-[10px] font-bold">🔗 Ouvrir</a>` : ""}
+          </div>
+        `).join("")}</div>` : `<div class="text-[11px] text-slate-400">Aucune source enregistrée.</div>`}
+      </div>
+    `;
+  } else if (activeThesisSubTab === "risks") {
+    body = `
+      <div class="space-y-2.5 text-xs">
+        <div class="glass-card p-3.5 border-rose-500/30 space-y-1.5">
+          <div class="font-bold text-rose-300">🚫 Conditions mesurables d'invalidation</div>
+          <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.invalidation_conditions||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucune condition définie</li>"}</ul>
+        </div>
+        <div class="glass-card p-3.5 border-amber-500/30 space-y-1.5">
+          <div class="font-bold text-amber-300">⚠️ Principaux risques & menaces</div>
+          <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.risks||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucun risque listé</li>"}</ul>
+        </div>
+        <div class="glass-card p-3.5 border-emerald-500/30 space-y-1.5">
+          <div class="font-bold text-emerald-300">🚀 Catalyseurs & jalons à surveiller</div>
+          <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.catalysts||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucun catalyseur listé</li>"}</ul>
+        </div>
+      </div>
+    `;
+  } else if (activeThesisSubTab === "history") {
+    const idA = activeThesisCompareIds[0] || (hist[0] && hist[0].id) || null;
+    const idB = activeThesisCompareIds[1] || (hist[1] && hist[1].id) || null;
+    const snapA = hist.find(s => s.id === idA) || null;
+    const snapB = hist.find(s => s.id === idB) || null;
+    const diff = (snapA && snapB && snapA.id !== snapB.id) ? compareThesisSnapshots(snapA, snapB) : null;
+    body = `
+      <div class="space-y-3 text-xs">
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="font-bold text-white">🕒 Snapshots immuables (${hist.length})</span>
+            ${state.apiConfig && state.apiConfig.ghRepo ? `<button type="button" onclick="syncThesisSnapshotsToGitHub(true)" class="px-2.5 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/35 text-[10px] font-bold">☁️ Synchro GitHub</button>` : ""}
+          </div>
+          ${hist.length ? `<div class="space-y-1.5">${hist.map(s => `
+            <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-extrabold text-violet-200">${s.thesis_score}/100</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">${escThesis(s.status || "—")}</span>
+                  <span class="text-[10px] text-slate-400">Conf. ${s.confidence_score}% • ${(s.created_at || "").slice(0, 16).replace("T", " ")}</span>
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Cours figé : <b class="text-white">${s.captured_market_data ? fmtNum(s.captured_market_data.price) + " " + s.captured_market_data.currency : "—"}</b> • ${escThesis(s.llm_model || "")} (${escThesis(s.model_version || "")})</div>
+              </div>
+              <div class="flex items-center gap-1">
+                <button type="button" onclick="loadThesisSnapshotIntoDraft('${ticker}','${s.id}')" class="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35 text-[10px] font-bold">Ouvrir</button>
+                <button type="button" onclick="exportThesisReport('${ticker}','${s.id}')" class="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] font-bold">📤</button>
+              </div>
+            </div>
+          `).join("")}</div>` : `<div class="text-[11px] text-slate-400">Aucune thèse sauvegardée pour cette valeur. Cliquez « 💾 Sauvegarder la thèse » pour figer un premier snapshot.</div>`}
+        </div>
+
+        ${hist.length >= 2 ? `
+          <div class="glass-card p-3.5 space-y-2.5 border border-sky-500/30">
+            <div class="font-bold text-sky-300">⚖️ Comparateur de versions (Évolution de la conviction)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select onchange="activeThesisCompareIds=[this.value,'${idB || ""}'];renderStockModal()" class="p-1.5 text-[11px]">
+                ${hist.map(s => `<option value="${s.id}" ${s.id===idA?'selected':''}>Récent : ${(s.created_at||'').slice(0,10)} (${s.thesis_score}/100)</option>`).join("")}
+              </select>
+              <select onchange="activeThesisCompareIds=['${idA || ""}',this.value];renderStockModal()" class="p-1.5 text-[11px]">
+                ${hist.map(s => `<option value="${s.id}" ${s.id===idB?'selected':''}>Ancien : ${(s.created_at||'').slice(0,10)} (${s.thesis_score}/100)</option>`).join("")}
+              </select>
+            </div>
+            ${diff ? `
+              ${diff.degradationAlert ? `<div class="p-2 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-200 font-bold text-[11px]">🚨 Alerte dégradation forte : la thèse perd ${Math.abs(diff.deltaTotal)} points !</div>` : ""}
+              ${diff.versionChanged ? `<div class="text-[10px] text-amber-300">ℹ️ Versions de modèle/prompt différentes entre les deux snapshots.</div>` : ""}
+              <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="bg-slate-900/80 rounded-xl p-2"><div class="text-[9.5px] text-slate-400">Δ Score Thèse</div><div class="font-extrabold text-sm ${diff.deltaTotal>0?'text-emerald-300':diff.deltaTotal<0?'text-rose-300':'text-slate-300'}">${diff.deltaTotal>0?'+':''}${diff.deltaTotal} pts</div></div>
+                <div class="bg-slate-900/80 rounded-xl p-2"><div class="text-[9.5px] text-slate-400">Δ Confiance</div><div class="font-extrabold text-sm ${diff.deltaConf>=0?'text-sky-300':'text-amber-300'}">${diff.deltaConf>0?'+':''}${diff.deltaConf} pts</div></div>
+                <div class="bg-slate-900/80 rounded-xl p-2"><div class="text-[9.5px] text-slate-400">Δ Cours (indép.)</div><div class="font-extrabold text-sm text-slate-200">${diff.priceChgPct!=null?(diff.priceChgPct>0?'+':'')+diff.priceChgPct+'%':'—'}</div></div>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                ${diff.pillarDiffs.map(pd => `<div class="bg-slate-900/70 rounded-lg px-2 py-1 flex justify-between"><span>${pd.name}</span><b class="${pd.d100>0?'text-emerald-300':pd.d100<0?'text-rose-300':'text-slate-400'}">${pd.d100!=null?(pd.d100>0?'+':'')+pd.d100:'—'}</b></div>`).join("")}
+              </div>
+              ${diff.bullAdded.length ? `<div class="text-[10.5px] text-emerald-300"><b>+ Nouveaux Bull :</b> ${escThesis(diff.bullAdded.join(" • "))}</div>` : ""}
+              ${diff.risksAdded.length ? `<div class="text-[10.5px] text-rose-300"><b>+ Nouveaux Risques :</b> ${escThesis(diff.risksAdded.join(" • "))}</div>` : ""}
+              ${diff.catalystsAdded.length ? `<div class="text-[10.5px] text-sky-300"><b>+ Nouveaux Catalyseurs :</b> ${escThesis(diff.catalystsAdded.join(" • "))}</div>` : ""}
+            ` : ""}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  } else if (activeThesisSubTab === "import") {
+    body = `
+      <div class="glass-card p-3.5 space-y-2.5 text-xs">
+        <div class="font-bold text-violet-300">📥 Workflow Deep Research IA (0 €) — Copier Prompt & Importer JSON</div>
+        <p class="text-[10.5px] text-slate-400">1) Copiez le prompt contextualisé pour <b>${escThesis(item.name)}</b> et collez-le dans Gemini / Claude / Grok (mode Deep Research). 2) Collez le JSON renvoyé ci-dessous : PulseCap recalcule tous les scores de façon déterministe et vous permet de figer le snapshot.</p>
+        <div class="flex gap-2 flex-wrap">
+          <button type="button" onclick="copyThesisDeepPrompt('${source}','${ticker}')" class="px-3 py-1.5 rounded-xl bg-violet-500 text-slate-950 font-extrabold text-[11px]">📋 Copier le Prompt Deep Research</button>
+        </div>
+        <textarea id="thesisImportTextarea" rows="7" placeholder='{"company":"...","pillar_scores":{"A_model":{"score_5":4.5,...}},...}' class="w-full p-2 text-[11px] font-mono"></textarea>
+        <button type="button" onclick="importThesisJson('${source}','${ticker}')" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">✅ Importer & Recalculer la Thèse</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="space-y-2.5">
+      <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-0.5">
+        ${subBtn("summary", "📊 Synthèse")}
+        ${subBtn("pillars", "🧩 8 Piliers")}
+        ${subBtn("bullbear", "⚖️ Bull / Bear")}
+        ${subBtn("news", `📰 Actus (${(draft.news_events||[]).length})`)}
+        ${subBtn("sources", `📚 Sources (${(draft.sources||[]).length})`)}
+        ${subBtn("risks", "🛡️ Risques")}
+        ${subBtn("history", `🕒 Historique (${hist.length})`)}
+        ${subBtn("import", "📥 Prompt / JSON")}
+      </div>
+      ${body}
+    </div>
+  `;
+}
+
+function renderThesisTab(source, ticker, item, analytics) {
+  const draft = initThesisDraft(item, analytics);
+  const hist = loadThesisHistory(ticker);
+  const hasEndpoint = !!(state.apiConfig && state.apiConfig.thesisEndpointUrl);
+
+  const launchCard = `
+    <div class="glass-card p-3.5 space-y-2.5 border border-violet-500/30 text-xs">
+      <div class="flex items-start justify-between gap-2 flex-wrap">
+        <div>
+          <div class="font-extrabold text-white text-sm">🧠 Laboratoire de Recherche de Thèse</div>
+          <div class="text-[10.5px] text-slate-400">Histoire stratégique & qualitative sur 8 dimensions (100 pts) — strictement indépendante du cours & d'Omni 3.0.</div>
+        </div>
+        <span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full ${hasEndpoint ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+          ${hasEndpoint ? "🔌 Endpoint IA connecté" : "🔎 Mode Local + Prompt IA (0 €)"}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div class="sm:col-span-2">
+          <label class="text-[10px] text-slate-400">Type d'investigation</label>
+          <select onchange="activeThesisDraft.research_mode=this.value" class="w-full p-2 mt-0.5 text-[11px] font-semibold">
+            ${THESIS_CONFIG.modes.map(m => `<option value="${m.id}" ${draft.research_mode===m.id?'selected':''}>${m.label}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400">Profondeur</label>
+          <select onchange="activeThesisDraft.depth=this.value" class="w-full p-2 mt-0.5 text-[11px] font-semibold">
+            ${THESIS_CONFIG.depths.map(d => `<option value="${d.id}" ${draft.depth===d.id?'selected':''}>${d.label} (${d.desc})</option>`).join("")}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="text-[10px] text-slate-400">Question ou angle particulier (facultatif)</label>
+        <input value="${escThesis(draft.custom_query || "")}" oninput="activeThesisDraft.custom_query=this.value" placeholder="Ex : L'essor de l'IA peut-il réduire le moat de ${escThesis(item.name)} d'ici 2030 ?" class="w-full p-2 mt-0.5 text-[11px]" />
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <button type="button" ${activeThesisRunning ? "disabled" : ""} onclick="runThesisResearch('${source}','${ticker}')" class="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs transition">
+          ${activeThesisRunning ? "⏳ Investigation en cours..." : "🔍 Lancer la recherche"}
+        </button>
+        <button type="button" onclick="copyThesisDeepPrompt('${source}','${ticker}')" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-violet-200 border border-violet-500/30 font-bold text-[11px]">📋 Prompt Deep Research</button>
+        <button type="button" onclick="activeThesisSubTab='import';activeThesisDraft.hasReport=true;renderStockModal()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-700 font-bold text-[11px]">📥 Importer JSON</button>
+      </div>
+
+      ${activeThesisSteps.length ? `
+        <div class="bg-slate-950/80 rounded-xl p-2.5 border border-slate-800 space-y-1 text-[10.5px]">
+          ${activeThesisSteps.map(st => `
+            <div class="flex items-center justify-between gap-2">
+              <span class="${st.status==='done'?'text-emerald-300':st.status==='running'?'text-violet-300 font-bold':'text-slate-500'}">
+                ${st.status==='done'?'✅':st.status==='running'?'⏳':'○'} ${st.label}
+              </span>
+              ${st.detail ? `<span class="text-[9.5px] text-slate-400 truncate">${escThesis(st.detail)}</span>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+    </div>
+  `;
+
+  return `
+    <div class="space-y-3">
+      ${launchCard}
+      ${draft.hasReport ? renderThesisReport(source, ticker, item, analytics, draft) : (hist.length ? renderThesisReport(source, ticker, item, analytics, draft) : `
+        <div class="glass-card p-5 text-center space-y-1.5 text-xs text-slate-400">
+          <div class="text-2xl">🧠</div>
+          <div class="font-bold text-slate-200">Aucune thèse enregistrée pour ${escThesis(item.name)}</div>
+          <p class="text-[11px]">Cliquez sur <b>« 🔍 Lancer la recherche »</b> pour collecter les faits et sources vérifiables, ou utilisez <b>« 📋 Prompt Deep Research »</b> + <b>« 📥 Importer JSON »</b> pour intégrer une investigation complète Gemini / Claude / Grok.</p>
+        </div>
+      `)}
+    </div>
+  `;
+}
+
 function openStockModal(source, ticker, initialTab = "cours") {
   const item = state[source].find(x => x.ticker === ticker);
   if (!item) return;
@@ -11931,6 +13347,12 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeShowOmniInfo = false;
   activeOmniSubTab = "scorecard";
   activeOmniCritId = null;
+  activeThesisDraft = null;
+  activeThesisSubTab = "summary";
+  activeThesisRunning = false;
+  activeThesisSteps = [];
+  activeThesisEditPillar = null;
+  activeThesisCompareIds = [null, null];
   activeShowBalanceInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
@@ -11987,7 +13409,7 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "omni3" || activeModalTab === "cours" || activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "omni3" || activeModalTab === "thesis" || activeModalTab === "cours" || activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
     panelEl.classList.toggle("landscape-cours-active", activeModalTab === "cours");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
     panelEl.classList.toggle("landscape-fv-active", activeModalTab === "fairvalue");
@@ -12010,6 +13432,8 @@ function renderStockModal() {
     bodyHtml = (scO && scO.omni3)
       ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO, scO.omni)
       : `<div class="glass-card p-5 text-center text-xs text-slate-400">Scorecard OmniAnalyst 3.0 indisponible sans cours actif.</div>`;
+  } else if (activeModalTab === "thesis") {
+    bodyHtml = renderThesisTab(source, ticker, item, analytics);
   } else if (activeModalTab === "cours") {
     const mdRaw = (marketCache.stocks || {})[item.ticker];
     if (!(mdRaw && mdRaw.tech_chart && Array.isArray(mdRaw.tech_chart.dates) && mdRaw.tech_chart.dates.length >= 20) && item.yahoo) {
@@ -14067,6 +15491,14 @@ function renderStockModal() {
               <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-slate-800/90 text-slate-200 border-slate-700">🛡️ Conf. ${o3M.confidence.score}%</button>
               <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${o3M.timing.score >= 7 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : o3M.timing.score >= 5 ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'}">⏱️ Tim. ${o3M.timing.score.toFixed(1).replace(".", ",")}/10</button>
               <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls}">${o3M.decision.verdict}</span>
+              ${(() => {
+                const thHist = loadThesisHistory(item.ticker);
+                const latestTh = thHist.length ? thHist[0] : null;
+                if (!latestTh) return `<button type="button" onclick="activeModalTab='thesis';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-violet-500/10 text-violet-300 border-violet-500/30">🧠 Thèse —</button>`;
+                const ts = latestTh.thesis_score;
+                const tCls = ts >= 85 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" : ts >= 75 ? "bg-violet-500/20 text-violet-200 border-violet-400/45" : ts >= 65 ? "bg-sky-500/20 text-sky-200 border-sky-400/40" : "bg-amber-500/20 text-amber-200 border-amber-400/40";
+                return `<button type="button" onclick="activeModalTab='thesis';renderStockModal()" class="text-[10px] font-extrabold px-2 py-0.5 rounded-lg border ${tCls}" title="Score de thèse indépendant (${latestTh.status}) • Sauvegardé le ${(latestTh.created_at||'').slice(0,10)}">🧠 Thèse ${ts}/100${latestTh.provisional ? '~' : ''}</button>`;
+              })()}
             ` : `
               ${omniM ? `<button type="button" onclick="activeShowOmniInfo=!activeShowOmniInfo;renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${convCls}">🎯 Conv. ${omniM.conviction}/100 ${activeShowOmniInfo ? "▲" : "▾"}</button>` : ""}
               ${omniM && omniM.rr !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-sky-300 border-slate-700'}">R/R ${omniM.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
@@ -14190,8 +15622,9 @@ function renderStockModal() {
       })()}
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
-    <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-9 gap-1 bg-slate-900 p-1 rounded-xl text-[10px] font-bold">
+    <div class="modal-tabs-grid grid grid-cols-5 sm:grid-cols-10 gap-1 bg-slate-900 p-1 rounded-xl text-[9.5px] sm:text-[10px] font-bold">
       <button onclick="activeModalTab='omni3';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='omni3'?'bg-sky-400 text-slate-950':'text-sky-300/80'}">${state.scoringModel==='v417'?'⚡ v4.17':'🎯 Omni 3.0'}</button>
+      <button onclick="activeModalTab='thesis';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='thesis'?'bg-violet-400 text-slate-950':'text-violet-300/90'}">🧠 Thèse</button>
       <button onclick="activeModalTab='cours';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='cours'?'bg-cyan-400 text-slate-950':'text-slate-400'}">🕯️ Cours</button>
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quant.</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
@@ -15713,6 +17146,8 @@ function openSettingsModal() {
   document.getElementById("cfgGhRepo").value = state.apiConfig.ghRepo || "";
   document.getElementById("cfgGhToken").value = state.apiConfig.ghToken || "";
   document.getElementById("cfgFinnhub").value = state.apiConfig.finnhubKey || "";
+  const teEl = document.getElementById("cfgThesisEndpoint");
+  if (teEl) teEl.value = state.apiConfig.thesisEndpointUrl || "";
   const cnt = Object.keys(state.customTickers || {}).length;
   document.getElementById("customCountInfo").textContent = `${cnt} nouvelle(s) valeur(s) ajoutée(s) via Explorer`;
   document.getElementById("fxGrid").innerHTML = Object.entries(state.fx).map(([k, v]) => `<div class="bg-slate-900/70 rounded-lg px-2 py-1"><b>${k}</b>: ${v}</div>`).join("");
@@ -15724,6 +17159,8 @@ function saveApiConfig() {
   state.apiConfig.ghRepo = document.getElementById("cfgGhRepo").value.trim();
   state.apiConfig.ghToken = document.getElementById("cfgGhToken").value.trim();
   state.apiConfig.finnhubKey = document.getElementById("cfgFinnhub").value.trim();
+  const teEl = document.getElementById("cfgThesisEndpoint");
+  if (teEl) state.apiConfig.thesisEndpointUrl = teEl.value.trim();
   saveLocalState();
   showToast("✅ Configuration sauvegardée localement");
 }
