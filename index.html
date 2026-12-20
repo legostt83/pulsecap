@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v5.1 — OmniAnalyst 3.0, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v5.3 — OmniAnalyst 3.0, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -933,7 +933,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.1</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.3</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1302,7 +1302,7 @@ let state = {
   omniWeights: { A: 30, B: 25, C: 20, D: 15, E: 10 },
   omniQualitative: {},
   omniSnapshots: {},
-  scoreHistory: { lastLabel: "", prev: {}, curr: {} },
+  scoreHistory: { schema: "v5.2", byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } } },
   apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "" }
 };
 
@@ -1433,9 +1433,15 @@ function loadLocalState() {
           ...state,
           ...parsed,
           autoPortStatus: parsed.autoPortStatus !== undefined ? !!parsed.autoPortStatus : true,
-          scoreHistory: parsed.scoreHistory && typeof parsed.scoreHistory === "object"
-            ? { lastLabel: parsed.scoreHistory.lastLabel || "", prev: parsed.scoreHistory.prev || {}, curr: parsed.scoreHistory.curr || {} }
-            : { lastLabel: "", prev: {}, curr: {} },
+          scoreHistory: (parsed.scoreHistory && parsed.scoreHistory.schema === "v5.2" && parsed.scoreHistory.byModel)
+            ? {
+                schema: "v5.2",
+                byModel: {
+                  omni3: parsed.scoreHistory.byModel.omni3 || { lastLabel: "", prev: {}, curr: {} },
+                  v417: parsed.scoreHistory.byModel.v417 || { lastLabel: "", prev: {}, curr: {} }
+                }
+              }
+            : { schema: "v5.2", byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } } },
           apiConfig: { ...state.apiConfig, ...(parsed.apiConfig || {}) },
           customTickers: parsed.customTickers || {},
           fvSims: parsed.fvSims || {},
@@ -2541,30 +2547,57 @@ function isPeaEligible(item) {
   return ["XPAR","XAMS","XETR","MTAA","XMAD","XBRU","XCSE","XATH","XOSL","XSTO","XHEL","XLIS","XWBO","XDUB"].includes(mic);
 }
 
+function ensureScoreHistoryV52() {
+  if (!state.scoreHistory || state.scoreHistory.schema !== "v5.2" || !state.scoreHistory.byModel) {
+    state.scoreHistory = {
+      schema: "v5.2",
+      byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } }
+    };
+  }
+  if (!state.scoreHistory.byModel.omni3) state.scoreHistory.byModel.omni3 = { lastLabel: "", prev: {}, curr: {} };
+  if (!state.scoreHistory.byModel.v417) state.scoreHistory.byModel.v417 = { lastLabel: "", prev: {}, curr: {} };
+  return state.scoreHistory;
+}
+
 function recordScoreSnapshot(syncLabel) {
-  state.scoreHistory = state.scoreHistory || { lastLabel: "", prev: {}, curr: {} };
-  const sh = state.scoreHistory;
+  const root = ensureScoreHistoryV52();
   const lbl = String(syncLabel || "").trim();
-  const nextCurr = {};
+  const next3 = {}, next4 = {};
   const seen = new Set();
   [...state.portfolio, ...state.wl1, ...state.wl2].forEach(it => {
     if (!it || !it.ticker || seen.has(it.ticker) || !(it.price > 0)) return;
     seen.add(it.ticker);
     const sc = getUnifiedStockScores(it);
-    nextCurr[it.ticker] = { conv: sc.conviction, pot: sc.potScore, qual: sc.qualScore, price: it.price };
+    next3[it.ticker] = {
+      conv: sc.omni3Score ?? sc.conviction,
+      pot: sc.omni3 && sc.omni3.pillars && sc.omni3.pillars[0] ? (sc.omni3.pillars[0].score100 ?? sc.potScore) : sc.potScore,
+      qual: sc.omni3 && sc.omni3.pillars && sc.omni3.pillars[1] ? (sc.omni3.pillars[1].score100 ?? sc.qualScore) : sc.qualScore,
+      price: it.price
+    };
+    next4[it.ticker] = {
+      conv: sc.convictionLegacy ?? sc.conviction,
+      pot: sc.potScore,
+      qual: sc.qualScore,
+      price: it.price
+    };
   });
-  if (lbl && sh.lastLabel && sh.lastLabel !== lbl && Object.keys(sh.curr || {}).length > 0) {
-    sh.prev = { ...sh.curr };
-  }
-  sh.curr = nextCurr;
-  if (lbl) sh.lastLabel = lbl;
+  [["omni3", next3], ["v417", next4]].forEach(([mk, nxt]) => {
+    const b = root.byModel[mk];
+    if (lbl && b.lastLabel && b.lastLabel !== lbl && Object.keys(b.curr || {}).length > 0) {
+      b.prev = { ...b.curr };
+    }
+    b.curr = nxt;
+    if (lbl) b.lastLabel = lbl;
+  });
 }
 
 function getScoreDelta(ticker, field) {
-  const sh = state.scoreHistory;
-  if (!sh || !sh.prev || !sh.prev[ticker] || !sh.curr || !sh.curr[ticker]) return 0;
-  const oldV = sh.prev[ticker][field];
-  const newV = sh.curr[ticker][field];
+  const root = ensureScoreHistoryV52();
+  const mk = (state.scoringModel || "omni3") === "v417" ? "v417" : "omni3";
+  const b = root.byModel[mk];
+  if (!b || !b.prev || !b.prev[ticker] || !b.curr || !b.curr[ticker]) return 0;
+  const oldV = b.prev[ticker][field];
+  const newV = b.curr[ticker][field];
   if (oldV === undefined || newV === undefined || oldV === null || newV === null) return 0;
   return Math.round(newV - oldV);
 }
@@ -2654,6 +2687,73 @@ function computeWeinsteinAndFomo(item, analytics, tech, reg) {
   return { stage, stageLabel, stageCls, aboveMM200, mm200Now, mm200DistPct, slopePct, isFomo, fomoReasons };
 }
 
+function calcMedianValid(arr) {
+  const v = (arr || []).filter(x => x !== null && x !== undefined && isFinite(x)).map(Number).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
+function resolveFcfHealth(item, analytics, qIn = null) {
+  const q = qIn || normalizeQuantForDisplay(item, analytics);
+  const val = (analytics && analytics.valuation) || {};
+  const fcfArr = Array.isArray(q.fcf_m) ? q.fcf_m : [];
+  const niArr = Array.isArray(q.net_income_m) ? q.net_income_m : [];
+  const fmArr = Array.isArray(q.fcf_margin) ? q.fcf_margin : [];
+  const netM_last = lastValid(q.net_margin);
+  const opM_last = lastValid(q.op_margin);
+  const fcfM_last = lastValid(fmArr);
+  const fcfLast = lastValid(fcfArr);
+  const niLast = lastValid(niArr);
+  const fcfConvPct = (niLast !== null && niLast > 0 && fcfLast !== null) ? +((fcfLast / niLast) * 100).toFixed(0) : null;
+
+  // Historique hors dernier(s) exercice(s) pour détecter un décrochage ponctuel dû à des acquisitions/CapEx de croissance
+  const convPairs = [];
+  for (let i = 0; i < Math.min(fcfArr.length, niArr.length); i++) {
+    const f = fcfArr[i], n = niArr[i];
+    if (f !== null && f !== undefined && isFinite(f) && n !== null && n !== undefined && isFinite(n) && n > 0) {
+      convPairs.push((f / n) * 100);
+    }
+  }
+  const prevConvSlice = convPairs.length >= 3 ? convPairs.slice(0, convPairs.length - 2)
+    : (convPairs.length === 2 ? convPairs.slice(0, 1) : []);
+  const prevConvMed = prevConvSlice.length ? calcMedianValid(prevConvSlice) : null;
+  const fcfM_medAll = calcMedianValid(fmArr);
+  const fcfM_prevMed = fmArr.length >= 3 ? calcMedianValid(fmArr.slice(0, fmArr.length - 2)) : fcfM_medAll;
+
+  const isHighMarginAssetLight = (netM_last !== null && netM_last >= 18) && (opM_last !== null && opM_last >= 20);
+  const dropVsPrev = (fcfConvPct !== null && fcfConvPct < 45 && prevConvMed !== null && prevConvMed >= 60);
+  const extremeMarginGap = (netM_last !== null && netM_last >= 25 && opM_last !== null && opM_last >= 30 && fcfConvPct !== null && fcfConvPct < 45);
+  const ttmDivergence = (netM_last !== null && netM_last >= 25 && val.pe_current > 0 && val.pfcf_current > 0 && val.pfcf_current > val.pe_current * 1.65);
+
+  const isDistorted = !!(isHighMarginAssetLight && (dropVsPrev || extremeMarginGap || ttmDivergence));
+
+  // Recalcule SBC / Résultat Net quand FCF est artificiellement comprimé par CapEx/acquisitions
+  const sbcFcfLast = lastValid(q.sbc_fcf);
+  let sbcOverNiPct = null;
+  if (sbcFcfLast !== null && isFinite(sbcFcfLast) && fcfLast !== null && fcfLast > 0 && niLast !== null && niLast > 0) {
+    sbcOverNiPct = +(((sbcFcfLast / 100) * fcfLast / niLast) * 100).toFixed(1);
+  }
+
+  let reason = "";
+  if (isDistorted) {
+    const convTxt = fcfConvPct !== null ? `conv. FCF/RN ${fcfConvPct}%` : `P/FCF ${val.pfcf_current?.toFixed?.(1) ?? "—"}x vs P/E ${val.pe_current?.toFixed?.(1) ?? "—"}x`;
+    reason = `FCF comprimé par CapEx/acquisitions (${convTxt}, alors que marge nette ${netM_last != null ? netM_last.toFixed(1) + "%" : "—"} et marge opé. ${opM_last != null ? opM_last.toFixed(1) + "%" : "—"})`;
+  }
+
+  return {
+    isDistorted,
+    reason,
+    fcfConvPct,
+    prevConvMed: prevConvMed !== null ? Math.round(prevConvMed) : null,
+    fcfM_last,
+    fcfM_prevMed: fcfM_prevMed !== null ? +fcfM_prevMed.toFixed(1) : null,
+    netM_last,
+    opM_last,
+    sbcOverNiPct
+  };
+}
+
 function computeStockRedFlags(item, analytics, wf, nf) {
   const flags = [];
   if (!item || !analytics) return flags;
@@ -2664,8 +2764,13 @@ function computeStockRedFlags(item, analytics, wf, nf) {
   if (shRate !== null && shRate !== undefined && isFinite(shRate) && shRate > 1.5) {
     flags.push({ tag: `Dilution +${Number(shRate).toFixed(1).replace(".", ",")}%/an`, detail: "Le nombre d'actions augmente rapidement (> +1,5%/an)." });
   }
+  const fcfH_rf = resolveFcfHealth(item, analytics, q);
   const sbcLast = lastValid(q.sbc_fcf);
-  if (sbcLast !== null && isFinite(sbcLast) && sbcLast > 20) {
+  if (fcfH_rf.isDistorted) {
+    if (fcfH_rf.sbcOverNiPct !== null && fcfH_rf.sbcOverNiPct > 20) {
+      flags.push({ tag: `SBC/RN ${fcfH_rf.sbcOverNiPct.toFixed(0)}%`, detail: "Rémunération en actions lourde face au Résultat Net (> 20%)." });
+    }
+  } else if (sbcLast !== null && isFinite(sbcLast) && sbcLast > 20) {
     flags.push({ tag: `SBC/FCF ${sbcLast.toFixed(0)}%`, detail: "Rémunération en actions lourde face au Free Cash Flow (> 20%)." });
   }
   const spreadAvg = avgValid(q.roic_minus_wacc);
@@ -4623,14 +4728,19 @@ function normalizeQuantForDisplay(item, analytics) {
     shares_cagr: q.shares_cagr !== undefined ? q.shares_cagr : bb.annual_rate_pct,
     employees_k: Array.isArray(q.employees_k) ? q.employees_k : [],
     hasDeepV41,
+    real_years_count: q.real_years_count ?? yrs.filter((_, i) => (rawRev[i] != null || (q.net_income_m && q.net_income_m[i] != null) || (q.fcf_m && q.fcf_m[i] != null))).length,
     key_metrics: {
       ca_1y: ca1yClean,
       ca_5y: ca5yClean,
+      ca_5y_span: km.ca_5y_span ?? null,
       ca_10y: ca10yClean,
+      ca_10y_span: km.ca_10y_span ?? null,
       ca_future: km.ca_future ?? null,
       eps_1y: km.eps_1y ?? null,
       eps_5y: km.eps_5y ?? (analytics.fair_value_data ? analytics.fair_value_data.eps_cagr : null),
+      eps_5y_span: km.eps_5y_span ?? null,
       eps_10y: km.eps_10y ?? null,
+      eps_10y_span: km.eps_10y_span ?? null,
       eps_future: km.eps_future ?? (cons && cons.growth_pct && cons.growth_pct[1] != null ? cons.growth_pct[1] : null),
       gross_margin: km.gross_margin ?? last(q.gross_margin),
       op_margin: km.op_margin ?? last(q.op_margin),
@@ -5985,7 +6095,8 @@ function computeCompositeGrowth(item, analytics, qIn, reg) {
   const epsHist = clip(km.eps_5y ?? (q && q.ni_cagr));
   const eps1y = clip(km.eps_1y);
   const epsFut = clip(km.eps_future);
-  const fcfHist = clip(q && q.fcf_cagr, -20, 45);
+  const fcfH_cg = resolveFcfHealth(item, analytics, q);
+  const fcfHist = fcfH_cg.isDistorted ? null : clip(q && q.fcf_cagr, -20, 45);
 
   const revBlend = wAvg([[caHist, 0.45], [ca1y, 0.25], [caFut, 0.30]]);
   const epsBlend = wAvg([[epsHist, 0.45], [eps1y, 0.20], [epsFut, 0.35]]);
@@ -6061,7 +6172,12 @@ function computeQualityScore(item, analytics, reg) {
   // Pilier 5 : Discipline capital — SBC/FCF & Rachats vs Dilution (15 pts)
   let p5 = 9, p5Parts = [];
   let sbcPts = 5, shPts = 4;
-  if (sbcLast !== null && isFinite(sbcLast)) {
+  const fcfH_q = resolveFcfHealth(item, analytics, q);
+  if (fcfH_q.isDistorted && fcfH_q.sbcOverNiPct !== null) {
+    const sni = fcfH_q.sbcOverNiPct;
+    p5Parts.push(`SBC/RN ${sni.toFixed(1)}%`);
+    sbcPts = sni <= 5 ? 8 : sni <= 12 ? 6 : sni <= 22 ? 4 : 1;
+  } else if (!fcfH_q.isDistorted && sbcLast !== null && isFinite(sbcLast)) {
     p5Parts.push(`SBC ${sbcLast.toFixed(0)}%`);
     sbcPts = sbcLast <= 5 ? 8 : sbcLast <= 12 ? 6 : sbcLast <= 22 ? 4 : 1;
   }
@@ -6524,6 +6640,13 @@ const OMNI3_SECTOR_MODELS = {
     keyMetrics: ["ROIC", "Marge brute & Pricing Power", "Croissance organique", "Conversion FCF", "Rétention clients"],
     ignoreMetrics: ["P/B (actifs de marque hors bilan)"],
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.8, exitMultBase: 24
+  },
+  royalties_asset_light: {
+    id: "royalties_asset_light", label: "Royalties, Foncières & Asset-Light",
+    valMethod: "P/E & DCF normalisé (hors acq. foncières)",
+    keyMetrics: ["Marge brute (>80%) & opé. (>50%)", "Bilan Cash Net", "Croissance actifs/royalties", "BNPA / FCF normalisé", "NAV / Terres"],
+    ignoreMetrics: ["FCF annuel brut si acquisitions foncières en CapEx", "EV/EBITDA énergie classique (16x)"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.5, exitMultBase: 28
   }
 };
 
@@ -6540,12 +6663,26 @@ function getOmniQualitative(ticker) {
   };
 }
 
-function resolveOmniSectorModel(item, qualDoc) {
+function resolveOmniSectorModel(item, qualDoc, qIn = null) {
   if (qualDoc && qualDoc.sector_model && OMNI3_SECTOR_MODELS[qualDoc.sector_model]) {
     return OMNI3_SECTOR_MODELS[qualDoc.sector_model];
   }
   const sec = (item && item.sector || "").toLowerCase();
   const sub = (item && item.subsector || "").toLowerCase();
+  const nm = (item && item.name || "").toLowerCase();
+  const nt = (item && item.notes || "").toLowerCase();
+  const tk = (item && item.ticker || "").toUpperCase();
+  const isBankIns = sec.includes("banques") || sec.includes("assurances");
+  const isSaas = sec.includes("logiciels") || sub.includes("saas") || sub.includes("cybersécurité");
+  const gmL = qIn ? lastValid(qIn.gross_margin) : null;
+  const omL = qIn ? lastValid(qIn.op_margin) : null;
+  if (!isBankIns && !isSaas && (
+    ["XNYS:TPL", "XNYS:FNV", "XNYS:OR", "XNYS:WPM", "XNAS:RGLD"].includes(tk) ||
+    sub.includes("royalt") || nm.includes("royalt") || nt.includes("royalt") ||
+    (gmL !== null && omL !== null && gmL >= 78 && omL >= 50)
+  )) {
+    return OMNI3_SECTOR_MODELS.royalties_asset_light;
+  }
   if (sec.includes("semi-conducteurs") || sec.includes("optique")) return OMNI3_SECTOR_MODELS.semis;
   if (sec.includes("logiciels") || sub.includes("saas") || sub.includes("cybersécurité")) return OMNI3_SECTOR_MODELS.saas;
   if (sec.includes("banques") || sec.includes("assurances")) return OMNI3_SECTOR_MODELS.banks_fintech;
@@ -6567,19 +6704,20 @@ function getOmniPillarWeights() {
   return w;
 }
 
-function computeReverseDcf(item, analytics, q, sectorModel) {
+function computeReverseDcf(item, analytics, q, sectorModel, fcfHealth = null) {
   const pNow = item && item.price > 0 ? Number(item.price) : 0;
   if (pNow <= 0) return null;
   const cleanPfcf = resolveStandardPfcf(item, analytics);
   const fvd = (analytics && analytics.fair_value_data) || {};
   const val = (analytics && analytics.valuation) || {};
+  const fh = fcfHealth || resolveFcfHealth(item, analytics, q);
 
-  // Utilise FCF/action standard (ou EPS pour banques/assurances où FCF n'est pas pertinent)
+  // Utilise FCF/action standard (ou BNPA si banques/assurances OU FCF comprimé par CapEx/acquisitions)
   let baseCfPs = null;
   let cfLabel = "FCF/act.";
-  if (sectorModel.id === "banks_fintech") {
+  if (sectorModel.id === "banks_fintech" || fh.isDistorted) {
     baseCfPs = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm : (val.pe_current > 0 ? pNow / val.pe_current : null);
-    cfLabel = "BNPA";
+    cfLabel = fh.isDistorted ? "BNPA (relais anti-CapEx)" : "BNPA";
   } else {
     baseCfPs = (cleanPfcf.pfcf && cleanPfcf.pfcf > 0) ? (pNow / cleanPfcf.pfcf)
       : (fvd.fcf_ps_ttm && fvd.fcf_ps_ttm > 0 ? fvd.fcf_ps_ttm : null);
@@ -6631,7 +6769,7 @@ function computeReverseDcf(item, analytics, q, sectorModel) {
   };
 }
 
-function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc) {
+function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc, fcfHealth = null, secB = null) {
   const pNow = item && item.price > 0 ? Number(item.price) : 0;
   if (pNow <= 0) return null;
   const curYr = new Date().getFullYear();
@@ -6644,26 +6782,40 @@ function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc) 
   const fvd = (analytics && analytics.fair_value_data) || {};
   const cleanPfcf = resolveStandardPfcf(item, analytics);
   const km = (q && q.key_metrics) || {};
+  const fh = fcfHealth || resolveFcfHealth(item, analytics, q);
 
-  // Base per-share metric (EPS for financials or if FCF <= 0, else Standard FCF/share)
-  const useEps = sectorModel.id === "banks_fintech" || !(cleanPfcf.pfcf && cleanPfcf.pfcf > 0);
+  // Base per-share metric (BNPA pour banques, FCF <= 0, OU FCF comprimé par CapEx/acquisitions)
+  const useEps = sectorModel.id === "banks_fintech" || fh.isDistorted || !(cleanPfcf.pfcf && cleanPfcf.pfcf > 0);
   const epsBase = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm : (val.pe_current > 0 ? pNow / val.pe_current : null);
   const fcfBase = (cleanPfcf.pfcf && cleanPfcf.pfcf > 0) ? (pNow / cleanPfcf.pfcf) : (fvd.fcf_ps_ttm > 0 ? fvd.fcf_ps_ttm : null);
   const metric0 = useEps ? epsBase : fcfBase;
-  const metricLabel = useEps ? "BNPA" : "FCF/act.";
+  const metricLabel = useEps ? (fh.isDistorted ? "BNPA (relais anti-CapEx)" : "BNPA") : "FCF/act.";
 
-  // Base growth & margins from real data
+  // Base growth & margins cohérents avec metric0 (plafond relevé à 85% pour modèles royalties/SaaS)
   const gCand = [km.ca_future, km.ca_5y, km.eps_future, km.eps_5y].filter(v => v !== null && v !== undefined && isFinite(v));
   const rawG = gCand.length ? (gCand.reduce((a, b) => a + b, 0) / gCand.length) : 10;
   const baseRevG = Math.max(-2, Math.min(28, +rawG.toFixed(1)));
-  const curFcfM = lastValid(q && q.fcf_margin) ?? lastValid(q && q.net_margin) ?? lastValid(q && q.op_margin) ?? 18;
-  const baseMgn = Math.max(4, Math.min(60, +curFcfM.toFixed(1)));
+  const lastRevM_chk = lastValid(q && q.revenue_m);
+  const lastShM_chk = lastValid(q && q.shares_m) ?? lastValid(bb && bb.shares_m);
+  let curMgnRaw = useEps
+    ? (lastValid(q && q.net_margin) ?? lastValid(q && q.op_margin) ?? 18)
+    : (lastValid(q && q.fcf_margin) ?? lastValid(q && q.net_margin) ?? lastValid(q && q.op_margin) ?? 18);
+  let mgnSyncedNote = "";
+  if (!useEps && metric0 && lastRevM_chk > 0 && lastShM_chk > 0) {
+    const impliedTtmMgn = ((metric0 * lastShM_chk) / lastRevM_chk) * 100;
+    if (isFinite(impliedTtmMgn) && impliedTtmMgn > 4 && impliedTtmMgn <= 88 && Math.abs(impliedTtmMgn - curMgnRaw) > 15) {
+      curMgnRaw = impliedTtmMgn;
+      mgnSyncedNote = "marge alignée sur TTM";
+    }
+  }
+  const baseMgn = Math.max(4, Math.min(85, +curMgnRaw.toFixed(1)));
   const shRate = (bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null && isFinite(bb.annual_rate_pct))
     ? Math.max(-5, Math.min(6, +Number(bb.annual_rate_pct).toFixed(1)))
     : 0;
+  const secFallback = secB ? (useEps ? secB.pe : secB.pfcf) : null;
   const medMult = useEps
-    ? (val.pe_median_10y || val.pe_median || sectorModel.exitMultBase)
-    : (val.pfcf_median_10y || val.pfcf_median || sectorModel.exitMultBase);
+    ? (val.pe_median_10y || val.pe_median || secFallback || sectorModel.exitMultBase)
+    : (val.pfcf_median_10y || val.pfcf_median || secFallback || sectorModel.exitMultBase);
   const baseMult = Math.max(8, Math.min(42, +(medMult || sectorModel.exitMultBase).toFixed(1)));
 
   const defaults = {
@@ -6686,7 +6838,7 @@ function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc) 
     bull: {
       prob: 20,
       rev_cagr: Math.min(35, +(baseRevG * 1.30 + 2).toFixed(1)),
-      fcf_margin: Math.min(65, +(baseMgn * 1.12).toFixed(1)),
+      fcf_margin: Math.min(90, +(baseMgn * 1.12).toFixed(1)),
       dilution_yr: +(shRate - 0.5).toFixed(1),
       exit_multiple: Math.min(48, +(baseMult * 1.15).toFixed(1)),
       rationale: "Gains de parts de marché, levier opérationnel & prime qualité"
@@ -6768,7 +6920,9 @@ function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc) 
     metricLabel,
     metric0: metric0 ? +metric0.toFixed(2) : null,
     isCustom: !!saved,
-    sourceTag: saved ? "Scénario utilisateur / OmniAnalyst" : "Modèle interne (données historiques + consensus)",
+    marginLabel: useEps ? "Marge nette" : "Marge FCF",
+    fcfDistortedNote: fh.isDistorted ? fh.reason : mgnSyncedNote,
+    sourceTag: saved ? "Scénario utilisateur / OmniAnalyst" : (fh.isDistorted ? "Modèle interne (relais BNPA — CapEx/Acq. neutr.)" : "Modèle interne (données historiques + consensus)"),
     bear, base, bull,
     weightedTarget,
     weightedIrr,
@@ -6942,8 +7096,9 @@ function computeOmniConfidence100(item, analytics, coveragePct, qualDoc, diverge
 function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFlags) {
   const clamp5 = v => Math.max(0, Math.min(5, +(Number(v)).toFixed(1)));
   const qualDoc = getOmniQualitative(item.ticker);
-  const sectorModel = resolveOmniSectorModel(item, qualDoc);
   const q = normalizeQuantForDisplay(item, analytics);
+  const sectorModel = resolveOmniSectorModel(item, qualDoc, q);
+  const fcfHealth = resolveFcfHealth(item, analytics, q);
   const val = (analytics && analytics.valuation) || {};
   const bb = (analytics && analytics.buybacks) || {};
   const pNow = item && item.price > 0 ? Number(item.price) : 0;
@@ -6952,15 +7107,14 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
   const dateLabel = (prov.collected_at || marketCache.updated_at || "").slice(0, 10) || "Local";
 
   // 1. Calculs prospectifs 2028-2030 & Reverse DCF
-  const scenarios = buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc);
-  const revDcf = computeReverseDcf(item, analytics, q, sectorModel);
+  const secB = getSectorValuationBenchmarks(item.sector, sectorModel.id);
+    const scenarios = buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc, fcfHealth, secB);
+  const revDcf = computeReverseDcf(item, analytics, q, sectorModel, fcfHealth);
   const timing = computeOmniTiming10(item, analytics, tech, wf, nf);
 
-  // Détection divergence Bénéfices vs Trésorerie (FCF conversion)
-  const niLast = lastValid(q.net_income_m);
-  const fcfLast = lastValid(q.fcf_m);
-  const fcfConvPct = (niLast !== null && niLast > 0 && fcfLast !== null) ? +((fcfLast / niLast) * 100).toFixed(0) : null;
-  const earningsCashDivergence = !sectorModel.ignoreDebtEbitda && niLast !== null && niLast > 0 && (fcfConvPct !== null && fcfConvPct < 55);
+  // Détection divergence Bénéfices vs Trésorerie (hors distorsion CapEx/acquisitions)
+  const fcfConvPct = fcfHealth.fcfConvPct;
+  const earningsCashDivergence = !sectorModel.ignoreDebtEbitda && !fcfHealth.isDistorted && fcfConvPct !== null && fcfConvPct < 55;
 
   // Downside borné sur support technique majeur (ou -20%)
   const sum = tech && tech.summary;
@@ -6986,19 +7140,35 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
 
   const autoEval = {};
 
-  // --- PILIER A : PRIX & VALORISATION (30) ---
-  // A1: Multiples prospectifs 2027-2030 (6)
+  // --- PILIER A : PRIX & VALORISATION (30) — SECTORISÉ ---
+  // A1: Multiples prospectifs 2027-2030 relatifs au secteur (+ PEG & garde-fou cyclique) (6)
   const per2 = cons && cons.per ? (cons.per[2] || cons.per[1]) : val.forward_pe;
   const gEpsFut = km.eps_future ?? (cons && cons.growth_pct ? (cons.growth_pct[2] ?? cons.growth_pct[1]) : null);
   const pegF = (per2 && per2 > 0 && gEpsFut && gEpsFut >= 3) ? +(per2 / gEpsFut).toFixed(2) : (val.peg_ratio || null);
+  const secFwdPe = secB && secB.forward_pe > 0 ? secB.forward_pe : 18.0;
+  const isCyclicModel = ["mining_commodities", "energy_infra"].includes(sectorModel.id) || (item.cycle || "").toLowerCase().includes("cycl");
   if (per2 && per2 > 0) {
-    let s = per2 <= 12 ? 4.8 : per2 <= 18 ? 4.0 : per2 <= 25 ? 3.2 : per2 <= 35 ? 2.1 : 1.0;
-    if (pegF !== null && pegF > 0) {
-      if (pegF <= 0.9) s = Math.min(5, s + 1.0);
-      else if (pegF <= 1.2) s = Math.min(5, s + 0.5);
-      else if (pegF >= 2.2) s = Math.max(0.5, s - 0.8);
+    const ratioSec = per2 / secFwdPe;
+    let s = ratioSec <= 0.75 ? 4.8 : ratioSec <= 0.90 ? 4.1 : ratioSec <= 1.05 ? 3.3 : ratioSec <= 1.25 ? 2.2 : 1.1;
+    if (sectorModel.id === "banks_fintech" && val.pb_current > 0 && secB && secB.pb > 0) {
+      const pbRatio = val.pb_current / secB.pb;
+      const pbScore = pbRatio <= 0.85 ? 4.6 : pbRatio <= 1.15 ? 3.6 : pbRatio <= 1.50 ? 2.5 : 1.4;
+      s = s * 0.65 + pbScore * 0.35;
     }
-    autoEval.A1_multiples_prosp = { score_5: clamp5(s), rationale: `PER prospectif ${per2.toFixed(1)}x${pegF ? ` • PEG ${pegF.toFixed(2)}` : ""}`, source: "Consensus Yahoo", dataType: "Consensus" };
+    if (pegF !== null && pegF > 0) {
+      if (pegF <= 0.9) s = Math.min(5, s + 0.9);
+      else if (pegF <= 1.2) s = Math.min(5, s + 0.45);
+      else if (pegF >= 2.2) s = Math.max(0.5, s - 0.75);
+    }
+    if (isCyclicModel && ratioSec < 0.65) {
+      s = Math.min(s, 3.8); // Garde-fou anti-piège cyclique (PER bas en haut de cycle)
+    }
+    autoEval.A1_multiples_prosp = {
+      score_5: clamp5(s),
+      rationale: `PER prosp. ${per2.toFixed(1)}x vs sect. ${secFwdPe.toFixed(1)}x (${ratioSec.toFixed(2)}×)${pegF ? ` • PEG ${pegF.toFixed(2)}` : ""}${isCyclicModel && ratioSec < 0.65 ? " • filtre cyclique" : ""}`,
+      source: `Consensus + ${secB ? secB.modeLabel : "Secteur"}`,
+      dataType: "Sectorisé"
+    };
   } else {
     autoEval.A1_multiples_prosp = { score_5: null, rationale: "Estimations prospectives indisponibles", source: "N/D", dataType: "N/D" };
   }
@@ -7012,20 +7182,34 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     autoEval.A2_intrinsic_val = { score_5: null, rationale: "Flux de base insuffisant pour DCF", source: "N/D", dataType: "N/D" };
   }
 
-  // A3: Valorisation historique & pairs (4)
+  // A3: Valorisation historique (60%) & pairs sectoriels (40%) (4)
   const peCur = val.pe_current, peMed = val.pe_median_10y ?? val.pe_median;
   const pfCur = cleanPfcf.pfcf, pfMed = val.pfcf_median_10y ?? val.pfcf_median;
-  let relDiff = null, relRef = "";
-  if (peCur && peMed && peMed > 0) { relDiff = ((peCur - peMed) / peMed) * 100; relRef = `P/E ${peCur.toFixed(1)}x vs méd. ${peMed.toFixed(1)}x`; }
-  else if (pfCur && pfMed && pfMed > 0) { relDiff = ((pfCur - pfMed) / pfMed) * 100; relRef = `P/FCF ${pfCur.toFixed(1)}x vs méd. ${pfMed.toFixed(1)}x`; }
-  if (relDiff !== null || (reg && isFinite(reg.zScore))) {
+  let histDiff = null, histRef = "";
+  if (peCur && peMed && peMed > 0) { histDiff = ((peCur - peMed) / peMed) * 100; histRef = `P/E ${peCur.toFixed(1)}x vs méd. ${peMed.toFixed(1)}x`; }
+  else if (pfCur && pfMed && pfMed > 0) { histDiff = ((pfCur - pfMed) / pfMed) * 100; histRef = `P/FCF ${pfCur.toFixed(1)}x vs méd. ${pfMed.toFixed(1)}x`; }
+  let peerDiff = null, peerRef = "";
+  if (secB) {
+    if (peCur && secB.pe > 0) { peerDiff = ((peCur - secB.pe) / secB.pe) * 100; peerRef = `sect. ${secB.pe.toFixed(1)}x`; }
+    else if (pfCur && secB.pfcf > 0) { peerDiff = ((pfCur - secB.pfcf) / secB.pfcf) * 100; peerRef = `P/FCF sect. ${secB.pfcf.toFixed(1)}x`; }
+  }
+  const blendDiff = (histDiff !== null && peerDiff !== null) ? (histDiff * 0.60 + peerDiff * 0.40) : (histDiff ?? peerDiff);
+  if (blendDiff !== null || (reg && isFinite(reg.zScore))) {
     let s = 2.8;
-    if (relDiff !== null) s = relDiff <= -25 ? 4.7 : relDiff <= -10 ? 4.0 : relDiff <= 8 ? 3.1 : relDiff <= 25 ? 2.0 : 1.0;
+    if (blendDiff !== null) {
+      s = blendDiff <= -25 ? 4.7 : blendDiff <= -10 ? 4.0 : blendDiff <= 8 ? 3.1 : blendDiff <= 25 ? 2.0 : 1.0;
+    }
     if (reg && isFinite(reg.zScore)) {
       const zAdj = reg.zScore <= -1.0 ? 0.6 : reg.zScore >= 1.2 ? -0.7 : 0;
       s += zAdj;
     }
-    autoEval.A3_hist_peers = { score_5: clamp5(s), rationale: `${relRef || "Canal Hiboo"}${reg && isFinite(reg.zScore) ? ` • Z ${reg.zScore > 0 ? "+" : ""}${reg.zScore.toFixed(1)}σ` : ""}`, source: srcLabel, dataType: "Réel" };
+    const refTxt = [histRef, peerRef ? `vs ${peerRef}` : ""].filter(Boolean).join(" • ");
+    autoEval.A3_hist_peers = {
+      score_5: clamp5(s),
+      rationale: `${refTxt || "Canal Hiboo"}${reg && isFinite(reg.zScore) ? ` • Z ${reg.zScore > 0 ? "+" : ""}${reg.zScore.toFixed(1)}σ` : ""}`,
+      source: peerDiff !== null ? `${srcLabel} + ${secB.modeLabel}` : srcLabel,
+      dataType: "Sectorisé"
+    };
   } else {
     autoEval.A3_hist_peers = { score_5: null, rationale: "Historique de multiples insuffisant", source: "N/D", dataType: "N/D" };
   }
@@ -7078,7 +7262,9 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
   }
 
   // B3: Qualité des bénéfices & conversion FCF (5)
-  if (!sectorModel.ignoreDebtEbitda && (fcfConvPct !== null || fcfMAvg !== null)) {
+  if (!sectorModel.ignoreDebtEbitda && fcfHealth.isDistorted) {
+    autoEval.B3_cash_conv = { score_5: null, rationale: `N/D — ${fcfHealth.reason} (vérifier CapEx maintien vs acq.)`, source: srcLabel, dataType: "À vérifier" };
+  } else if (!sectorModel.ignoreDebtEbitda && (fcfConvPct !== null || fcfMAvg !== null)) {
     let s = 3.0;
     if (fcfConvPct !== null) {
       s = fcfConvPct >= 100 ? 4.7 : fcfConvPct >= 85 ? 4.1 : fcfConvPct >= 65 ? 3.3 : fcfConvPct >= 40 ? 2.1 : 1.0;
@@ -7096,11 +7282,17 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
   // B4: Management & allocation du capital (5) — buybacks/SBC/ROIC
   if (shRate !== null && shRate !== undefined && isFinite(shRate)) {
     let s = shRate <= -2.0 ? 4.6 : shRate <= -0.5 ? 4.0 : shRate <= 0.5 ? 3.2 : shRate <= 2.0 ? 2.1 : 1.0;
-    if (sbcLast !== null && isFinite(sbcLast)) {
+    let sbcTxt = "";
+    if (fcfHealth.isDistorted && fcfHealth.sbcOverNiPct !== null) {
+      if (fcfHealth.sbcOverNiPct <= 5) s += 0.3;
+      else if (fcfHealth.sbcOverNiPct > 20) s -= 1.0;
+      sbcTxt = ` • SBC/RN ${fcfHealth.sbcOverNiPct.toFixed(1)}%`;
+    } else if (!fcfHealth.isDistorted && sbcLast !== null && isFinite(sbcLast)) {
       if (sbcLast <= 5) s += 0.3;
       else if (sbcLast > 20) s -= 1.0;
+      sbcTxt = ` • SBC/FCF ${sbcLast.toFixed(0)}%`;
     }
-    autoEval.B4_capital_alloc = { score_5: clamp5(s), rationale: `Actions ${shRate > 0 ? "+" : ""}${Number(shRate).toFixed(1)}%/an${sbcLast != null ? ` • SBC/FCF ${sbcLast.toFixed(0)}%` : ""}`, source: srcLabel, dataType: "Réel" };
+    autoEval.B4_capital_alloc = { score_5: clamp5(s), rationale: `Actions ${shRate > 0 ? "+" : ""}${Number(shRate).toFixed(1)}%/an${sbcTxt}`, source: srcLabel, dataType: "Réel" };
   } else {
     autoEval.B4_capital_alloc = { score_5: null, rationale: "Allocation capital non documentée", source: "N/D", dataType: "N/D" };
   }
@@ -7121,21 +7313,29 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     autoEval.C2_organic_growth = { score_5: null, rationale: "Historique CA insuffisant", source: "N/D", dataType: "N/D" };
   }
 
-  // C3: Expansion des marges & levier opérationnel (4)
+  // C3: Expansion des marges & levier opérationnel (4) — nuancé par le niveau absolu de marge
   const omDelta = deltaValid(q.op_margin);
+  const omCur = lastValid(q.op_margin);
   if (omDelta !== null && isFinite(omDelta)) {
-    const s = omDelta >= 4 ? 4.7 : omDelta >= 1.5 ? 4.0 : omDelta >= -0.5 ? 3.2 : omDelta >= -3 ? 2.1 : 1.0;
-    autoEval.C3_margin_exp = { score_5: clamp5(s), rationale: `Évolution marge opé. : ${omDelta > 0 ? "+" : ""}${omDelta.toFixed(1)} pts (actuel ${lastValid(q.op_margin)?.toFixed(1) ?? "—"}%)`, source: srcLabel, dataType: "Réel" };
+    let s = omDelta >= 4 ? 4.7 : omDelta >= 1.5 ? 4.0 : omDelta >= -0.5 ? 3.2 : omDelta >= -3 ? 2.1 : 1.0;
+    let levelNote = "";
+    if (omCur !== null && omDelta < -0.5 && omDelta > -18) {
+      if (omCur >= 50) { s = Math.max(s, 3.2); levelNote = " (niveau exceptionnel maintenu)"; }
+      else if (omCur >= 35) { s = Math.max(s, 2.8); levelNote = " (niveau élevé maintenu)"; }
+      else if (omCur >= 20) { s = Math.max(s, 2.3); levelNote = " (niveau solide)"; }
+    }
+    autoEval.C3_margin_exp = { score_5: clamp5(s), rationale: `Évolution marge opé. : ${omDelta > 0 ? "+" : ""}${omDelta.toFixed(1)} pts (actuel ${omCur?.toFixed(1) ?? "—"}%)${levelNote}`, source: srcLabel, dataType: "Réel" };
   } else {
     autoEval.C3_margin_exp = { score_5: null, rationale: "Série de marges opé. insuffisante", source: "N/D", dataType: "N/D" };
   }
 
   // C4: Croissance BPA & FCF par action (5)
-  const epsFcfG = [km.eps_5y, km.eps_future, q.fcf_cagr].filter(v => v !== null && v !== undefined && isFinite(v));
+  const epsFcfCands = fcfHealth.isDistorted ? [km.eps_5y, km.eps_future] : [km.eps_5y, km.eps_future, q.fcf_cagr];
+  const epsFcfG = epsFcfCands.filter(v => v !== null && v !== undefined && isFinite(v));
   if (epsFcfG.length) {
     const avgG = epsFcfG.reduce((a, b) => a + b, 0) / epsFcfG.length;
     const s = avgG >= 22 ? 4.8 : avgG >= 15 ? 4.2 : avgG >= 9 ? 3.4 : avgG >= 3 ? 2.4 : 1.0;
-    autoEval.C4_eps_fcf_growth = { score_5: clamp5(s), rationale: `Croissance BPA/FCF composite : ${avgG > 0 ? "+" : ""}${avgG.toFixed(1)}%/an`, source: srcLabel, dataType: "Réel & Consensus" };
+    autoEval.C4_eps_fcf_growth = { score_5: clamp5(s), rationale: `Croissance ${fcfHealth.isDistorted ? "BPA (FCF acq. exclu)" : "BPA/FCF"} composite : ${avgG > 0 ? "+" : ""}${avgG.toFixed(1)}%/an`, source: srcLabel, dataType: "Réel & Consensus" };
   } else {
     autoEval.C4_eps_fcf_growth = { score_5: null, rationale: "Croissance BPA/FCF indisponible", source: "N/D", dataType: "N/D" };
   }
@@ -7518,7 +7718,7 @@ function copyOmniPromptForStock(ticker, name) {
   "schema_version": "omni_3.0",
   "updated_at": "${new Date().toISOString().slice(0, 10)}",
   "author": "OmniAnalyst_Import",
-  "sector_model": "semis | saas | banks_fintech | industry_defense | mining_commodities | biotech_pharma | energy_infra | platforms_consumer",
+  "sector_model": "semis | saas | banks_fintech | industry_defense | mining_commodities | biotech_pharma | energy_infra | platforms_consumer | royalties_asset_light",
   "lynch_type": "Fast Grower | Stalwart | Cyclical | Slow Grower | Turnaround | Asset Play",
   "criteria_overrides": {
     "B1_unit_econ": { "score_5": 4, "rationale": "...", "source": "Rapport Annuel" },
@@ -7621,8 +7821,51 @@ function saveOmniSnapshotNow(ticker, omni3, fitPct, price) {
   saveLocalState();
 }
 
-function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM) {
+function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, omniLegacy = null) {
   const isLegacy = state.scoringModel === "v417";
+  if (isLegacy && omniLegacy) {
+    const legVerdict = source === "portfolio" ? omniLegacy.verdictPort : omniLegacy.verdictWl;
+    return `
+      <div class="glass-card p-3.5 space-y-3 border border-emerald-500/35 text-xs">
+        <div class="flex items-start justify-between gap-2 flex-wrap">
+          <div class="space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs font-extrabold text-emerald-300">⚡ Mode Legacy v4.17 (Omni-100)</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(legVerdict)}">${legVerdict}</span>
+            </div>
+            <div class="text-[10.5px] text-slate-400">Scorecard active dans l'application (deltas calculés strictement entre snapshots v4.17).</div>
+          </div>
+          <button type="button" onclick="setScoringModel('omni3')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30">🎯 Passer en Omni 3.0</button>
+        </div>
+        <div class="bg-slate-950/80 rounded-xl p-3 text-center border border-slate-800">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Conviction Legacy v4.17</div>
+          <div class="text-3xl font-extrabold text-white mt-0.5">${omniLegacy.conviction}<span class="text-sm text-slate-400">/100</span></div>
+          <div class="text-[10px] text-slate-400 mt-1">Aperçu OmniAnalyst 3.0 : <b class="text-sky-300">${o3.fundamentalScore}/100</b> (Timing ${o3.timing.score.toFixed(1).replace(".", ",")}/10 • Conf. ${o3.confidence.score}%)</div>
+        </div>
+        <div class="space-y-1.5 text-[10.5px]">
+          ${omniLegacy.blocks.map(b => {
+            const bc = b.score >= 72 ? "bg-emerald-400" : b.score >= 52 ? "bg-sky-400" : b.score >= 38 ? "bg-amber-400" : "bg-rose-400";
+            const tc = b.score >= 72 ? "text-emerald-300" : b.score >= 52 ? "text-sky-300" : b.score >= 38 ? "text-amber-300" : "text-rose-300";
+            return `<div class="space-y-0.5">
+              <div class="flex justify-between"><span class="font-semibold text-slate-200">${b.name}</span><span class="font-extrabold ${tc}">${b.score}/100</span></div>
+              <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${bc} h-full rounded-full" style="width:${b.score}%"></div></div>
+              <div class="text-[9.5px] text-slate-400">${b.detail}</div>
+            </div>`;
+          }).join("")}
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 border-t border-slate-800 text-center text-[10px]">
+          <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Downside (${omniLegacy.supportLbl})</div><div class="font-extrabold text-rose-300">-${omniLegacy.downsidePct.toFixed(1).replace(".", ",")}%</div></div>
+          <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Upside cible</div><div class="font-extrabold text-emerald-300">${omniLegacy.upsidePct !== null ? (omniLegacy.upsidePct > 0 ? "+" : "") + omniLegacy.upsidePct.toFixed(1).replace(".", ",") + "%" : "—"}</div></div>
+          <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Ratio R/R</div><div class="font-extrabold text-sky-300">${omniLegacy.rr !== null ? omniLegacy.rr.toFixed(2).replace(".", ",") + ":1" : "—"}</div></div>
+          <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">PEG Check</div><div class="font-extrabold text-slate-200">${omniLegacy.pegCheck !== null ? omniLegacy.pegCheck.toFixed(2).replace(".", ",") : "—"}</div></div>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-slate-800/80 flex-wrap">
+          <span>Anti-biais macro : <b class="${omniLegacy.macroTone}">${omniLegacy.macroDiag}</b></span>
+          <span>${omniLegacy.vetoPenalty > 0 ? `<b class="text-rose-300">Veto -${omniLegacy.vetoPenalty} pts</b>` : `<b class="text-emerald-300">0 Veto</b>`}${omniLegacy.omniBoost > 0 ? ` • <b class="text-emerald-300">Boost Omni +${omniLegacy.omniBoost}</b>` : ""}</span>
+        </div>
+      </div>
+    `;
+  }
   const subBtn = (k, lbl) => `<button type="button" onclick="activeOmniSubTab='${k}';renderStockModal()" class="shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold transition ${activeOmniSubTab===k ? 'bg-sky-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}">${lbl}</button>`;
 
   const topSummary = `
@@ -7674,6 +7917,8 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM) 
           <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Downside (${o3.supLbl})</div><div class="font-extrabold text-rose-300">-${o3.downsidePct.toFixed(1).replace(".", ",")}%</div></div>
         </div>
       </div>
+
+      ${o3.fcfHealth && o3.fcfHealth.isDistorted ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200">ℹ️ <b>Relais BNPA actif :</b> ${o3.fcfHealth.reason}. Les scénarios 2030, le Reverse DCF et la croissance utilisent le BNPA pour éviter un faux décrochage.</div>` : ""}
 
       <!-- SOUS-NAVIGATION INTERNE OMNI 3.0 -->
       <div class="flex gap-1.5 overflow-x-auto pill-scroll pt-0.5">
@@ -7809,7 +8054,7 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM) 
                   <div class="text-base font-extrabold text-white">${fmtNum(s.targetPrice)} ${item.currency}</div>
                   <div class="text-[10.5px] font-bold ${s.irrPct >= 12 ? 'text-emerald-300' : s.irrPct >= 6 ? 'text-sky-300' : 'text-rose-300'}">TRI ${s.irrPct > 0 ? "+" : ""}${s.irrPct.toFixed(1).replace(".", ",")}%/an (${s.totalRetPct > 0 ? "+" : ""}${s.totalRetPct.toFixed(0)}%)</div>
                   <div class="text-[9.5px] text-slate-400 pt-1 border-t border-slate-800 space-y-0.5">
-                    <div>CA : <b>${s.rev_cagr > 0 ? "+" : ""}${s.rev_cagr}%/an</b> • Marge : <b>${s.fcf_margin}%</b></div>
+                    <div>CA : <b>${s.rev_cagr > 0 ? "+" : ""}${s.rev_cagr}%/an</b> • ${sc.marginLabel || "Marge"} : <b>${s.fcf_margin}%</b></div>
                     <div>Dilution : <b>${s.dilution_yr > 0 ? "+" : ""}${s.dilution_yr}%/an</b> • Mult. : <b>${s.exit_multiple}x</b></div>
                     ${s.projRevM ? `<div>CA ${sc.horizonYear} : <b>${fmtCompactMoneyM(s.projRevM)}</b> • FCF : <b>${fmtCompactMoneyM(s.projFcfM)}</b></div>` : ""}
                   </div>
@@ -9148,9 +9393,14 @@ function toggleValExpand(cardId) {
   renderStockModal();
 }
 
-function getSectorValuationBenchmarks(sector) {
-  const base = SECTOR_VAL_BENCHMARKS[sector] || DEFAULT_SECTOR_VAL_BENCHMARK;
-  const out = { ...base, peerCounts: {}, modeLabel: "Réf. marché" };
+const ROYALTIES_SECTOR_BENCHMARK = {
+  pe: 30.0, forward_pe: 26.0, pfcf: 32.0, pocf: 26.0, ps: 14.0, pb: 6.0, ev_ebitda: 22.0, div_yield: 1.5
+};
+
+function getSectorValuationBenchmarks(sector, sectorModelId = null) {
+  const isRoyaltyModel = sectorModelId === "royalties_asset_light";
+  const base = isRoyaltyModel ? ROYALTIES_SECTOR_BENCHMARK : (SECTOR_VAL_BENCHMARKS[sector] || DEFAULT_SECTOR_VAL_BENCHMARK);
+  const out = { ...base, peerCounts: {}, modeLabel: isRoyaltyModel ? "Réf. Royalties" : "Réf. marché" };
 
   // Enrichissement dynamique : médiane des pairs live de votre univers dans le même secteur si >= 4 valeurs
   const seen = new Set();
@@ -9246,7 +9496,7 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
     return pNow;
   });
 
-  const secB = getSectorValuationBenchmarks(item.sector);
+  const secB = getSectorValuationBenchmarks(item.sector, (typeof getOmniQualitative === "function" ? resolveOmniSectorModel(item, getOmniQualitative(item.ticker), q).id : null));
   const cleanPfcfInfo = resolveStandardPfcf(item, analytics);
   const curPe = rawVal.pe_current ?? lastValid(rawVal.pe) ?? 22;
   const curPfcf = cleanPfcfInfo.pfcf ?? lastValid(rawVal.pfcf) ?? +(curPe * 1.05).toFixed(2);
@@ -11758,7 +12008,7 @@ function renderStockModal() {
     const balO = computeBalanceScore(item, pmO);
     const simFitO = simulatePostAddFit(item, pmO);
     bodyHtml = (scO && scO.omni3)
-      ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO)
+      ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO, scO.omni)
       : `<div class="glass-card p-5 text-center text-xs text-slate-400">Scorecard OmniAnalyst 3.0 indisponible sans cours actif.</div>`;
   } else if (activeModalTab === "cours") {
     const mdRaw = (marketCache.stocks || {})[item.ticker];
@@ -11927,15 +12177,15 @@ function renderStockModal() {
             <div class="space-y-1.5">
               <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">Chiffre d'affaires</div>
               <div class="flex justify-between"><span class="text-slate-300">CA 1A</span>${fmtKmPct(km.ca_1y, [12, 5])}</div>
-              <div class="flex justify-between"><span class="text-slate-300">CA 5A</span>${fmtKmPct(km.ca_5y, [12, 5])}</div>
-              <div class="flex justify-between"><span class="text-slate-300">CA 10A</span>${fmtKmPct(km.ca_10y, [10, 5])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">${km.ca_5y_span && km.ca_5y_span !== 5 ? `CA ${km.ca_5y_span}A*` : "CA 5A"}</span>${fmtKmPct(km.ca_5y, [12, 5])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">${km.ca_10y_span && km.ca_10y_span !== 10 ? `CA ${km.ca_10y_span}A*` : "CA 10A"}</span>${fmtKmPct(km.ca_10y, [10, 5])}</div>
               <div class="flex justify-between"><span class="text-slate-300">Futur CA</span>${fmtKmPct(km.ca_future, [12, 5])}</div>
             </div>
             <div class="space-y-1.5">
               <div class="text-[10px] font-bold tracking-wider uppercase text-slate-400 border-b border-slate-800 pb-1">EPS (BNPA)</div>
               <div class="flex justify-between"><span class="text-slate-300">EPS 1A</span>${fmtKmPct(km.eps_1y, [15, 6])}</div>
-              <div class="flex justify-between"><span class="text-slate-300">EPS 5A</span>${fmtKmPct(km.eps_5y, [15, 6])}</div>
-              <div class="flex justify-between"><span class="text-slate-300">EPS 10A</span>${fmtKmPct(km.eps_10y, [12, 6])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">${km.eps_5y_span && km.eps_5y_span !== 5 ? `EPS ${km.eps_5y_span}A*` : "EPS 5A"}</span>${fmtKmPct(km.eps_5y, [15, 6])}</div>
+              <div class="flex justify-between"><span class="text-slate-300">${km.eps_10y_span && km.eps_10y_span !== 10 ? `EPS ${km.eps_10y_span}A*` : "EPS 10A"}</span>${fmtKmPct(km.eps_10y, [12, 6])}</div>
               <div class="flex justify-between"><span class="text-slate-300">Futur EPS</span>${fmtKmPct(km.eps_future, [15, 6])}</div>
             </div>
             <div class="space-y-1.5 pt-1">
@@ -11975,6 +12225,7 @@ function renderStockModal() {
         `;
       }
       if (id === "fcf") {
+        const fcfHQ = resolveFcfHealth(item, analytics, q);
         return `
           ${cardHead("fcf", "Free Cash Flow", finCurr)}
           <div class="${hCls}"><canvas id="${cid('qChartFcf')}"></canvas></div>
@@ -11982,6 +12233,7 @@ function renderStockModal() {
             ${quantPill("Perf", q.fcf_perf)}
             ${quantPill("CAGR", q.fcf_cagr)}
           </div>
+          ${fcfHQ.isDistorted ? `<div class="text-[9.5px] px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-200 text-center">⚠️ FCF annuel comprimé (CapEx/acquisitions probables vs RN ${fcfHQ.netM_last != null ? fcfHQ.netM_last.toFixed(0) + "%" : "—"}) — relais BNPA utilisé en Omni 3.0.</div>` : ""}
         `;
       }
       if (id === "margins") {
@@ -12073,15 +12325,25 @@ function renderStockModal() {
     const cardOrder = ["radar", "key", "rev", "ni", "fcf", "margins", "returns", "roic_wacc", "cap_disc", "cash_debt", "shares", "emp"];
 
     bodyHtml = `
-      <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300">
-        <span>📚 Profondeur : <b class="text-white">${q.years.length} exercices</b>${q.est_years.length ? ` + <b class="text-sky-300">${q.est_years.length} est.</b>` : ""}</span>
-        <span class="text-slate-400 truncate">Sources : <b class="text-emerald-300">${q.sources.join(" + ")}</b></span>
-      </div>
-      ${(!q.hasDeepV41 && !analytics.isPreview) ? `
-        <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
-          ⏳ <b>MAJ bot v4.1 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v4.1</code> pour charger jusqu'à 10 ans d'historique profond (SEC EDGAR XBRL US-GAAP/IFRS + WACC + ROCE + CAPEX/SBC + Cash &amp; Dette + Employés).
-        </div>
-      ` : ""}
+      ${(() => {
+        const ry = q.real_years_count ?? q.years.length;
+        const ryCls = ry >= 7 ? "text-emerald-300" : ry >= 5 ? "text-amber-300" : "text-rose-300";
+        return `
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10.5px] px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300">
+            <span>📚 Profondeur : <b class="${ryCls}">${ry} ex. réels</b> <span class="text-slate-500">(${q.years.length} col.)</span>${q.est_years.length ? ` + <b class="text-sky-300">${q.est_years.length} est.</b>` : ""}</span>
+            <span class="text-slate-400 truncate">Sources : <b class="text-emerald-300">${q.sources.join(" + ")}</b></span>
+          </div>
+          ${(!q.hasDeepV41 && !analytics.isPreview) ? `
+            <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
+              ⏳ <b>MAJ bot v5.1 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v5.1</code> pour étendre l'historique à 6–11 exercices (SEC 10-K/20-F/40-F + Yahoo TS + archive cumulative).
+            </div>
+          ` : (ry <= 4 && !analytics.isPreview ? `
+            <div class="text-[10.5px] px-3 py-1.5 rounded-xl bg-slate-900/70 border border-slate-800 text-slate-400">
+              ℹ️ Historique limité à <b>${ry} exercices</b> sur cette place — <code>update_data.py v5.1</code> cumule automatiquement les exercices suivants à chaque run (ou via <code>FMP_API_KEY</code>).
+            </div>
+          ` : "")}
+        `;
+      })()}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         ${cardOrder.map(id => `<div class="quant-card">${buildCardContent(id, false)}</div>`).join("")}
       </div>
@@ -12484,7 +12746,8 @@ function renderStockModal() {
     }
   } else if (activeModalTab === "valuation") {
     const v = normalizeValuationForDisplay(item, analytics, activeValHorizon);
-    const secB = getSectorValuationBenchmarks(item.sector);
+    const o3SecId = (typeof getOmniQualitative === "function" && item.price > 0) ? resolveOmniSectorModel(item, getOmniQualitative(item.ticker), normalizeQuantForDisplay(item, analytics)).id : null;
+    const secB = getSectorValuationBenchmarks(item.sector, o3SecId);
     const pNow = item.price > 0 ? item.price : 100;
 
     // Régression log-linéaire pour la carte Prix + la carte Régression linéaire
@@ -12742,11 +13005,11 @@ function renderStockModal() {
             <span class="text-violet-300 font-semibold">Repères secteur (${secB.modeLabel})</span>
           </label>
         </div>
-        <span class="text-[10px] text-slate-400 truncate">Sources : <b class="text-emerald-300">${v.sources.join(" + ")}</b></span>
+        <span class="text-[10px] text-slate-400 truncate">📚 <b class="${(v.real_statement_years ?? 0) >= 7 ? 'text-emerald-300' : (v.real_statement_years ?? 0) >= 5 ? 'text-amber-300' : 'text-rose-300'}">${v.real_statement_years ?? "—"} ex.</b> • Sources : <b class="text-emerald-300">${v.sources.join(" + ")}</b></span>
       </div>
       ${(!v.hasDeepV46 && !analytics.isPreview) ? `
         <div class="text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">
-          ⏳ <b>MAJ bot v4.6 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v4.6</code> pour calculer les séries bi-hebdomadaires 10 ans exactes (P/E, Forward P/E, P/FCF, P/OCF, P/S, P/B, PEG, PFG).
+          ⏳ <b>MAJ bot v5.1 recommandée</b> — Lancez GitHub Actions avec <code>update_data.py v5.1</code> pour étendre les séries de valorisation (6–11 exercices).
         </div>
       ` : ""}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -13928,7 +14191,7 @@ function renderStockModal() {
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
     <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-9 gap-1 bg-slate-900 p-1 rounded-xl text-[10px] font-bold">
-      <button onclick="activeModalTab='omni3';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='omni3'?'bg-sky-400 text-slate-950':'text-sky-300/80'}">🎯 Omni 3.0</button>
+      <button onclick="activeModalTab='omni3';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='omni3'?'bg-sky-400 text-slate-950':'text-sky-300/80'}">${state.scoringModel==='v417'?'⚡ v4.17':'🎯 Omni 3.0'}</button>
       <button onclick="activeModalTab='cours';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='cours'?'bg-cyan-400 text-slate-950':'text-slate-400'}">🕯️ Cours</button>
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quant.</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
@@ -14176,7 +14439,8 @@ function renderStockModal() {
     }
   } else if (activeModalTab === "valuation") {
     const v = normalizeValuationForDisplay(item, analytics, activeValHorizon);
-    const secB = getSectorValuationBenchmarks(item.sector);
+    const o3SecId2 = (typeof getOmniQualitative === "function" && item.price > 0) ? resolveOmniSectorModel(item, getOmniQualitative(item.ticker), normalizeQuantForDisplay(item, analytics)).id : null;
+    const secB = getSectorValuationBenchmarks(item.sector, o3SecId2);
     const rs = analytics.reg_series;
     const allRegDates = (rs && rs.dates) || [];
     const startH = getDefaultRegStartDate(allRegDates, activeValHorizon);
