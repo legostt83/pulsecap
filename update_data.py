@@ -1165,9 +1165,10 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
 
         ocf = get_col_val(ocf_row, col)
         capex = get_col_val(capex_row, col)
-        fcf = get_col_val(fcf_row, col)
-        if fcf is None and ocf is not None and capex is not None:
-            fcf = ocf + capex if capex < 0 else ocf - capex
+        if ocf is not None and capex is not None:
+            fcf = ocf - abs(capex)
+        else:
+            fcf = get_col_val(fcf_row, col)
 
         sbc = get_col_val(sbc_row, col)
         ebit = get_col_val(ebit_row, col)
@@ -2185,9 +2186,10 @@ def fetch_fmp_deep_quant(ysym):
             c = cf_map.get(yr, {})
             ocf = safe_float(c.get("operatingCashFlow"))
             capex = safe_float(c.get("capitalExpenditure"))
-            fcf = safe_float(c.get("freeCashFlow"))
-            if fcf is None and ocf is not None and capex is not None:
+            if ocf is not None and capex is not None:
                 fcf = ocf - abs(capex)
+            else:
+                fcf = safe_float(c.get("freeCashFlow"))
             records[yr] = {
                 "rev": safe_float(r.get("revenue")),
                 "gp": safe_float(r.get("grossProfit")),
@@ -2332,9 +2334,10 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         eps = r.get("eps")
         ocf = r.get("ocf")
         capex = r.get("capex")
-        fcf = r.get("fcf")
-        if fcf is None and ocf is not None and capex is not None:
+        if ocf is not None and capex is not None:
             fcf = ocf - abs(capex)
+        else:
+            fcf = r.get("fcf")
         sbc = r.get("sbc")
         cash = r.get("cash")
         debt = r.get("debt")
@@ -3333,16 +3336,19 @@ def build_deep_valuation_payload(
 
     mcap_now = safe_float(info.get("marketCap"))
     shares_out_now = safe_float(info.get("sharesOutstanding"))
-    if (not shares_out_now or shares_out_now <= 0) and mcap_now and price_now and price_now > 0:
-        shares_out_now = mcap_now / price_now
+    # Nombre d'actions implicite aligné sur la capitalisation réelle (évite les décalages post-M&A / multi-classes / ADR)
+    eff_shares_now = (mcap_now / price_now) if (mcap_now and mcap_now > 0 and price_now and price_now > 0) else shares_out_now
+    if not shares_out_now or shares_out_now <= 0:
+        shares_out_now = eff_shares_now
 
-    # Facteur de conversion devise financière -> devise de cotation (et calibration ADR automatique)
-    conv = 1.0
+    # Facteur de conversion devise financière -> devise de cotation (fx_conv = pur FX, conv = calibré ADR par action)
+    fx_conv = 1.0
     if fin_curr != t_curr and fx_map:
         fx_fin = fx_map.get(fin_curr)
         fx_trd = fx_map.get(t_curr)
         if fx_fin and fx_trd and fx_trd > 0:
-            conv = fx_fin / fx_trd
+            fx_conv = fx_fin / fx_trd
+    conv = fx_conv
 
     # Préparation des séries annuelles par action ajustées des stock splits
     sorted_yrs = sorted([y for y in merged.keys() if str(y).isdigit()])[-11:]
@@ -3400,10 +3406,11 @@ def build_deep_valuation_payload(
         else:
             eps_adj = None
 
-        fcf = rec.get("fcf")
-        if fcf is None and rec.get("ocf") is not None and rec.get("capex") is not None:
-            fcf = rec["ocf"] - abs(rec["capex"])
         ocf = rec.get("ocf")
+        if ocf is not None and rec.get("capex") is not None:
+            fcf = ocf - abs(rec["capex"])
+        else:
+            fcf = rec.get("fcf")
         rev = rec.get("rev")
         eq = rec.get("equity")
 
@@ -3469,9 +3476,11 @@ def build_deep_valuation_payload(
     if eps_ttm is None and price_now and pe_cur and pe_cur > 0:
         eps_ttm = price_now / pe_cur
 
-    fcf_ps_ttm = (fcf_ttm_raw * conv / shares_out_now) if (fcf_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None
-    ocf_ps_ttm = (ocf_ttm_raw * conv / shares_out_now) if (ocf_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None
-    sps_ttm = (price_now / ps_cur) if (price_now and ps_cur and ps_cur > 0) else ((rev_ttm_raw * conv / shares_out_now) if (rev_ttm_raw is not None and shares_out_now and shares_out_now > 0) else None)
+    # Aligné sur MarketCap / Standard FCF TTM (via eff_shares_now = mcap_now / price_now et fx_conv pur FX)
+    denom_sh = eff_shares_now if (eff_shares_now and eff_shares_now > 0) else shares_out_now
+    fcf_ps_ttm = (fcf_ttm_raw * fx_conv / denom_sh) if (fcf_ttm_raw is not None and denom_sh and denom_sh > 0) else None
+    ocf_ps_ttm = (ocf_ttm_raw * fx_conv / denom_sh) if (ocf_ttm_raw is not None and denom_sh and denom_sh > 0) else None
+    sps_ttm = (price_now / ps_cur) if (price_now and ps_cur and ps_cur > 0) else ((rev_ttm_raw * fx_conv / denom_sh) if (rev_ttm_raw is not None and denom_sh and denom_sh > 0) else None)
     bvps_ttm = (price_now / pb_cur) if (price_now and pb_cur and pb_cur > 0) else bvps_info
 
     # Complète depuis le dernier exercice annuel si TTM manquant

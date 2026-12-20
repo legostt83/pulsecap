@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.15 — Outil Boursier, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v4.16 — Outil Boursier, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -880,7 +880,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.15</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.16</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -5587,7 +5587,8 @@ function computePotentialScore(item, analytics, reg, cons) {
   // Signal 2 : Valorisation relative continue (PER / P-FCF vs médiane hist. + compression N→N+2) -> 30 pts
   let multPts = 10, compPts = 5;
   const peCur = val.pe_current, peMed = val.pe_median_10y ?? val.pe_median;
-  const pfcfCur = val.pfcf_current, pfcfMed = val.pfcf_median_10y ?? val.pfcf_median;
+  const cleanPfcfP = resolveStandardPfcf(item, analytics);
+  const pfcfCur = cleanPfcfP.pfcf, pfcfMed = val.pfcf_median_10y ?? val.pfcf_median;
   let relDiff = null;
   if (peCur && peMed && peMed > 0) relDiff = (peCur - peMed) / peMed;
   else if (pfcfCur && pfcfMed && pfcfMed > 0) relDiff = (pfcfCur - pfcfMed) / pfcfMed;
@@ -6364,6 +6365,68 @@ function toggleRegOption(optKey, checked) {
   renderStockModal();
 }
 
+function resolveStandardPfcf(item, analytics) {
+  const val = (analytics && analytics.valuation) || {};
+  const q = (analytics && analytics.quant) || {};
+  const rawPfcf = (val.pfcf_current !== null && val.pfcf_current !== undefined && isFinite(val.pfcf_current) && val.pfcf_current > 0)
+    ? Number(val.pfcf_current)
+    : null;
+  const rawPocf = (val.pocf_current !== null && val.pocf_current !== undefined && isFinite(val.pocf_current) && val.pocf_current > 0)
+    ? Number(val.pocf_current)
+    : null;
+  const rawPe = (val.pe_current !== null && val.pe_current !== undefined && isFinite(val.pe_current) && val.pe_current > 0)
+    ? Number(val.pe_current)
+    : null;
+
+  // Calcule un P/FCF Standard de référence à partir de Capitalisation / FCF annuel audité (OCF - CapEx)
+  let fyPfcf = null;
+  const mcap = analytics && analytics.market_cap > 0 ? Number(analytics.market_cap) : null;
+  const lastFcfM = lastValid(q.fcf_m || []);
+  if (mcap && lastFcfM && lastFcfM > 0) {
+    const finCurr = (q.fin_currency || item.currency || "EUR").toUpperCase();
+    const trdCurr = (item.currency || "EUR").toUpperCase();
+    const conv = (finCurr !== trdCurr && fxOf(finCurr) > 0 && fxOf(trdCurr) > 0) ? (fxOf(finCurr) / fxOf(trdCurr)) : 1.0;
+    const fcfInTrd = lastFcfM * 1e6 * conv;
+    if (fcfInTrd > 0) {
+      const r = mcap / fcfInTrd;
+      if (isFinite(r) && r > 1 && r < 180) fyPfcf = +r.toFixed(2);
+    }
+  }
+  // Repli sur le dernier P/FCF annuel historique (hors "Actuel")
+  if (fyPfcf === null && val.annual && Array.isArray(val.annual.years) && Array.isArray(val.annual.pfcf)) {
+    for (let i = val.annual.years.length - 1; i >= 0; i--) {
+      if (String(val.annual.years[i]).toLowerCase() === "actuel") continue;
+      const v = val.annual.pfcf[i];
+      if (v !== null && v !== undefined && isFinite(v) && v > 1 && v < 180) {
+        fyPfcf = +Number(v).toFixed(2);
+        break;
+      }
+    }
+  }
+
+  // Filet de sécurité anti-LFCF si market_data.json n'a pas encore été régénéré par update_data.py v4.16
+  const isAlreadyStd = typeof val.pfcf_method === "string" && val.pfcf_method.startsWith("Standard FCF");
+  if (!isAlreadyStd && rawPfcf !== null && fyPfcf !== null && fyPfcf > 0) {
+    const ratioJump = rawPfcf / fyPfcf;
+    const ocfStillHealthy = (rawPocf === null || rawPocf <= fyPfcf * 2.2) && (rawPe === null || rawPe <= fyPfcf * 2.5);
+    if (ratioJump >= 2.8 && rawPfcf >= 55 && ocfStillHealthy) {
+      return {
+        pfcf: fyPfcf,
+        corrected: true,
+        rawDistorted: rawPfcf,
+        method: "Standard FCF FY (corrigé anti-LFCF)"
+      };
+    }
+  }
+
+  return {
+    pfcf: rawPfcf ?? fyPfcf,
+    corrected: false,
+    rawDistorted: null,
+    method: val.pfcf_method || (rawPfcf !== null ? "Standard FCF (OCF−CapEx)" : "Standard FCF FY")
+  };
+}
+
 function getFvBaseline(item, analytics) {
   const fvd = analytics.fair_value_data || {};
   const val = analytics.valuation || {};
@@ -6372,8 +6435,13 @@ function getFvBaseline(item, analytics) {
   // Derive EPS & FCF/action from real fair_value_data OR fallback from valuation multiples
   let eps0 = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm
     : (val.pe_current && val.pe_current > 0 ? +(pNow / val.pe_current).toFixed(2) : +(pNow / 20).toFixed(2));
+  const cleanPfcfMeta = resolveStandardPfcf(item, analytics);
+  const lastHistFcfPs = lastValid(Array.isArray(fvd.fcf_ps) ? fvd.fcf_ps : []);
   let fcf0 = (fvd.fcf_ps_ttm && fvd.fcf_ps_ttm > 0) ? fvd.fcf_ps_ttm
-    : (val.pfcf_current && val.pfcf_current > 0 ? +(pNow / val.pfcf_current).toFixed(2) : +(eps0 * 0.92).toFixed(2));
+    : (cleanPfcfMeta.pfcf && cleanPfcfMeta.pfcf > 0 ? +(pNow / cleanPfcfMeta.pfcf).toFixed(2) : +(eps0 * 0.92).toFixed(2));
+  if (cleanPfcfMeta.corrected || (lastHistFcfPs && lastHistFcfPs > 0 && fcf0 < lastHistFcfPs * 0.35 && (!val.pocf_current || val.pocf_current < 45))) {
+    fcf0 = cleanPfcfMeta.pfcf && cleanPfcfMeta.pfcf > 0 ? +(pNow / cleanPfcfMeta.pfcf).toFixed(2) : (lastHistFcfPs || fcf0);
+  }
 
   const peMed = (val.pe_median && val.pe_median > 0) ? val.pe_median : (val.pe_current || 20);
   const pfcfMed = (val.pfcf_median && val.pfcf_median > 0) ? val.pfcf_median : (val.pfcf_current || peMed);
@@ -6709,7 +6777,7 @@ const VAL_HELP_TEXTS = {
   v_price: "Évolution continue du cours sur l'horizon sélectionné (5A ou 10A), avec performance cumulée, taux annuel moyen (CAGR) et linéarité statistique (R²).",
   v_reg: "Aperçu de la régression log-linéaire (courbe bleue, droite centrale dorée, enveloppe ±1σ/±2σ et zone de projection +1 an). Ouvrez l'onglet Régression pour le zoom interactif complet.",
   v_pe: "Price / Earnings (P/E) continu : rapport entre le cours et le bénéfice par action (EPS). La ligne dorée indique la médiane historique de l'entreprise ; la ligne violette indique le repère sectoriel.",
-  v_pfcf: "Price / Free Cash Flow (P/FCF) continu : multiple sur le cash réellement disponible après CapEx. Plus fiable que le P/E sur les entreprises à forte génération de trésorerie.",
+  v_pfcf: "Price / Free Cash Flow (P/FCF) en Standard FCF (OCF − |CapEx|) aligné sur la capitalisation : neutralise les distorsions extrêmes du Levered FCF (BFR/M&A) renvoyé par certains agrégateurs.",
   v_pocf: "Price / Operating Cash Flow (P/OCF) continu : multiple sur le flux de trésorerie d'exploitation avant CapEx. Utile pour les groupes en phase d'investissement lourd.",
   v_ps: "Price / Sales (P/S) continu : multiple de chiffre d'affaires. Indispensable pour valoriser les croissances rapides ou lisser les cycles de marges.",
   v_pb: "Price / Book (P/B) continu : multiple d'actif net comptable (capitaux propres). Référence clé sur les banques, assurances, foncières et valeurs industrielles."
@@ -6824,8 +6892,9 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
   });
 
   const secB = getSectorValuationBenchmarks(item.sector);
+  const cleanPfcfInfo = resolveStandardPfcf(item, analytics);
   const curPe = rawVal.pe_current ?? lastValid(rawVal.pe) ?? 22;
-  const curPfcf = rawVal.pfcf_current ?? lastValid(rawVal.pfcf) ?? +(curPe * 1.05).toFixed(2);
+  const curPfcf = cleanPfcfInfo.pfcf ?? lastValid(rawVal.pfcf) ?? +(curPe * 1.05).toFixed(2);
   const curPocf = rawVal.pocf_current ?? +(curPfcf * 0.74).toFixed(2);
   const curPs = rawVal.ps_current ?? secB.ps ?? 4.0;
   const curPb = rawVal.pb_current ?? secB.pb ?? 4.5;
@@ -6874,7 +6943,17 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
   };
 
   const fullPe = buildOrBackfillSeries("pe", curPe, 220, 1.0);
-  const fullPfcf = buildOrBackfillSeries("pfcf", curPfcf, 220, 1.0);
+  let fullPfcf = buildOrBackfillSeries("pfcf", curPfcf, 220, 1.0);
+  if (cleanPfcfInfo.corrected && cleanPfcfInfo.pfcf > 0) {
+    const ceilClean = Math.max(cleanPfcfInfo.pfcf * 2.4, 65);
+    fullPfcf = fullPfcf.map((v, idx) => {
+      if (v !== null && v > ceilClean && idx >= Math.max(0, fullPfcf.length - 30)) {
+        const pAt = alignedPrices[idx] > 0 ? alignedPrices[idx] : pNow;
+        return +(cleanPfcfInfo.pfcf * (pAt / Math.max(pNow, 0.01))).toFixed(2);
+      }
+      return v;
+    });
+  }
   const fullPocf = buildOrBackfillSeries("pocf", curPocf, 180, 0.95);
   const fullPs = buildOrBackfillSeries("ps", curPs, 95, 0.95);
   const fullPb = buildOrBackfillSeries("pb", curPb, 120, 0.78);
@@ -6964,8 +7043,14 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
   const peMed10 = rawVal.pe_median_10y ?? rawVal.pe_median ?? st10Pe.med;
   const fwdPeCur = rawVal.forward_pe ?? (cons.per && cons.per[1] ? cons.per[1] : null);
   const fwdPeMed10 = rawVal.forward_pe_median_10y ?? (peMed10 ? +(peMed10 * 0.88).toFixed(2) : null);
-  const pfcfCur = rawVal.pfcf_current ?? lastValid(fullPfcf);
-  const pfcfMed10 = rawVal.pfcf_median_10y ?? rawVal.pfcf_median ?? st10Pfcf.med;
+  const pfcfCur = cleanPfcfInfo.pfcf ?? lastValid(fullPfcf);
+  const pfcfMed10 = cleanPfcfInfo.corrected
+    ? (st10Pfcf.med ?? rawVal.pfcf_median_10y ?? rawVal.pfcf_median)
+    : (rawVal.pfcf_median_10y ?? rawVal.pfcf_median ?? st10Pfcf.med);
+  if (cleanPfcfInfo.corrected && annualTable && Array.isArray(annualTable.years) && Array.isArray(annualTable.pfcf)) {
+    const aIdx = annualTable.years.findIndex(y => String(y).toLowerCase() === "actuel");
+    if (aIdx !== -1) annualTable.pfcf[aIdx] = pfcfCur;
+  }
   const pocfCur = rawVal.pocf_current ?? lastValid(fullPocf);
   const pocfMed10 = rawVal.pocf_median_10y ?? st10Pocf.med;
   const psCur = rawVal.ps_current ?? lastValid(fullPs);
@@ -7001,7 +7086,7 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
     const c = peCur / epsG5;
     if (c >= 0.05 && c <= 25) pegRatio = +c.toFixed(2);
   }
-  let pfgRatio = rawVal.pfg_ratio ?? null;
+  let pfgRatio = cleanPfcfInfo.corrected ? null : (rawVal.pfg_ratio ?? null);
   const fcfG5 = (rawVal.benchmarks && rawVal.benchmarks.fcf && rawVal.benchmarks.fcf.growth_5y != null)
     ? rawVal.benchmarks.fcf.growth_5y
     : q.fcf_cagr;
@@ -7033,8 +7118,10 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
     },
     fcf: {
       growth_5y: (rawBm.fcf && rawBm.fcf.growth_5y != null) ? rawBm.fcf.growth_5y : fcfG5,
-      med_mult: (rawBm.fcf && rawBm.fcf.med_mult != null) ? rawBm.fcf.med_mult : pfcfMed10,
-      implied_price: (rawBm.fcf && rawBm.fcf.implied_price != null) ? rawBm.fcf.implied_price : (fcfPsTtm && pfcfMed10 ? +(fcfPsTtm * pfcfMed10).toFixed(2) : null)
+      med_mult: cleanPfcfInfo.corrected ? pfcfMed10 : ((rawBm.fcf && rawBm.fcf.med_mult != null) ? rawBm.fcf.med_mult : pfcfMed10),
+      implied_price: cleanPfcfInfo.corrected
+        ? (fcfPsTtm && pfcfMed10 ? +(fcfPsTtm * pfcfMed10).toFixed(2) : null)
+        : ((rawBm.fcf && rawBm.fcf.implied_price != null) ? rawBm.fcf.implied_price : (fcfPsTtm && pfcfMed10 ? +(fcfPsTtm * pfcfMed10).toFixed(2) : null))
     },
     sps: {
       growth_5y: (rawBm.sps && rawBm.sps.growth_5y != null) ? rawBm.sps.growth_5y : (q.key_metrics && q.key_metrics.ca_5y != null ? q.key_metrics.ca_5y : q.rev_cagr),
@@ -7057,7 +7144,7 @@ function normalizeValuationForDisplay(item, analytics, horizonKey = "5y") {
     pe_current: peCur, pe_median_10y: peMed10,
     forward_pe: fwdPeCur, forward_pe_median_10y: fwdPeMed10,
     peg_ratio: pegRatio,
-    pfcf_current: pfcfCur, pfcf_median_10y: pfcfMed10,
+    pfcf_current: pfcfCur, pfcf_median_10y: pfcfMed10, pfcf_method: cleanPfcfInfo.method, pfcf_corrected: cleanPfcfInfo.corrected, pfcf_raw_distorted: cleanPfcfInfo.rawDistorted,
     pfg_ratio: pfgRatio,
     pocf_current: pocfCur, pocf_median_10y: pocfMed10,
     ps_current: psCur, ps_median_10y: psMed10,
@@ -10269,6 +10356,7 @@ function renderStockModal() {
             ${quantColorPill("Low", fmtX(st.lo, 2), "green")}
             ${activeValShowSector ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-violet-500/15 text-violet-300 border-violet-500/35">Secteur: ${fmtX(mc.sec, 1)}</span>` : ""}
           </div>
+          ${id === "v_pfcf" && v.pfcf_method ? `<div class="text-center text-[9.5px] ${v.pfcf_corrected ? 'text-amber-300 font-semibold' : 'text-slate-400'}">${v.pfcf_corrected ? `🛡️ ${v.pfcf_method} (LFCF brut ${fmtX(v.pfcf_raw_distorted, 0)}x écarté)` : `📐 Base : ${v.pfcf_method}`}</div>` : ""}
         `;
       }
       return "";
