@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.16.1 — Outil Boursier, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v4.17 — Outil Boursier, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -71,6 +71,33 @@
       .sheet-panel.modal-wide {
         max-width: 980px;
       }
+    }
+    .fit-grad-track {
+      position: relative;
+      height: 7px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #F43F5E 0%, #F97316 25%, #EAB308 50%, #22C55E 75%, #10B981 100%);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+    }
+    .fit-grad-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: rgba(15, 23, 42, 0.55);
+      pointer-events: none;
+    }
+    .fit-grad-cursor {
+      position: absolute;
+      top: 50%;
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: #F8FAFC;
+      border: 2px solid #0F172A;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(248, 250, 252, 0.85);
+      transition: left 0.25s ease;
     }
     .hiboo-gauge-track {
       position: relative;
@@ -880,7 +907,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.16.1</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.17</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1231,7 +1258,7 @@ let portSearch = "";
 let portSort = "valEur";
 let wlSubTab = "wl1";
 let wlSearch = "";
-let wlSort = "pertinence";
+let wlSort = "conviction";
 
 // Explorer tab state
 let expQuery = "";
@@ -1271,6 +1298,7 @@ let activeRegFsShowSide = true;
 let activeRegSyncPeriod = false;
 let activeShowQualityInfo = false;
 let activeShowPotentialInfo = false;
+let activeShowOmniInfo = false;
 let activeShowBalanceInfo = false;
 let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
@@ -1710,12 +1738,10 @@ function computePortfolioMetrics(customList = null) {
     const pnlPct = p.pru > 0 ? (p.price - p.pru) / p.pru : 0;
     const upside = p.price > 0 && p.consensus > 0 ? (p.consensus - p.price) / p.price : 0;
     const p52 = pos52(p);
-    const analytics = getStockAnalytics(p);
     const sc = getUnifiedStockScores(p);
-    const tech = getTechChartData(p, analytics);
-    const nf = getStockNewsFlow(p, analytics);
-    const wf = computeWeinsteinAndFomo(p, analytics, tech, sc.reg || { zScore: sc.zScore });
-    const redFlags = computeStockRedFlags(p, analytics, wf, nf);
+    const wf = sc.wf;
+    const nf = sc.nf;
+    const redFlags = sc.redFlags;
     const macroEngine = getMacroEngine(p);
     totalVal += valEur;
     totalCost += costEur;
@@ -1724,7 +1750,10 @@ function computePortfolioMetrics(customList = null) {
       ...p,
       manualStatus: p.status,
       valEur, costEur, pnlEur, pnlPct, upside, p52,
-      scoreQual: sc.qualScore, scorePot: sc.potScore,
+      conviction: sc.conviction,
+      deltaConv: getScoreDelta(p.ticker, "conv"),
+      scoreQual: sc.qualScore, scorePot: sc.potScore, scoreTiming: sc.timingScore,
+      rr: sc.rr, pegCheck: sc.pegCheck, omni: sc.omni,
       deltaQual: getScoreDelta(p.ticker, "qual"),
       deltaPot: getScoreDelta(p.ticker, "pot"),
       zScore: sc.zScore,
@@ -1903,6 +1932,130 @@ function renderBalanceBreakdownHtml(bal) {
   `;
 }
 
+
+function simulatePostAddFit(item, pm, addEur = 0) {
+  const deployEur = addEur > 0 ? addEur : (state.monthlyDca || 500);
+  const tot = pm && pm.totalVal > 0 ? pm.totalVal : 0;
+  const newTot = tot + deployEur;
+  const eng = getMacroEngine(item);
+  const sec = item.sector || "";
+  const engBefore = tot > 0 ? ((pm.byMacro && pm.byMacro[eng]) || 0) / tot : 0;
+  const engAfter = newTot > 0 ? (((pm.byMacro && pm.byMacro[eng]) || 0) + deployEur) / newTot : 0;
+  const secBefore = tot > 0 ? ((pm.bySector && pm.bySector[sec]) || 0) / tot : 0;
+  const secAfter = newTot > 0 ? (((pm.bySector && pm.bySector[sec]) || 0) + deployEur) / newTot : 0;
+
+  // Simule le portefeuille avec cette ligne ajoutée / renforcée pour mesurer Δ Note Portefeuille
+  let scoreAfter = pm ? pm.portScore : 0;
+  if (pm && item && item.price > 0) {
+    const fx = fxOf(item.currency);
+    const addQty = fx > 0 ? deployEur / (item.price * fx) : 0;
+    const simPort = state.portfolio.map(p => ({ ...p }));
+    const ex = simPort.find(p => p.ticker === item.ticker);
+    if (ex) {
+      ex.qty = +(ex.qty + addQty).toFixed(4);
+    } else {
+      simPort.push({
+        ticker: item.ticker, yahoo: item.yahoo, name: item.name,
+        env: isPeaEligible(item) ? "PEA" : (item.env || "CTO (IBKR)"),
+        sector: item.sector, subsector: item.subsector || "", cycle: item.cycle,
+        profile: item.profile, lynch: item.lynch, currency: item.currency,
+        price: item.price, low52: item.low52 || 0, high52: item.high52 || 0,
+        consensus: item.fv || item.consensus || item.price,
+        fund: 8.0, status: "⚪ CONSERVER", qty: addQty, pru: item.price
+      });
+    }
+    // Recalcule rapidement les 6 critères de construction sans re-scorer chaque titre
+    const byS = {}, byC = {}, byP = {}, byE = {}, byCur = {};
+    let tVal = 0, wUp = 0, maxLine = 0, nP = 0;
+    simPort.forEach(p => {
+      const v = (p.qty || 0) * (p.price || 0) * fxOf(p.currency);
+      if (v <= 0) return;
+      nP++;
+      tVal += v;
+      if (v > maxLine) maxLine = v;
+      const up = p.price > 0 && p.consensus > 0 ? (p.consensus - p.price) / p.price : 0;
+      wUp += v * up;
+      byS[p.sector] = (byS[p.sector] || 0) + v;
+      byC[p.cycle] = (byC[p.cycle] || 0) + v;
+      byP[p.profile] = (byP[p.profile] || 0) + v;
+      byE[p.env] = (byE[p.env] || 0) + v;
+      byCur[p.currency] = (byCur[p.currency] || 0) + v;
+    });
+    if (tVal > 0) {
+      const maxLW = maxLine / tVal;
+      const maxSW = Math.max(...Object.values(byS), 0) / tVal;
+      const motW = ((byP["Offensif (Croissance)"] || 0) + (byP["Spéculatif / Satellite"] || 0)) / tVal;
+      const spW = (byP["Spéculatif / Satellite"] || 0) / tVal;
+      const actC = Object.values(byC).filter(v => v > 0).length;
+      const avgUp = wUp / tVal;
+      const pW = (byE["PEA"] || 0) / tVal;
+      const nEurW = 1 - ((byCur["EUR"] || 0) / tVal);
+      const c1 = (maxLW <= 0.18 && nP >= 7 && nP <= 18) ? 15 : (maxLW <= 0.22 && nP >= 5 && nP <= 25) ? 11 : 6;
+      const c2 = maxSW <= 0.25 ? 20 : maxSW <= 0.32 ? 14 : maxSW <= 0.40 ? 8 : 4;
+      const c3 = (motW >= 0.30 && motW <= 0.55 && spW <= 0.15) ? 20 : (motW >= 0.20 && motW <= 0.65 && spW <= 0.20) ? 14 : 6;
+      const c4 = actC >= 4 ? 15 : actC === 3 ? 11 : actC === 2 ? 7 : 3;
+      const c5 = avgUp >= 0.15 ? 15 : avgUp >= 0.08 ? 11 : avgUp >= 0 ? 7 : 3;
+      const c6 = (pW >= 0.35 && nEurW >= 0.25 && nEurW <= 0.65) ? 15 : (pW >= 0.35 || (nEurW >= 0.25 && nEurW <= 0.65)) ? 10 : 5;
+      scoreAfter = c1 + c2 + c3 + c4 + c5 + c6;
+    }
+  }
+  const deltaScore = pm ? (scoreAfter - pm.portScore) : 0;
+  return { deployEur, eng, engBefore, engAfter, secBefore, secAfter, scoreBefore: pm ? pm.portScore : 0, scoreAfter, deltaScore };
+}
+
+function renderFitGraduationHtml(bal, opts = {}) {
+  if (!bal) return "";
+  const pct = Math.max(0, Math.min(100, Math.round((bal.total / 50) * 100)));
+  const toneLbl = pct >= 76 ? "Très diversifiant" : pct >= 56 ? "Équilibrant" : pct >= 40 ? "Neutre" : pct >= 24 ? "Redondant" : "Concentré";
+  const toneCls = pct >= 76 ? "text-emerald-300" : pct >= 56 ? "text-teal-300" : pct >= 40 ? "text-amber-300" : "text-rose-300";
+
+  if (opts.compact) {
+    return `
+      <div class="flex items-center gap-2 text-[10px]">
+        <span class="text-slate-400 font-semibold shrink-0">⚖️ Fit</span>
+        <div class="fit-grad-track flex-1">
+          <div class="fit-grad-tick" style="left:25%"></div>
+          <div class="fit-grad-tick" style="left:50%"></div>
+          <div class="fit-grad-tick" style="left:75%"></div>
+          <div class="fit-grad-cursor" style="left:${pct}%"></div>
+        </div>
+        <span class="font-bold ${toneCls} shrink-0">${toneLbl} (${pct})</span>
+      </div>
+    `;
+  }
+
+  const sim = opts.sim || null;
+  const deltaBadge = sim
+    ? `<span class="font-extrabold ${sim.deltaScore > 0 ? 'text-emerald-300' : sim.deltaScore < 0 ? 'text-rose-300' : 'text-slate-300'}">${sim.scoreBefore} → ${sim.scoreAfter}/100 (${sim.deltaScore > 0 ? '+' : ''}${sim.deltaScore})</span>`
+    : "";
+
+  return `
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="font-bold text-teal-300">⚖️ Fit Portefeuille <span class="text-slate-400 font-normal">(hors note titre)</span></span>
+        <span class="font-extrabold ${toneCls}">${toneLbl} • ${pct}/100</span>
+      </div>
+      <div class="pt-0.5 pb-1">
+        <div class="fit-grad-track w-full">
+          <div class="fit-grad-tick" style="left:25%"></div>
+          <div class="fit-grad-tick" style="left:50%"></div>
+          <div class="fit-grad-tick" style="left:75%"></div>
+          <div class="fit-grad-cursor" style="left:${pct}%"></div>
+        </div>
+        <div class="flex justify-between text-[9px] text-slate-500 mt-1 font-semibold">
+          <span>0 Concentré</span><span>25</span><span>50 Neutre</span><span>75</span><span>100 Diversifiant</span>
+        </div>
+      </div>
+      ${sim ? `
+        <div class="bg-slate-900/75 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex items-center justify-between gap-2 flex-wrap border border-slate-800/80">
+          <span>Une fois ajouté (+${fmtEur(sim.deployEur)}) : Note Portef. ${deltaBadge}</span>
+          <span>Moteur : <b class="${sim.engAfter > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(sim.engBefore, false)} → ${fmtPct(sim.engAfter, false)}</b></span>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
 function computeWlMetrics(list, pm) {
   return list.map(w => {
     const p52 = pos52(w);
@@ -1921,22 +2074,21 @@ function computeWlMetrics(list, pm) {
     }
     const balObj = w.price > 0 ? computeBalanceScore(w, pm) : null;
     const eq = balObj ? balObj.total : 0;
-    const pert = w.price > 0 ? opp + eq : 0;
-    const verdict = pert >= 75 ? "⭐ PRIORITAIRE" : pert >= 60 ? "✅ PERTINENT" : pert >= 45 ? "🟠 À SURVEILLER" : "⚪ FAIBLE";
-    const promoteReady = (status === "🟢 ACHAT" || w.news === "🔥 Catalyseur fort" || pert >= 75);
-    const analytics = getStockAnalytics(w);
-    const sc = w.price > 0 ? getUnifiedStockScores(w) : { qualScore: null, potScore: null, zScore: null };
-    const tech = w.price > 0 ? getTechChartData(w, analytics) : null;
-    const nf = getStockNewsFlow(w, analytics);
-    const wf = w.price > 0 ? computeWeinsteinAndFomo(w, analytics, tech, { zScore: sc.zScore }) : null;
-    const redFlags = w.price > 0 ? computeStockRedFlags(w, analytics, wf, nf) : [];
+    const fitPct = balObj ? Math.round((balObj.total / 50) * 100) : 0;
+    const sc = w.price > 0 ? getUnifiedStockScores(w) : { conviction: 0, qualScore: null, potScore: null, timingScore: null, rr: null, pegCheck: null, zScore: null, omni: null, wf: null, nf: null, redFlags: [] };
+    const conviction = w.price > 0 ? (sc.conviction ?? 0) : 0;
+    const pert = conviction; // Unifié sur la note intrinsèque Omni-100 (Fit affiché séparément en graduation)
+    const verdict = sc.omni ? sc.omni.verdictWl : "⚪ NEUTRE";
+    const promoteReady = (status === "🟢 ACHAT" || w.news === "🔥 Catalyseur fort" || conviction >= 72);
     const macroEngine = getMacroEngine(w);
     return {
-      ...w, p52, potFv, distBuy, status, opp, eq, pert, verdict, promoteReady,
-      zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore,
+      ...w, p52, potFv, distBuy, status, opp, eq, fitPct, pert, conviction, verdict, promoteReady,
+      zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore, scoreTiming: sc.timingScore,
+      rr: sc.rr, pegCheck: sc.pegCheck, omni: sc.omni,
+      deltaConv: getScoreDelta(w.ticker, "conv"),
       deltaQual: getScoreDelta(w.ticker, "qual"),
       deltaPot: getScoreDelta(w.ticker, "pot"),
-      weinstein: wf, redFlags, newsFlow: nf, macroEngine, balObj
+      weinstein: sc.wf, redFlags: sc.redFlags || [], newsFlow: sc.nf, macroEngine, balObj
     };
   });
 }
@@ -2051,7 +2203,7 @@ function recordScoreSnapshot(syncLabel) {
     if (!it || !it.ticker || seen.has(it.ticker) || !(it.price > 0)) return;
     seen.add(it.ticker);
     const sc = getUnifiedStockScores(it);
-    nextCurr[it.ticker] = { pot: sc.potScore, qual: sc.qualScore, price: it.price };
+    nextCurr[it.ticker] = { conv: sc.conviction, pot: sc.potScore, qual: sc.qualScore, price: it.price };
   });
   if (lbl && sh.lastLabel && sh.lastLabel !== lbl && Object.keys(sh.curr || {}).length > 0) {
     sh.prev = { ...sh.curr };
@@ -2191,39 +2343,42 @@ function computeStockRedFlags(item, analytics, wf, nf) {
 function computeAutoPortfolioStatus(row, wf, nf, flags) {
   const qual = row.scoreQual ?? 60;
   const pot = row.scorePot ?? 50;
+  const conv = row.conviction ?? Math.round(0.55 * qual + 0.45 * pot);
+  const vetoC = row.omni ? row.omni.vetoCount : 0;
+  const rr = row.rr;
   const z = row.zScore;
   const newsSc = nf && nf.counts && nf.counts.total > 0 ? nf.avgScore : 0;
 
   // 1. Alerte Thèse / Vendre
-  if (qual < 45) return { status: "🔴 VENDRE", reason: `Qualité fondamentale faible (${qual}/100)` };
+  if (qual < 45 || conv < 36) return { status: "🔴 VENDRE", reason: `Conviction faible (${conv}/100 • Qual. ${qual})` };
   if (newsSc <= -3.5 && wf && wf.aboveMM200 === false) return { status: "🔴 VENDRE", reason: `News ${newsSc.toFixed(1)} + cassure MM200` };
-  if (qual < 55 && row.pnlPct <= -0.35 && flags.length >= 2) return { status: "🔴 VENDRE", reason: `Thèse fragilisée (Qual. ${qual}, ${flags.length} red flags)` };
+  if (qual < 55 && row.pnlPct <= -0.35 && vetoC >= 2) return { status: "🔴 VENDRE", reason: `Thèse fragilisée (Qual. ${qual}, ${vetoC} vetos)` };
 
   // 2. Prise de bénéfice / Alléger
   if (((z !== null && z >= 1.5) || pot <= 34) && row.pnlPct >= 0.25) {
-    return { status: "💰 PRISE DE BÉNÉFICE", reason: `Tendu (Pot. ${pot}${z !== null ? ", Z +" + z.toFixed(1) + "σ" : ""}) & PV ${fmtPct(row.pnlPct)}` };
+    return { status: "💰 PRISE DE BÉNÉFICE", reason: `Tendu (Valo ${pot}${z !== null ? ", Z +" + z.toFixed(1) + "σ" : ""}) & PV ${fmtPct(row.pnlPct)}` };
   }
   if (((z !== null && z >= 1.2) || pot <= 38) && row.weight >= 0.12) {
     return { status: "🟠 ALLÉGER", reason: `Ligne lourde (${fmtPct(row.weight, false)}) en zone tendue` };
   }
 
-  // 3. Achat Fort / Renforcer (respecte le filtre Anti-FOMO !)
-  if (qual >= 72 && pot >= 72 && !(wf && wf.isFomo) && newsSc >= -1.0 && ((z !== null && z <= -0.8) || row.p52 <= 0.25)) {
-    return { status: "🟢 ACHAT FORT", reason: `Haute qualité (${qual}) en forte décote (Pot. ${pot})` };
+  // 3. Achat Fort / Renforcer (filtre Anti-FOMO + 0 veto dur)
+  if (conv >= 78 && qual >= 70 && vetoC === 0 && !(wf && wf.isFomo) && ((rr !== null && rr >= 2.8) || pot >= 72)) {
+    return { status: "🟢 ACHAT FORT", reason: `Conviction ${conv}/100 • Qual. ${qual}${rr ? " • R/R " + rr.toFixed(1) + ":1" : ""}` };
   }
-  if (qual >= 64 && pot >= 60 && !(wf && wf.isFomo) && newsSc >= -1.5 && ((z !== null && z <= -0.25) || row.upside >= 0.22)) {
-    return { status: "🟢 RENFORCER", reason: `Solide (Qual. ${qual}) & décote attractive (Pot. ${pot})` };
+  if (conv >= 66 && qual >= 62 && !(wf && wf.isFomo) && newsSc >= -1.5 && ((rr !== null && rr >= 1.8) || pot >= 60)) {
+    return { status: "🟢 RENFORCER", reason: `Conviction ${conv}/100 • Qual. ${qual} • Valo ${pot}` };
   }
 
-  // 4. Arbitrer (micro-ligne dispersée ou couple Qual/Pot faible)
-  if (row.valEur > 0 && row.valEur < 110 && row.weight < 0.015 && qual < 72) {
+  // 4. Arbitrer (micro-ligne dispersée ou Conviction faible)
+  if (row.valEur > 0 && row.valEur < 110 && row.weight < 0.015 && conv < 72) {
     return { status: "🔄 ARBITRER", reason: `Micro-ligne (${fmtEur(row.valEur)}) à consolider` };
   }
-  if (qual < 58 && pot < 52) {
-    return { status: "🔄 ARBITRER", reason: `Couple Qual. ${qual} / Pot. ${pot} inférieur aux cibles WL1` };
+  if (conv < 50) {
+    return { status: "🔄 ARBITRER", reason: `Conviction ${conv}/100 inférieure aux cibles prioritaires` };
   }
 
-  return { status: "⚪ CONSERVER", reason: `Équilibré (Qual. ${qual} • Pot. ${pot})` };
+  return { status: "⚪ CONSERVER", reason: `Conviction ${conv}/100 (Qual. ${qual} • Valo ${pot})` };
 }
 
 function computeOrderPlan(item, analytics, tech, reg, wf, budgetEur, splitKey = "30-35-35") {
@@ -2324,7 +2479,8 @@ function getUnifiedStockScores(item) {
       r2: md.reg_5y.r2 ?? 0.75,
       cagr: md.reg_5y.cagr ?? 0.10,
       sigma: sig,
-      devPct: Math.exp(md.reg_5y.z_score * sig) - 1
+      devPct: Math.exp(md.reg_5y.z_score * sig) - 1,
+      proj1yPct: (md.reg_5y.proj_1y && item.price > 0) ? ((md.reg_5y.proj_1y - item.price) / item.price) : null
     };
   } else if (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10) {
     const start5 = getDefaultRegStartDate(analytics.reg_series.dates, "5y");
@@ -2333,8 +2489,29 @@ function getUnifiedStockScores(item) {
   const cons = getConsensusData(item, analytics);
   const qual = computeQualityScore(item, analytics, reg);
   const pot = computePotentialScore(item, analytics, reg, cons);
+  const tech = item.price > 0 ? getTechChartData(item, analytics) : null;
+  const nf = getStockNewsFlow(item, analytics);
+  const wf = item.price > 0 ? computeWeinsteinAndFomo(item, analytics, tech, reg) : null;
+  const redFlags = item.price > 0 ? computeStockRedFlags(item, analytics, wf, nf) : [];
+  const omni = computeOmniScorecard(item, analytics, reg, cons, tech, nf, wf, redFlags);
   const zScore = reg && isFinite(reg.zScore) ? reg.zScore : null;
-  return { qualScore: qual.score, potScore: pot.score, zScore, qual, pot };
+  return {
+    qualScore: omni.qualScore,
+    potScore: omni.valScore,
+    timingScore: omni.timingScore,
+    conviction: omni.conviction,
+    rr: omni.rr,
+    pegCheck: omni.pegCheck,
+    zScore,
+    qual,
+    pot,
+    omni,
+    reg,
+    tech,
+    nf,
+    wf,
+    redFlags
+  };
 }
 
 function destroyCharts() {
@@ -2602,18 +2779,10 @@ function renderDiscoverModal() {
       `}
     </div>
 
-    <!-- LIVE PORTFOLIO BALANCE IMPACT (ÉQUILIBRE v2 — 5 PILIERS CONTINUS) -->
+    <!-- LIVE PORTFOLIO FIT GRADUATION (INDICATEUR SÉPARÉ POST-AJOUT) -->
     <div onclick="activeDiscoverBalanceInfo=!activeDiscoverBalanceInfo;renderDiscoverModal()" class="glass-card p-3 text-xs space-y-2 cursor-pointer border border-teal-500/25">
-      <div class="flex items-center justify-between gap-2">
-        <div class="min-w-0">
-          <div class="font-bold text-teal-300 flex items-center gap-1.5">
-            <span>⚖️ Équilibre Portefeuille (${bal.label})</span>
-            <span class="text-[10px] text-slate-400">${activeDiscoverBalanceInfo ? "▲" : "▾ détail"}</span>
-          </div>
-          <div class="text-[11px] text-slate-400 mt-0.5 truncate">${bal.macroEngine} (<b class="text-white">${fmtPct(bal.engW, false)}</b>) • Secteur <b class="text-white">${fmtPct(bal.secW, false)}</b> • ${d.currency}</div>
-        </div>
-        <div class="shrink-0 px-2.5 py-1.5 rounded-xl font-extrabold text-sm ${bal.total >= 36 ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40' : bal.total >= 24 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35'}">${bal.total}/50</div>
-      </div>
+      ${renderFitGraduationHtml(bal, { sim: simulatePostAddFit(d, pm) })}
+      <div class="text-[10px] text-slate-400 text-right">${activeDiscoverBalanceInfo ? "▲ Masquer les 5 piliers" : "▾ Voir le détail des 5 piliers"}</div>
       ${activeDiscoverBalanceInfo ? renderBalanceBreakdownHtml(bal) : ""}
     </div>
 
@@ -2763,7 +2932,10 @@ function renderPortefeuille(el, pm) {
     }
     return true;
   });
-  if (portSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? 0) - (a.scoreQual ?? 0));
+  if (portSort === "conv") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
+  else if (portSort === "convAsc") filtered.sort((a, b) => (a.conviction ?? 0) - (b.conviction ?? 0));
+  else if (portSort === "rr") filtered.sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
+  else if (portSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? 0) - (a.scoreQual ?? 0));
   else if (portSort === "pot") filtered.sort((a, b) => (b.scorePot ?? 0) - (a.scorePot ?? 0));
   else if (portSort === "pnl") filtered.sort((a, b) => b.pnlPct - a.pnlPct);
   else filtered.sort((a, b) => b.valEur - a.valEur);
@@ -2802,8 +2974,11 @@ function renderPortefeuille(el, pm) {
         <input value="${portSearch}" oninput="portSearch=this.value;render()" placeholder="🔍 Filtrer mes positions..." class="flex-1 px-3.5 py-2.5 text-sm" />
         <select onchange="portSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
           <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
+          <option value="conv" ${portSort==='conv'?'selected':''}>Tri: Conviction ↓</option>
+          <option value="convAsc" ${portSort==='convAsc'?'selected':''}>Tri: À arbitrer ↑</option>
+          <option value="rr" ${portSort==='rr'?'selected':''}>Tri: Ratio R/R</option>
           <option value="qual" ${portSort==='qual'?'selected':''}>Tri: Qualité</option>
-          <option value="pot" ${portSort==='pot'?'selected':''}>Tri: Potentiel</option>
+          <option value="pot" ${portSort==='pot'?'selected':''}>Tri: Valo &amp; R/R</option>
           <option value="pnl" ${portSort==='pnl'?'selected':''}>Tri: P&amp;L %</option>
         </select>
       </div>
@@ -2840,8 +3015,10 @@ function renderPortefeuille(el, pm) {
             <div class="flex items-center justify-between gap-2 pt-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${r.autoReason || ''}">${r.status}</span>
+                ${scorePill("Conv.", r.conviction, r.deltaConv)}
+                ${r.rr !== null && r.rr !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.rr >= 1.5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-400'}">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
+                ${r.pegCheck !== null && r.pegCheck !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.pegCheck < 1.0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.pegCheck <= 1.6 ? 'bg-slate-800 text-slate-200' : 'bg-amber-500/15 text-amber-300'}">PEG ${r.pegCheck.toFixed(1).replace(".", ",")}</span>` : ""}
                 ${scorePill("Qual.", r.scoreQual, r.deltaQual)}
-                ${scorePill("Pot.", r.scorePot, r.deltaPot)}
                 ${r.weinstein && r.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${r.weinstein.stageCls}">${r.weinstein.stageLabel}</span>` : ""}
                 ${r.weinstein && r.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
                 ${r.redFlags && r.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${r.redFlags.length}</span>` : ""}
@@ -2873,12 +3050,13 @@ function renderWatchlists(el, wl1m, wl2m) {
     const q = wlSearch.toLowerCase();
     return w.name.toLowerCase().includes(q) || w.ticker.toLowerCase().includes(q) || w.sector.toLowerCase().includes(q);
   });
-  if (wlSort === "pertinence") filtered.sort((a, b) => b.pert - a.pert);
+  if (wlSort === "conviction" || wlSort === "pertinence") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
+  else if (wlSort === "rr") filtered.sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
+  else if (wlSort === "eq") filtered.sort((a, b) => (b.fitPct ?? 0) - (a.fitPct ?? 0));
   else if (wlSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? -1) - (a.scoreQual ?? -1));
   else if (wlSort === "pot") filtered.sort((a, b) => (b.scorePot ?? -1) - (a.scorePot ?? -1));
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
   else if (wlSort === "upside") filtered.sort((a, b) => b.potFv - a.potFv);
-  else if (wlSort === "eq") filtered.sort((a, b) => (b.eq ?? 0) - (a.eq ?? 0));
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
 
   el.innerHTML = `
@@ -2889,10 +3067,11 @@ function renderWatchlists(el, wl1m, wl2m) {
     <div class="flex gap-2">
       <input value="${wlSearch}" oninput="wlSearch=this.value;render()" placeholder="🔍 Filtrer dans cette watchlist..." class="flex-1 px-3 py-2 text-sm" />
       <select onchange="wlSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
-        <option value="pertinence" ${wlSort==='pertinence'?'selected':''}>Tri: Pertinence</option>
-        <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Équilibre (/50)</option>
-        <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité</option>
-        <option value="pot" ${wlSort==='pot'?'selected':''}>Tri: Potentiel</option>
+        <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Conviction (/100)</option>
+        <option value="rr" ${wlSort==='rr'?'selected':''}>Tri: Ratio R/R</option>
+        <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Fit Portefeuille</option>
+        <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité &amp; Moat</option>
+        <option value="pot" ${wlSort==='pot'?'selected':''}>Tri: Valo &amp; R/R</option>
         <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
         <option value="upside" ${wlSort==='upside'?'selected':''}>Tri: Potentiel FV</option>
         <option value="zscore" ${wlSort==='zscore'?'selected':''}>Tri: Z-Score</option>
@@ -2917,8 +3096,8 @@ function renderWatchlists(el, wl1m, wl2m) {
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${w.pert}/100</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">Opp ${w.opp} + <span class="${w.eq >= 36 ? 'text-emerald-300 font-bold' : w.eq >= 24 ? 'text-teal-300 font-semibold' : 'text-amber-300'}">Éq ${w.eq}</span></div>
+                <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">Conv. ${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${w.rr !== null && w.rr !== undefined ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}${w.pegCheck !== null && w.pegCheck !== undefined ? ` • PEG <b class="${w.pegCheck < 1 ? 'text-emerald-300' : 'text-slate-200'}">${w.pegCheck.toFixed(1).replace(".", ",")}</b>` : ""}</div>
               </div>
             </div>
             <div class="flex items-center justify-between gap-2">
@@ -2938,6 +3117,7 @@ function renderWatchlists(el, wl1m, wl2m) {
                 <button onclick="event.stopPropagation();moveWatchlist('${wlSubTab}','${w.ticker}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">${wlSubTab === 'wl1' ? '→ WL2' : '⬆️ WL1'}</button>
               </div>
             </div>
+            ${w.price > 0 && w.balObj ? `<div class="pt-0.5">${renderFitGraduationHtml(w.balObj, { compact: true })}</div>` : ""}
             ${w.price > 0 ? `<div class="flex items-center gap-2 text-[10px] text-slate-500"><span>52s ${fmtNum(w.low52,0)}</span><div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(w.p52*100)}%"></div></div><span>${fmtNum(w.high52,0)}</span><span>Achat ${fmtNum(w.buy,0)}</span></div>` : ""}
           </div>
         `;
@@ -5629,6 +5809,221 @@ function computePotentialScore(item, analytics, reg, cons) {
       { name: "Position canal Hiboo", meas: p1Txt, pts: Math.round(p1), max: 40 },
       { name: "Multiples & Compression", meas: p2Txt, pts: Math.round(p2), max: 30 },
       { name: "Marge séc. (Cons./FV)", meas: p3Txt, pts: Math.round(p3), max: 30 }
+    ]
+  };
+}
+
+
+function computeOmniScorecard(item, analytics, reg, cons, tech, nf, wf, redFlags) {
+  const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  const val = (analytics && analytics.valuation) || {};
+  const q = normalizeQuantForDisplay(item, analytics);
+
+  // --- BLOC 1 : QUALITÉ & MOAT (40% de la Conviction) ---
+  const baseQual = computeQualityScore(item, analytics, reg);
+  const roicAvg = avgValid(q.roic);
+  const spreadAvg = avgValid(q.roic_minus_wacc);
+  const fcfMAvg = avgValid(q.fcf_margin);
+
+  let moatEff = item.moat || "Auto";
+  let moatBonus = 0;
+  let moatLabel = "";
+  if (moatEff === "Large") {
+    moatBonus = 6; moatLabel = "Moat Large (+6)";
+  } else if (moatEff === "Étroit") {
+    moatBonus = 0; moatLabel = "Moat Étroit (0)";
+  } else if (moatEff === "Inexistant") {
+    moatBonus = -8; moatLabel = "Moat Inexistant (-8)";
+  } else {
+    // Inférence prudente depuis les fondamentaux durables (ROIC + spread + FCF)
+    if (roicAvg !== null && roicAvg >= 18 && (spreadAvg === null || spreadAvg >= 6) && (fcfMAvg === null || fcfMAvg >= 15)) {
+      moatEff = "Large"; moatBonus = 4; moatLabel = "Moat Large auto (+4)";
+    } else if (roicAvg !== null && roicAvg < 8 && (fcfMAvg === null || fcfMAvg < 8)) {
+      moatEff = "Inexistant"; moatBonus = -4; moatLabel = "Moat Faible auto (-4)";
+    } else {
+      moatEff = "Étroit"; moatBonus = 0; moatLabel = "Moat Étroit auto (0)";
+    }
+  }
+  const qualScore = Math.round(clampR(baseQual.score + moatBonus, 0, 100));
+
+  // --- BLOC 2 : VALO & ASYMÉTRIE R/R (35% de la Conviction) — 4 métriques OmniAnalyst ---
+  // 1) Downside borné : distance au support technique majeur (MT/LT), sinon -20%
+  let supportRef = null, supportLbl = "Plancher -20%";
+  const sum = tech && tech.summary ? tech.summary : null;
+  if (pNow > 0 && sum) {
+    const cands = [
+      (sum.mt && sum.mt.sup > 0 && sum.mt.sup < pNow * 0.96) ? { p: sum.mt.sup, lbl: "Support MT" } : null,
+      (sum.lt && sum.lt.sup > 0 && sum.lt.sup < pNow * 0.96) ? { p: sum.lt.sup, lbl: "Support LT" } : null
+    ].filter(Boolean);
+    if (cands.length) {
+      // Privilégie le support majeur le plus proche sous -4% (ou LT si MT trop proche)
+      cands.sort((a, b) => b.p - a.p);
+      supportRef = cands[0].p;
+      supportLbl = cands[0].lbl;
+    }
+  }
+  if (!supportRef && pNow > 0 && item.low52 > 0 && item.low52 < pNow * 0.94) {
+    supportRef = item.low52;
+    supportLbl = "Plus bas 52s";
+  }
+  const rawDownside = (pNow > 0 && supportRef && supportRef < pNow)
+    ? (pNow - supportRef) / pNow
+    : 0.20;
+  const downsidePct = clampR(rawDownside, 0.06, 0.45); // plancher 6% anti-division par ~0
+
+  // 2) Upside objectif : moyenne pondérée Consensus + Fair Value / Scénario Base 24m
+  const upCands = [];
+  if (cons && cons.upside_pct !== null && isFinite(cons.upside_pct)) upCands.push([cons.upside_pct, 0.55]);
+  const baseTarget = (item.scenarioBase > 0) ? Number(item.scenarioBase)
+    : (item.fv > 0 ? Number(item.fv) : (item.customConsensus && item.consensus > 0 ? Number(item.consensus) : null));
+  if (baseTarget && pNow > 0) upCands.push([(baseTarget - pNow) / pNow, 0.45]);
+  if (!upCands.length && reg && isFinite(reg.proj1yPct)) upCands.push([reg.proj1yPct, 1.0]);
+  let upsidePct = null;
+  if (upCands.length) {
+    const wSum = upCands.reduce((s, [, w]) => s + w, 0);
+    upsidePct = upCands.reduce((s, [v, w]) => s + v * w, 0) / wSum;
+  }
+
+  // 3) Ratio R/R = Upside / Downside (30 pts)
+  let rr = null, rrPts = 12;
+  if (upsidePct !== null && isFinite(upsidePct)) {
+    rr = upsidePct > 0 ? +(upsidePct / downsidePct).toFixed(2) : 0;
+    if (rr >= 4.0) rrPts = 30;
+    else if (rr >= 3.0) rrPts = 24 + (rr - 3.0) * 6;
+    else if (rr >= 2.0) rrPts = 17 + (rr - 2.0) * 7;
+    else if (rr >= 1.0) rrPts = 9 + (rr - 1.0) * 8;
+    else rrPts = clampR(rr * 9, 1, 9);
+  }
+
+  // 4) PEG Check (Forward P/E ÷ Croissance BPA) + Multiples relatifs vs Médiane 10A (25 pts)
+  const fwdPe = (val.forward_pe && val.forward_pe > 0) ? val.forward_pe : (cons && cons.per && cons.per[1] > 0 ? cons.per[1] : val.pe_current);
+  const gBpaArr = (cons && Array.isArray(cons.growth_pct)) ? cons.growth_pct.slice(1).filter(v => v !== null && isFinite(v)) : [];
+  const gBpa = gBpaArr.length ? (gBpaArr.reduce((a, b) => a + b, 0) / gBpaArr.length) : (q.key_metrics && q.key_metrics.eps_future != null ? q.key_metrics.eps_future : (q.key_metrics ? q.key_metrics.eps_5y : null));
+  let pegCheck = (fwdPe && fwdPe > 0 && gBpa && gBpa >= 3) ? +(fwdPe / gBpa).toFixed(2) : (val.peg_ratio && val.peg_ratio > 0 ? +Number(val.peg_ratio).toFixed(2) : null);
+  if (pegCheck !== null && (pegCheck <= 0.05 || pegCheck > 15)) pegCheck = null;
+
+  let pegPts = 8;
+  if (pegCheck !== null) {
+    if (pegCheck <= 0.8) pegPts = 15;
+    else if (pegCheck <= 1.0) pegPts = 13 + ((1.0 - pegCheck) / 0.2) * 2;
+    else if (pegCheck <= 1.5) pegPts = 9 + ((1.5 - pegCheck) / 0.5) * 4;
+    else if (pegCheck <= 2.5) pegPts = 3 + ((2.5 - pegCheck) / 1.0) * 6;
+    else pegPts = 1;
+  }
+  const cleanPfcf = resolveStandardPfcf(item, analytics);
+  const peCur = val.pe_current, peMed = val.pe_median_10y ?? val.pe_median;
+  const pfcfCur = cleanPfcf.pfcf, pfcfMed = val.pfcf_median_10y ?? val.pfcf_median;
+  let relDiff = null;
+  if (peCur && peMed && peMed > 0) relDiff = (peCur - peMed) / peMed;
+  else if (pfcfCur && pfcfMed && pfcfMed > 0) relDiff = (pfcfCur - pfcfMed) / pfcfMed;
+  const multPts = (relDiff !== null && isFinite(relDiff)) ? clampR(5.5 - (relDiff / 0.35) * 4.5, 1, 10) : 5;
+  const pegMultPts = pegPts + multPts;
+
+  // 5) Canal Hiboo Z-score (25 pts) + Marge de sécurité (20 pts)
+  let zPts = 13;
+  if (reg && isFinite(reg.zScore)) {
+    const zCl = clampR(reg.zScore, -1.8, 1.8);
+    zPts = 13 - (zCl / 1.8) * 12;
+  }
+  const mosPts = (upsidePct !== null && isFinite(upsidePct))
+    ? clampR(1 + ((upsidePct + 0.15) / 0.60) * 19, 1, 20)
+    : 10;
+
+  const valScore = Math.round(clampR(rrPts + pegMultPts + zPts + mosPts, 0, 100));
+
+  // --- BLOC 3 : TIMING, CATALYSEURS & ANTI-BIAIS MACRO (25% de la Conviction) ---
+  // 1) Stade Weinstein & Anti-FOMO (40 pts)
+  let wfPts = 24;
+  if (wf && wf.stage === 2) wfPts = wf.stageLabel.includes("Haussier") ? 38 : 31;
+  else if (wf && wf.stage === 1) wfPts = 33;
+  else if (wf && wf.stage === 3) wfPts = 17;
+  else if (wf && wf.stage === 4) wfPts = 13;
+  if (wf && wf.isFomo) wfPts = Math.max(4, wfPts - 14);
+
+  // 2) News Flow & Catalyseurs (35 pts)
+  const newsAvg = (nf && nf.counts && nf.counts.total > 0 && isFinite(nf.avgScore)) ? nf.avgScore : 0;
+  const newsPts = clampR(18 + (newsAvg / 6.0) * 16, 2, 35);
+
+  // 3) Règle Anti-Biais Macro (25 pts)
+  const p52 = pos52(item || {});
+  const isPullback = (reg && isFinite(reg.zScore) && reg.zScore <= -0.45) || p52 <= 0.35;
+  const hasMacroNews = !!(nf && nf.counts && nf.counts.macro > 0);
+  const severeBadNews = newsAvg <= -2.5;
+  let macroPts = 16;
+  let macroDiag = "Neutre / Tendance";
+  let macroTone = "text-slate-300";
+  if (isPullback && qualScore >= 68 && !severeBadNews) {
+    macroPts = hasMacroNews ? 25 : 23;
+    macroDiag = "Opportunité exogène (fondamentaux intacts)";
+    macroTone = "text-emerald-300";
+    // Réduit la pénalité S4 pure quand la correction est exogène sur une valeur haute qualité
+    if (wf && wf.stage === 4) wfPts = Math.min(26, wfPts + 8);
+  } else if (isPullback && (qualScore < 55 || severeBadNews)) {
+    macroPts = 6;
+    macroDiag = "Risque fondamental (correction justifiée)";
+    macroTone = "text-rose-300";
+  } else if (wf && wf.isFomo) {
+    macroPts = 10;
+    macroDiag = "Euphorie / Zone tendue";
+    macroTone = "text-amber-300";
+  }
+  const timingScore = Math.round(clampR(wfPts + newsPts + macroPts, 0, 100));
+
+  // --- VETO RED FLAGS FONDAMENTAUX & BOOST OMNI-ANALYST ---
+  const hardVetos = (redFlags || []).filter(f => !f.tag.includes("Éligible PEA") && !f.tag.includes("Weinstein S4"));
+  const vetoCount = hardVetos.length;
+  const vetoPenalty = Math.min(20, vetoCount * 5);
+  const omniBoost = ((moatEff === "Large" || qualScore >= 78) && pegCheck !== null && pegCheck < 1.0 && rr !== null && rr >= 3.5 && vetoCount === 0) ? 5 : 0;
+
+  // --- NOTE DE CONVICTION FINALE (/100) — 100% INTRINSÈQUE AU TITRE (FIT SÉPARÉ) ---
+  const rawConv = 0.40 * qualScore + 0.35 * valScore + 0.25 * timingScore;
+  const conviction = Math.round(clampR(rawConv - vetoPenalty + omniBoost, 0, 100));
+
+  let verdictPort = "⚪ CONSERVER";
+  let verdictWl = "⭐ WL1 SURVEILLANCE";
+  if (conviction >= 82 && qualScore >= 70 && vetoCount === 0 && !(wf && wf.isFomo)) {
+    verdictPort = "🟢 ACHAT FORT";
+    verdictWl = "🟢 ACHAT FORT";
+  } else if (conviction >= 68) {
+    verdictPort = "🟢 ACCUMULER";
+    verdictWl = "⭐ WL1 PRIORITAIRE";
+  } else if (conviction >= 54) {
+    verdictPort = "⚪ CONSERVER";
+    verdictWl = "⭐ WL1 SURVEILLANCE";
+  } else if (conviction >= 40) {
+    verdictPort = "🟠 ALLÉGER / PRISE PV";
+    verdictWl = "📦 WL2 SECONDAIRE";
+  } else {
+    verdictPort = "🔴 ARBITRER / SORTIR";
+    verdictWl = "❌ NON RECOMMANDÉ";
+  }
+
+  return {
+    conviction,
+    qualScore,
+    valScore,
+    timingScore,
+    moatEff,
+    moatBonus,
+    moatLabel,
+    downsidePct: +(downsidePct * 100).toFixed(1),
+    supportRef,
+    supportLbl,
+    upsidePct: upsidePct !== null ? +(upsidePct * 100).toFixed(1) : null,
+    rr,
+    pegCheck,
+    macroDiag,
+    macroTone,
+    vetoCount,
+    vetoPenalty,
+    omniBoost,
+    verdictPort,
+    verdictWl,
+    blocks: [
+      { name: "1. Qualité & Moat (40%)", score: qualScore, detail: `${moatLabel} • ROIC/Marges/Bilan` },
+      { name: "2. Valo & Asymétrie R/R (35%)", score: valScore, detail: `R/R ${rr !== null ? rr.toFixed(1).replace(".", ",") + ":1" : "N/A"} • PEG ${pegCheck !== null ? pegCheck.toFixed(2).replace(".", ",") : "N/A"}` },
+      { name: "3. Timing & Anti-Biais (25%)", score: timingScore, detail: macroDiag }
     ]
   };
 }
@@ -9323,6 +9718,7 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeFvFullscreen = false;
   activeShowQualityInfo = false;
   activeShowPotentialInfo = false;
+  activeShowOmniInfo = false;
   activeShowBalanceInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
@@ -11304,6 +11700,26 @@ function renderStockModal() {
             ${MACRO_ENGINES.map(m => `<option value="${m}" ${item.macroEngine===m?'selected':''}>${m}</option>`).join("")}
           </select>
         </div>
+        <div class="bg-slate-900/60 border border-sky-500/25 rounded-xl p-2.5 space-y-2">
+          <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">🎯 Repères OmniAnalyst (Moat, Scénarios 24m &amp; Surveillance)</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-[11px] text-slate-300">Taille du Moat</label>
+              <select id="edMoat" class="w-full p-2 mt-0.5">
+                ${["Auto", "Large", "Étroit", "Inexistant"].map(m => `<option value="${m === 'Auto' ? '' : m}" ${(item.moat || "") === (m === 'Auto' ? '' : m) ? 'selected' : ''}>${m === 'Auto' ? 'Auto (ROIC/Marges)' : m === 'Large' ? 'Large (+6 pts)' : m === 'Étroit' ? 'Étroit (0 pt)' : 'Inexistant (-8 pts)'}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-sky-300">👁️ Métrique critique 12m</label>
+              <input id="edWatch12m" value="${(item.watchMetric12m||"").replace(/"/g,"&quot;")}" placeholder="ex. Commandes HBM4, Marge opé. > 20%" class="w-full p-2 mt-0.5" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="text-[10.5px] text-rose-300">🐻 Bear 24m (${item.currency})</label><input id="edScenBear" type="number" step="0.01" value="${item.scenarioBear || ''}" placeholder="Optionnel" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10.5px] text-sky-300">🎯 Base 24m (${item.currency})</label><input id="edScenBase" type="number" step="0.01" value="${item.scenarioBase || ''}" placeholder="Optionnel" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10.5px] text-emerald-300">🐂 Bull 24m (${item.currency})</label><input id="edScenBull" type="number" step="0.01" value="${item.scenarioBull || ''}" placeholder="Optionnel" class="w-full p-1.5 mt-0.5" /></div>
+          </div>
+        </div>
         <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-2.5 space-y-2">
           <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">📋 Thèse structurée (Affichée sur la fiche)</div>
           <div><label class="text-[11px] text-emerald-300">🐂 Thèse Bull (Pourquoi détenir)</label><input id="edThesisBull" value="${(item.thesisBull||"").replace(/"/g,"&quot;")}" placeholder="ex. Monopole hybrid bonding HBM4, marges FCF > 35%" class="w-full p-2 mt-0.5" /></div>
@@ -11395,38 +11811,77 @@ function renderStockModal() {
         </div>
       </div>
       ${(() => {
-        const scM = item.price > 0 ? getUnifiedStockScores(item) : { qualScore: null, potScore: null, zScore: null };
-        const techM = item.price > 0 ? getTechChartData(item, analytics) : null;
-        const regM = (analytics.reg_series && Array.isArray(analytics.reg_series.dates) && analytics.reg_series.dates.length >= 10)
-          ? computeHibooRegression(analytics.reg_series, getDefaultRegStartDate(analytics.reg_series.dates, "5y"), { withDividends: true })
-          : { zScore: scM.zScore };
-        const nfM = getStockNewsFlow(item, analytics);
-        const wfM = item.price > 0 ? computeWeinsteinAndFomo(item, analytics, techM, regM) : null;
-        const flagsM = item.price > 0 ? computeStockRedFlags(item, analytics, wfM, nfM) : [];
+        const scM = item.price > 0 ? getUnifiedStockScores(item) : { conviction: null, qualScore: null, potScore: null, timingScore: null, zScore: null, omni: null, tech: null, nf: null, wf: null, redFlags: [] };
+        const techM = scM.tech;
+        const regM = scM.reg || { zScore: scM.zScore };
+        const nfM = scM.nf || getStockNewsFlow(item, analytics);
+        const wfM = scM.wf;
+        const flagsM = scM.redFlags || [];
+        const omniM = scM.omni;
         const pmM = computePortfolioMetrics();
         const balM = computeBalanceScore(item, pmM);
-        const balPillCls = balM.total >= 36
-          ? "bg-teal-500/20 text-teal-200 border-teal-400/40"
-          : balM.total >= 24
-          ? "bg-amber-500/20 text-amber-200 border-amber-400/35"
-          : "bg-rose-500/20 text-rose-200 border-rose-400/35";
+        const simFitM = simulatePostAddFit(item, pmM);
+        const fitPctM = Math.round((balM.total / 50) * 100);
+        const convCls = omniM
+          ? (omniM.conviction >= 75 ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/45" : omniM.conviction >= 58 ? "bg-sky-500/20 text-sky-200 border-sky-400/40" : omniM.conviction >= 44 ? "bg-amber-500/20 text-amber-200 border-amber-400/40" : "bg-rose-500/20 text-rose-200 border-rose-400/40")
+          : "bg-slate-800 text-slate-300 border-slate-700";
         let extra = "";
-        if (wfM || balM) {
+        if (omniM || wfM) {
           extra += `<div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/70">
+            ${omniM ? `<button type="button" onclick="activeShowOmniInfo=!activeShowOmniInfo;renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${convCls}">🎯 Conv. ${omniM.conviction}/100 ${activeShowOmniInfo ? "▲" : "▾"}</button>` : ""}
+            ${omniM && omniM.rr !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-sky-300 border-slate-700'}">R/R ${omniM.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
+            ${omniM && omniM.pegCheck !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.pegCheck < 1.0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-slate-200 border-slate-700'}">PEG ${omniM.pegCheck.toFixed(2).replace(".", ",")}</span>` : ""}
             ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
-            ${scorePill("Pot.", scM.potScore, getScoreDelta(item.ticker, "pot"))}
-            <button type="button" onclick="activeShowBalanceInfo=!activeShowBalanceInfo;renderStockModal()" class="text-[10px] font-bold px-2 py-0.5 rounded border transition ${balPillCls}">⚖️ Éq. ${balM.total}/50 ${activeShowBalanceInfo ? "▲" : "▾"}</button>
+            ${scorePill("Valo", scM.potScore, getScoreDelta(item.ticker, "pot"))}
             ${wfM && wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
             ${wfM && wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
           </div>`;
         }
-        if (activeShowBalanceInfo && balM) {
-          extra += `<div class="bg-slate-950/85 border border-teal-500/35 rounded-xl p-2.5 space-y-1.5 text-xs">
+        if (activeShowOmniInfo && omniM) {
+          extra += `<div class="bg-slate-950/90 border border-sky-500/35 rounded-xl p-2.5 space-y-2 text-xs">
             <div class="flex items-center justify-between gap-2">
-              <div class="font-bold text-teal-300">⚖️ Détail Équilibre Portefeuille — ${balM.total}/50 <span class="text-[10px] font-semibold text-slate-400">(${balM.label})</span></div>
-              <button type="button" onclick="activeShowBalanceInfo=false;renderStockModal()" class="text-[11px] text-slate-400 px-1">✕</button>
+              <div class="font-extrabold text-white">🎯 Scorecard Omni-100 : <span class="text-emerald-300">${omniM.conviction}/100</span> <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-1 ${statusPillClass(source==='portfolio'?omniM.verdictPort:omniM.verdictWl)}">${source==='portfolio'?omniM.verdictPort:omniM.verdictWl}</span></div>
+              <button type="button" onclick="activeShowOmniInfo=false;renderStockModal()" class="text-[11px] text-slate-400 px-1">✕</button>
             </div>
-            ${renderBalanceBreakdownHtml(balM)}
+            <div class="space-y-1.5 text-[10.5px]">
+              ${omniM.blocks.map(b => {
+                const bc = b.score >= 72 ? "bg-emerald-400" : b.score >= 52 ? "bg-sky-400" : b.score >= 38 ? "bg-amber-400" : "bg-rose-400";
+                const tc = b.score >= 72 ? "text-emerald-300" : b.score >= 52 ? "text-sky-300" : b.score >= 38 ? "text-amber-300" : "text-rose-300";
+                return `<div class="space-y-0.5">
+                  <div class="flex justify-between"><span class="font-semibold text-slate-200">${b.name}</span><span class="font-extrabold ${tc}">${b.score}/100</span></div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${bc} h-full rounded-full" style="width:${b.score}%"></div></div>
+                  <div class="text-[9.5px] text-slate-400">${b.detail}</div>
+                </div>`;
+              }).join("")}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 border-t border-slate-800 text-center text-[10px]">
+              <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Downside (${omniM.supportLbl})</div><div class="font-extrabold text-rose-300">-${omniM.downsidePct.toFixed(1).replace(".", ",")}%</div></div>
+              <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Upside cible</div><div class="font-extrabold text-emerald-300">${omniM.upsidePct !== null ? (omniM.upsidePct > 0 ? "+" : "") + omniM.upsidePct.toFixed(1).replace(".", ",") + "%" : "—"}</div></div>
+              <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">Ratio R/R</div><div class="font-extrabold ${omniM.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${omniM.rr !== null ? omniM.rr.toFixed(2).replace(".", ",") + ":1" : "—"}</div></div>
+              <div class="bg-slate-900/90 rounded-lg p-1.5"><div class="text-slate-400">PEG Check</div><div class="font-extrabold ${omniM.pegCheck !== null && omniM.pegCheck < 1 ? 'text-emerald-300' : 'text-slate-200'}">${omniM.pegCheck !== null ? omniM.pegCheck.toFixed(2).replace(".", ",") : "—"}</div></div>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-slate-800/80 flex-wrap">
+              <span>Anti-biais macro : <b class="${omniM.macroTone}">${omniM.macroDiag}</b></span>
+              <span>${omniM.vetoPenalty > 0 ? `<b class="text-rose-300">Veto -${omniM.vetoPenalty} pts</b>` : `<b class="text-emerald-300">0 Veto</b>`}${omniM.omniBoost > 0 ? ` • <b class="text-emerald-300">Boost Omni +${omniM.omniBoost}</b>` : ""}</span>
+            </div>
+            ${(item.scenarioBear || item.scenarioBase || item.scenarioBull) ? `
+              <div class="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-800 text-center text-[10px]">
+                <div class="bg-rose-950/35 rounded-lg p-1.5 border border-rose-500/25"><div class="text-rose-300">🐻 Bear 24m</div><div class="font-extrabold text-white">${item.scenarioBear ? fmtNum(item.scenarioBear) + " " + item.currency : "—"}</div></div>
+                <div class="bg-sky-950/35 rounded-lg p-1.5 border border-sky-500/25"><div class="text-sky-300">🎯 Base 24m</div><div class="font-extrabold text-white">${item.scenarioBase ? fmtNum(item.scenarioBase) + " " + item.currency : "—"}</div></div>
+                <div class="bg-emerald-950/35 rounded-lg p-1.5 border border-emerald-500/25"><div class="text-emerald-300">🐂 Bull 24m</div><div class="font-extrabold text-white">${item.scenarioBull ? fmtNum(item.scenarioBull) + " " + item.currency : "—"}</div></div>
+              </div>
+            ` : ""}
+          </div>`;
+        }
+        if (item.watchMetric12m) {
+          extra += `<div class="bg-sky-950/35 border border-sky-500/35 rounded-xl px-2.5 py-1.5 text-[10.5px] text-sky-200"><span class="font-bold text-sky-300">👁️ Métrique critique 12m :</span> ${item.watchMetric12m}</div>`;
+        }
+        // BLOC FIT PORTEFEUILLE — STRICTEMENT À PART SOUS FORME DE GRADUATION
+        if (balM) {
+          extra += `<div onclick="activeShowBalanceInfo=!activeShowBalanceInfo;renderStockModal()" class="bg-slate-950/75 border border-teal-500/30 rounded-xl p-2.5 space-y-1.5 cursor-pointer">
+            ${renderFitGraduationHtml(balM, { sim: simFitM })}
+            <div class="text-[9.5px] text-slate-400 text-right">${activeShowBalanceInfo ? "▲ Masquer le détail des 5 piliers" : "▾ Cliquer pour voir les 5 piliers d'équilibre"}</div>
+            ${activeShowBalanceInfo ? renderBalanceBreakdownHtml(balM) : ""}
           </div>`;
         }
         if (flagsM.length) {
@@ -12831,6 +13286,16 @@ function saveStockEdits(e) {
   if (tbEl) item.thesisBull = tbEl.value.trim();
   if (trEl) item.thesisBear = trEl.value.trim();
   if (teEl) item.thesisExit = teEl.value.trim();
+  const mtEl = document.getElementById("edMoat");
+  if (mtEl) item.moat = mtEl.value || "";
+  const w12El = document.getElementById("edWatch12m");
+  if (w12El) item.watchMetric12m = w12El.value.trim();
+  const sbEl = document.getElementById("edScenBear");
+  const smEl = document.getElementById("edScenBase");
+  const suEl = document.getElementById("edScenBull");
+  if (sbEl) item.scenarioBear = parseFloat(sbEl.value) || null;
+  if (smEl) item.scenarioBase = parseFloat(smEl.value) || null;
+  if (suEl) item.scenarioBull = parseFloat(suEl.value) || null;
   item.notes = document.getElementById("edNotes").value;
   saveLocalState();
   closeStockModal();
@@ -13048,6 +13513,42 @@ function closeSwitchModal() {
   activeSwitchConfirmExec = false;
 }
 
+function pickBestSwitchSuggestion() {
+  const pm = computePortfolioMetrics();
+  if (!pm.rows.length) return;
+  const sellCands = [...pm.rows].sort((a, b) => {
+    const pA = a.status === "🔴 VENDRE" ? 0 : a.status === "🔄 ARBITRER" ? 1 : a.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3;
+    const pB = b.status === "🔴 VENDRE" ? 0 : b.status === "🔄 ARBITRER" ? 1 : b.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3;
+    return pA - pB || (a.conviction ?? 50) - (b.conviction ?? 50);
+  });
+  const bestSell = sellCands[0];
+  if (!bestSell) return;
+  const isSellPea = bestSell.env === "PEA";
+  const wl1m = computeWlMetrics(state.wl1, pm).filter(w => w.price > 0).map(w => ({ ...w, _src: "wl1" }));
+  const portRenf = pm.rows.filter(r => r.ticker !== bestSell.ticker && r.price > 0).map(r => ({ ...r, _src: "portfolio", fitPct: Math.round((computeBalanceScore(r, pm).total / 50) * 100) }));
+  const pool = [...wl1m, ...portRenf].filter(c => {
+    // Respecte la règle fiscale PEA : vente PEA -> cible éligible PEA
+    if (isSellPea && !isPeaEligible(c)) return false;
+    if (c.weinstein && c.weinstein.isFomo) return false;
+    return true;
+  });
+  const ranked = (pool.length ? pool : [...wl1m, ...portRenf]).sort((a, b) => {
+    const sA = (a.conviction ?? 0) * 0.78 + (a.fitPct ?? 50) * 0.22;
+    const sB = (b.conviction ?? 0) * 0.78 + (b.fitPct ?? 50) * 0.22;
+    return sB - sA;
+  });
+  if (!ranked.length) return showToast("Aucune cible compatible trouvée", true);
+  activeSwitch = {
+    sellTicker: bestSell.ticker,
+    sellPct: 100,
+    buySource: ranked[0]._src,
+    buyTicker: ranked[0].ticker
+  };
+  activeSwitchConfirmExec = false;
+  renderSwitchModal();
+  showToast(`⚡ Suggestion : ${bestSell.name} → ${ranked[0].name}`);
+}
+
 function setSwitchTarget(combinedVal) {
   if (!activeSwitch || !combinedVal) return;
   const sep = combinedVal.indexOf("|");
@@ -13178,10 +13679,14 @@ function renderSwitchModal() {
   const pmAfter = computePortfolioMetrics(simPort);
 
   const buyUpside = buyItem._src === "portfolio" ? buyItem.upside : buyItem.potFv;
+  const sellConv = sellRow.conviction ?? 50;
+  const buyConv = buyItem.conviction ?? 50;
+  const dConv = Math.round(buyConv - sellConv);
   const dQual = Math.round((buyItem.scoreQual ?? 60) - (sellRow.scoreQual ?? 60));
   const dPot = Math.round((buyItem.scorePot ?? 50) - (sellRow.scorePot ?? 50));
   const dUps = buyUpside - sellRow.upside;
   const dPortScore = pmAfter.portScore - pm.portScore;
+  const buyBal = computeBalanceScore(buyItem, pm);
   const sameMacro = sellRow.macroEngine === buyItem.macroEngine;
   const buyEngAfterW = pmAfter.totalVal > 0 ? ((pmAfter.byMacro && pmAfter.byMacro[buyItem.macroEngine]) || 0) / pmAfter.totalVal : 0;
   const buyFomo = !!(buyItem.weinstein && buyItem.weinstein.isFomo);
@@ -13194,17 +13699,17 @@ function renderSwitchModal() {
     verdictCls = "bg-amber-500/20 border-amber-400/40 text-amber-200";
     verdictTitle = "⚠️ Cible en zone FOMO / ATH";
     verdictSub = "L'arbitrage peut attendre un repli : placez des ordres limites échelonnés plutôt qu'un achat au marché.";
-  } else if (dQual < -12 || (dQual + dPot) < -10) {
+  } else if (dConv < -8 || dQual < -12) {
     verdictCls = "bg-rose-500/20 border-rose-400/40 text-rose-200";
-    verdictTitle = "🚫 Déconseillé (Dégradation Qualité/Potentiel)";
-    verdictSub = "Vous échangez un actif mieux noté contre une cible moins convaincante.";
+    verdictTitle = "🚫 Déconseillé (Dégradation Conviction / Qualité)";
+    verdictSub = `Vous perdez en Conviction (${dConv} pts) : gardez la ligne ou cherchez une cible > ${sellConv}/100.`;
   } else if (buyEngAfterW > 0.35 && sameMacro) {
     verdictCls = "bg-amber-500/20 border-amber-400/40 text-amber-200";
     verdictTitle = "⚠️ Rotation interne même Moteur Macro";
-    verdictSub = `Même moteur (${buyItem.macroEngine}, ${fmtPct(buyEngAfterW, false)} > 35%) : améliore la ligne mais ne diversifie pas.`;
-  } else if (dQual >= 8 && dPot >= 8) {
+    verdictSub = `Même moteur (${buyItem.macroEngine}, ${fmtPct(buyEngAfterW, false)} > 35%) : améliore la ligne (+${dConv} pts Conv.) mais ne diversifie pas.`;
+  } else if (dConv >= 12 && dQual >= 5) {
     verdictTitle = "🚀 Excellent arbitrage asymétrique";
-    verdictSub = `Gain simultané en Qualité (+${dQual} pts) et en Potentiel (+${dPot} pts).`;
+    verdictSub = `Gain net de Conviction (+${dConv} pts) et de Qualité (+${dQual} pts).`;
   }
 
   const fmtDeltaInt = v => `<span class="font-extrabold ${v > 0 ? 'text-emerald-300' : v < 0 ? 'text-rose-300' : 'text-slate-400'}">${v > 0 ? '+' : ''}${v} pts</span>`;
@@ -13217,16 +13722,19 @@ function renderSwitchModal() {
   const grpHtml = (grpName, srcKey) => {
     const items = allBuyPool.filter(x => x._src === srcKey);
     if (!items.length) return "";
-    return `<optgroup label="${grpName}">${items.map(x => `<option value="${x._src}|${x.ticker}" ${x._src===activeSwitch.buySource && x.ticker===activeSwitch.buyTicker ? 'selected' : ''}>${x.name} (Qual. ${x.scoreQual ?? '-'} • Pot. ${x.scorePot ?? '-'})</option>`).join("")}</optgroup>`;
+    return `<optgroup label="${grpName}">${items.map(x => `<option value="${x._src}|${x.ticker}" ${x._src===activeSwitch.buySource && x.ticker===activeSwitch.buyTicker ? 'selected' : ''}>${x.name} (Conv. ${x.conviction ?? '-'} • R/R ${x.rr != null ? x.rr.toFixed(1) + ':1' : '-'})</option>`).join("")}</optgroup>`;
   };
 
   container.innerHTML = `
     <div class="flex items-center justify-between gap-2">
       <div>
         <h2 class="text-base md:text-lg font-extrabold text-white">🔀 Simulateur d'Arbitrage 1-vs-1</h2>
-        <p class="text-[11px] text-slate-400">Impact fiscal PEA/CTO, delta Qualité/Potentiel, Note Portefeuille &amp; Moteurs Macro</p>
+        <p class="text-[11px] text-slate-400">Delta Conviction Omni-100, Ratio R/R, fiscalité PEA/CTO &amp; Graduation Fit</p>
       </div>
-      <button onclick="closeSwitchModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400">✕</button>
+      <div class="flex items-center gap-1.5">
+        <button type="button" onclick="pickBestSwitchSuggestion()" class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-bold">⚡ Suggérer</button>
+        <button onclick="closeSwitchModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400">✕</button>
+      </div>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
@@ -13286,18 +13794,21 @@ function renderSwitchModal() {
       </div>
     </div>
 
-    <!-- DELTA QUALITÉ / POTENTIEL / PORTEFEUILLE -->
-    <div class="glass-card p-3 text-xs space-y-2">
+    <!-- DELTA CONVICTION / QUALITÉ / R-R / PORTEFEUILLE + GRADUATION FIT -->
+    <div class="glass-card p-3 text-xs space-y-2.5">
       <div class="font-bold text-white">Bilan Comparatif Avant / Après Switch</div>
-      <div class="grid grid-cols-4 gap-2 text-center">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+        <div class="bg-slate-900/70 rounded-xl p-2 border border-sky-500/25"><div class="text-[10px] text-sky-300 font-bold">Δ Conviction</div><div class="mt-0.5">${fmtDeltaInt(dConv)}</div><div class="text-[9.5px] text-slate-400">${sellConv} → ${buyConv}/100</div></div>
         <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Qualité</div><div class="mt-0.5">${fmtDeltaInt(dQual)}</div><div class="text-[9.5px] text-slate-500">${sellRow.scoreQual} → ${buyItem.scoreQual ?? '-'}</div></div>
-        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Potentiel</div><div class="mt-0.5">${fmtDeltaInt(dPot)}</div><div class="text-[9.5px] text-slate-500">${sellRow.scorePot} → ${buyItem.scorePot ?? '-'}</div></div>
-        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Upside</div><div class="mt-0.5 font-extrabold ${dUps >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtPct(dUps)}</div><div class="text-[9.5px] text-slate-500">${fmtPct(sellRow.upside)} → ${fmtPct(buyUpside)}</div></div>
+        <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Ratio R/R</div><div class="mt-0.5 font-extrabold text-sky-300">${buyItem.rr != null ? buyItem.rr.toFixed(1).replace(".", ",") + ':1' : '—'}</div><div class="text-[9.5px] text-slate-500">vs ${sellRow.rr != null ? sellRow.rr.toFixed(1).replace(".", ",") + ':1' : '—'}</div></div>
         <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Note Portef.</div><div class="mt-0.5">${fmtDeltaInt(dPortScore)}</div><div class="text-[9.5px] text-slate-500">${pm.portScore} → ${pmAfter.portScore}/100</div></div>
       </div>
-      <div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/80 text-slate-300">
-        <span>Poids <b>${buyItem.macroEngine}</b> après switch :</span>
-        <span class="font-extrabold ${buyEngAfterW > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(buyEngAfterW, false)} ${buyEngAfterW > 0.35 ? '⚠️ (>35%)' : '✅'}</span>
+      <div class="pt-1 border-t border-slate-800/80 space-y-1.5">
+        ${renderFitGraduationHtml(buyBal)}
+        <div class="flex items-center justify-between text-[10.5px] text-slate-300">
+          <span>Poids <b>${buyItem.macroEngine}</b> après switch :</span>
+          <span class="font-extrabold ${buyEngAfterW > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(buyEngAfterW, false)} ${buyEngAfterW > 0.35 ? '⚠️ (>35%)' : '✅'}</span>
+        </div>
       </div>
     </div>
 
