@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.13 — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v4.16 (Standard FCF OCF-CapEx anti-LFCF) — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -867,6 +867,158 @@ def _pick_first_valid(*vals):
     return None
 
 
+
+def compute_standard_fcf_ttm(tk, info, cf_annual=None, merged_annual=None, ysym=""):
+    """
+    Calcule le Free Cash Flow Standard TTM = Operating Cash Flow - |CapEx|
+    afin d'éviter les distorsions extrêmes de Yahoo info['freeCashflow'] (qui renvoie
+    un Levered Free Cash Flow incluant BFR/dette/M&A — ex. 142 M€ au lieu de 1 434 M€ sur Prysmian).
+
+    Hiérarchie multi-niveaux :
+      1. tk.ttm_cashflow (OCF - |CapEx| ou ligne Free Cash Flow standard)
+      2. tk.quarterly_cashflow (somme des 4 derniers trimestres ou 2 derniers semestres)
+      3. OCF TTM (info['operatingCashflow']) - |CapEx| du dernier exercice annuel
+      4. Dernier exercice annuel audité (OCF - |CapEx| dans cf_annual / merged_annual)
+      5. info['freeCashflow'] uniquement en tout dernier recours (et contrôlé)
+    Retourne (fcf_val, method_label).
+    """
+    info = info or {}
+
+    # Références annuelles auditées (Standard FCF, OCF, CapEx du dernier FY connu)
+    last_fy_fcf, last_fy_ocf, last_fy_capex = None, None, None
+    if isinstance(merged_annual, dict) and merged_annual:
+        for yr in sorted([y for y in merged_annual.keys() if str(y).isdigit()], reverse=True):
+            rec = merged_annual[yr] or {}
+            ocf_y = safe_float(rec.get("ocf"))
+            cap_y = safe_float(rec.get("capex"))
+            fcf_y = safe_float(rec.get("fcf"))
+            if ocf_y is not None and cap_y is not None:
+                fcf_std_y = ocf_y - abs(cap_y)
+            else:
+                fcf_std_y = fcf_y
+            if fcf_std_y is not None or ocf_y is not None:
+                last_fy_fcf = fcf_std_y
+                last_fy_ocf = ocf_y
+                last_fy_capex = abs(cap_y) if cap_y is not None else None
+                break
+
+    if last_fy_fcf is None and cf_annual is not None and not getattr(cf_annual, "empty", True):
+        try:
+            r_ocf = find_row(cf_annual, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
+            r_cap = find_row(cf_annual, ["Capital Expenditure", "Purchase Of PPE"])
+            r_fcf = find_row(cf_annual, ["Free Cash Flow"])
+            for col in sorted(list(cf_annual.columns), reverse=True):
+                ocf_y = safe_float(r_ocf.get(col)) if (r_ocf is not None and col in r_ocf.index) else None
+                cap_y = safe_float(r_cap.get(col)) if (r_cap is not None and col in r_cap.index) else None
+                fcf_y = safe_float(r_fcf.get(col)) if (r_fcf is not None and col in r_fcf.index) else None
+                if ocf_y is not None and cap_y is not None:
+                    last_fy_fcf = ocf_y - abs(cap_y)
+                    last_fy_ocf = ocf_y
+                    last_fy_capex = abs(cap_y)
+                    break
+                elif fcf_y is not None:
+                    last_fy_fcf = fcf_y
+                    last_fy_ocf = ocf_y
+                    last_fy_capex = abs(cap_y) if cap_y is not None else None
+                    break
+        except Exception:
+            pass
+
+    ocf_ttm_info = safe_float(info.get("operatingCashflow"))
+
+    def _is_aberrant_drop(cand_fcf):
+        """Rejette une chute artificielle du FCF (<30% du dernier FY) quand l'OCF TTM reste sain."""
+        if cand_fcf is None or last_fy_fcf is None or last_fy_fcf <= 0:
+            return False
+        if cand_fcf < 0.30 * last_fy_fcf:
+            if ocf_ttm_info is not None and last_fy_ocf and last_fy_ocf > 0:
+                if ocf_ttm_info >= 0.72 * last_fy_ocf:
+                    return True
+        return False
+
+    # 1. Yahoo Finance ttm_cashflow (standard OCF - |CapEx|)
+    if tk is not None:
+        try:
+            tcf = getattr(tk, "ttm_cashflow", None)
+            if tcf is not None and not tcf.empty:
+                r_ocf = find_row(tcf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
+                r_cap = find_row(tcf, ["Capital Expenditure", "Purchase Of PPE"])
+                r_fcf = find_row(tcf, ["Free Cash Flow"])
+                col0 = tcf.columns[0]
+                ocf_t = safe_float(r_ocf.get(col0)) if (r_ocf is not None and col0 in r_ocf.index) else None
+                cap_t = safe_float(r_cap.get(col0)) if (r_cap is not None and col0 in r_cap.index) else None
+                fcf_t = safe_float(r_fcf.get(col0)) if (r_fcf is not None and col0 in r_fcf.index) else None
+                cand = (ocf_t - abs(cap_t)) if (ocf_t is not None and cap_t is not None) else fcf_t
+                if cand is not None and not _is_aberrant_drop(cand):
+                    return cand, "Standard FCF TTM (OCF−CapEx)"
+        except Exception:
+            pass
+
+    # 2. Yahoo Finance quarterly_cashflow (somme 4 trimestres ou 2 semestres récents)
+    if tk is not None:
+        try:
+            qcf = tk.quarterly_cashflow
+            if qcf is not None and not qcf.empty:
+                r_ocf = find_row(qcf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
+                r_cap = find_row(qcf, ["Capital Expenditure", "Purchase Of PPE"])
+                r_fcf = find_row(qcf, ["Free Cash Flow"])
+                pts = []
+                for col in sorted(list(qcf.columns)):
+                    if not hasattr(col, "year"):
+                        continue
+                    ocf_q = safe_float(r_ocf.get(col)) if (r_ocf is not None and col in r_ocf.index) else None
+                    cap_q = safe_float(r_cap.get(col)) if (r_cap is not None and col in r_cap.index) else None
+                    fcf_q = safe_float(r_fcf.get(col)) if (r_fcf is not None and col in r_fcf.index) else None
+                    val_q = (ocf_q - abs(cap_q)) if (ocf_q is not None and cap_q is not None) else fcf_q
+                    if val_q is not None:
+                        pts.append((pd.Timestamp(col), float(val_q)))
+                if len(pts) >= 2:
+                    latest_dt = pts[-1][0]
+                    recent = [p for p in pts if (latest_dt - p[0]).days <= 500]
+                    if len(recent) >= 2:
+                        gaps = [(recent[i][0] - recent[i - 1][0]).days for i in range(1, len(recent))]
+                        med_gap = float(np.median(gaps)) if gaps else 90.0
+                        cand_q, lbl_q = None, None
+                        if 55 <= med_gap <= 125 and len(recent) >= 4:
+                            last4 = recent[-4:]
+                            if (last4[-1][0] - last4[0][0]).days <= 395:
+                                cand_q = sum(v for _, v in last4)
+                                lbl_q = "Standard FCF LTM (4T)"
+                        elif 140 <= med_gap <= 225 and len(recent) >= 2:
+                            last2 = recent[-2:]
+                            if (last2[-1][0] - last2[0][0]).days <= 240:
+                                cand_q = sum(v for _, v in last2)
+                                lbl_q = "Standard FCF LTM (2S)"
+                        # Garde-fou contre les colonnes cumulatives YTD
+                        if cand_q is not None:
+                            ytd_distorted = (
+                                last_fy_fcf is not None and last_fy_fcf > 0
+                                and cand_q > 2.6 * last_fy_fcf
+                                and (ocf_ttm_info is None or not last_fy_ocf or ocf_ttm_info < 2.1 * last_fy_ocf)
+                            )
+                            if not ytd_distorted and not _is_aberrant_drop(cand_q):
+                                return cand_q, lbl_q
+        except Exception:
+            pass
+
+    # 3. OCF TTM standard - |CapEx| du dernier exercice (fiable même sans trimestriel complet)
+    if ocf_ttm_info is not None and last_fy_capex is not None:
+        est_fcf = ocf_ttm_info - abs(last_fy_capex)
+        if est_fcf > 0 and not _is_aberrant_drop(est_fcf):
+            if last_fy_ocf is None or last_fy_ocf <= 0 or (0.35 <= (ocf_ttm_info / last_fy_ocf) <= 2.8):
+                return est_fcf, "Standard FCF (OCF TTM − CapEx FY)"
+
+    # 4. Dernier exercice annuel audité (OCF - |CapEx|)
+    if last_fy_fcf is not None:
+        return last_fy_fcf, "Standard FCF (Dernier FY)"
+
+    # 5. Ultime recours : info['freeCashflow'] (uniquement si aucune donnée Cash Flow standard disponible)
+    lfcf = safe_float(info.get("freeCashflow"))
+    if lfcf is not None:
+        return lfcf, "Yahoo LFCF (repli)"
+    return None, None
+
+
 def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
     """Extrait l'historique PER / P-FCF, buybacks, données Prix Juste et les agrégats annuels bruts (yfinance)."""
     val_years, pe_vals, pfcf_vals = [], [], []
@@ -1131,7 +1283,7 @@ def compute_valuation_and_buybacks(tk, hist_close, info, is_pence):
         pe_cur = round(pe_cur, 1)
 
     mcap = safe_float(info.get("marketCap"))
-    fcf_ttm = safe_float(info.get("freeCashflow"))
+    fcf_ttm, fcf_method = compute_standard_fcf_ttm(tk, info, cf_annual=cf, merged_annual=yf_annual_records)
     pfcf_cur = None
     if mcap and fcf_ttm and fcf_ttm > 0:
         ratio = mcap / fcf_ttm
@@ -3305,8 +3457,8 @@ def build_deep_valuation_payload(
     if ev_eb_cur is not None and not (0 < ev_eb_cur < 150):
         ev_eb_cur = None
 
-    # FCF & OCF TTM par action (ajustés devise)
-    fcf_ttm_raw = safe_float(info.get("freeCashflow"))
+    # FCF Standard TTM (OCF - |CapEx|, anti-distorsion Levered FCF Yahoo/SeekingAlpha) & OCF TTM par action
+    fcf_ttm_raw, fcf_ttm_method = compute_standard_fcf_ttm(tk, info, merged_annual=merged, ysym=ysym)
     ocf_ttm_raw = safe_float(info.get("operatingCashflow"))
     rev_ttm_raw = safe_float(info.get("totalRevenue"))
     bvps_info = safe_float(info.get("bookValue"))
@@ -3619,6 +3771,9 @@ def build_deep_valuation_payload(
         val["pe"] = ann_pe
         val["pfcf"] = ann_pfcf
 
+    if isinstance(fair_value_data, dict) and fcf_ps_ttm is not None and np.isfinite(fcf_ps_ttm) and fcf_ps_ttm > 0:
+        fair_value_data["fcf_ps_ttm"] = round(float(fcf_ps_ttm), 2)
+        fair_value_data["fcf_method"] = fcf_ttm_method or "Standard FCF (OCF−CapEx)"
     val.update({
         "annual": {
             "years": ann_years,
@@ -3638,6 +3793,7 @@ def build_deep_valuation_payload(
         "forward_pe_median_10y": fwd_pe_med10,
         "peg_ratio": round(peg_ratio, 2) if peg_ratio is not None else None,
         "pfcf_current": round(pfcf_cur, 2) if pfcf_cur is not None else val.get("pfcf_current"),
+        "pfcf_method": fcf_ttm_method or "Standard FCF (OCF−CapEx)",
         "pfcf_median": round(pfcf_med10, 1) if pfcf_med10 is not None else val.get("pfcf_median"),
         "pfcf_median_10y": pfcf_med10,
         "pfcf_high": pfcf_hi,
