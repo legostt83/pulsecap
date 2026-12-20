@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v4.17 — Outil Boursier, Arbitrage & Cap 100k€</title>
+  <title>PulseCap v5.0 — OmniAnalyst 3.0, Arbitrage & Cap 100k€</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -373,7 +373,7 @@
       display: none !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid {
-      grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
+      grid-template-columns: repeat(9, minmax(0, 1fr)) !important;
       padding: 2px !important;
     }
     html.mobile-landscape-mode .modal-tabs-grid button {
@@ -907,7 +907,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v4.17</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.0</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -985,6 +985,31 @@
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-bold text-white">⚙️ Paramètres & Synchro Auto</h2>
       <button onclick="closeSettingsModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400">✕</button>
+    </div>
+
+    <div class="glass-card p-3.5 text-xs space-y-2.5 border border-sky-500/30">
+      <div class="flex items-center justify-between gap-2">
+        <div class="font-bold text-sky-300">0. Modèle de notation actif (Coexistence)</div>
+        <span id="cfgModelBadge" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/40">OmniAnalyst 3.0</span>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-900 border border-slate-800 font-bold">
+        <button id="btnModelOmni3" type="button" onclick="setScoringModel('omni3')" class="py-1.5 rounded-lg text-[11px] transition">🎯 OmniAnalyst 3.0</button>
+        <button id="btnModelV417" type="button" onclick="setScoringModel('v417')" class="py-1.5 rounded-lg text-[11px] transition">⚡ Legacy v4.17</button>
+      </div>
+      <div class="pt-1 border-t border-slate-800/80 space-y-1.5">
+        <div class="flex items-center justify-between text-[10.5px]">
+          <span class="text-slate-300 font-semibold">Pondérations des 5 piliers (Somme = 100)</span>
+          <button type="button" onclick="resetOmniWeights()" class="text-[10px] text-sky-300 underline">Réinitialiser (30/25/20/15/10)</button>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5 text-center text-[10px]">
+          <div><label class="text-slate-400 block">Prix</label><input id="cfgW_A" type="number" min="5" max="60" class="w-full p-1 text-center font-bold mt-0.5" /></div>
+          <div><label class="text-slate-400 block">Qual.</label><input id="cfgW_B" type="number" min="5" max="60" class="w-full p-1 text-center font-bold mt-0.5" /></div>
+          <div><label class="text-slate-400 block">Pot.</label><input id="cfgW_C" type="number" min="5" max="50" class="w-full p-1 text-center font-bold mt-0.5" /></div>
+          <div><label class="text-slate-400 block">Moat</label><input id="cfgW_D" type="number" min="5" max="40" class="w-full p-1 text-center font-bold mt-0.5" /></div>
+          <div><label class="text-slate-400 block">Risq.</label><input id="cfgW_E" type="number" min="5" max="35" class="w-full p-1 text-center font-bold mt-0.5" /></div>
+        </div>
+        <button type="button" onclick="saveOmniWeights()" class="px-3 py-1 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35 font-bold text-[10.5px]">💾 Appliquer pondérations</button>
+      </div>
     </div>
 
     <div class="glass-card p-3.5 text-xs space-y-2">
@@ -1247,6 +1272,10 @@ let state = {
   monthlyDca: 500,
   procheMargin: 0.05,
   autoPortStatus: true,
+  scoringModel: "omni3", // "omni3" (OmniAnalyst 3.0) | "v417" (Legacy Omni-100)
+  omniWeights: { A: 30, B: 25, C: 20, D: 15, E: 10 },
+  omniQualitative: {},
+  omniSnapshots: {},
   scoreHistory: { lastLabel: "", prev: {}, curr: {} },
   apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "" }
 };
@@ -1299,6 +1328,10 @@ let activeRegSyncPeriod = false;
 let activeShowQualityInfo = false;
 let activeShowPotentialInfo = false;
 let activeShowOmniInfo = false;
+let activeOmniSubTab = "scorecard"; // "scorecard" | "scenarios" | "timing" | "peers" | "import"
+let activeOmniCritId = null;
+let remoteOmniQual = {};
+let remoteScoreHistory = {};
 let activeShowBalanceInfo = false;
 let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
@@ -1381,6 +1414,12 @@ function loadLocalState() {
           customTickers: parsed.customTickers || {},
           fvSims: parsed.fvSims || {},
           regStarts: parsed.regStarts || {},
+          scoringModel: parsed.scoringModel === "v417" ? "v417" : "omni3",
+          omniWeights: parsed.omniWeights && typeof parsed.omniWeights === "object"
+            ? { A: 30, B: 25, C: 20, D: 15, E: 10, ...parsed.omniWeights }
+            : { A: 30, B: 25, C: 20, D: 15, E: 10 },
+          omniQualitative: parsed.omniQualitative || {},
+          omniSnapshots: parsed.omniSnapshots || {},
           newsOverrides: parsed.newsOverrides || {},
           customNews: parsed.customNews || {}
         };
@@ -1650,6 +1689,20 @@ async function fetchMarketData(manual = false) {
     state.wl1.forEach(w => mergeItem(w, false));
     state.wl2.forEach(w => mergeItem(w, false));
 
+    try {
+      const [qResp, hResp] = await Promise.all([
+        fetch("./omni_qualitative.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null),
+        fetch("./score_history.json?t=" + Date.now(), { cache: "no-store" }).catch(() => null)
+      ]);
+      if (qResp && qResp.ok) {
+        const qJson = await qResp.json().catch(() => null);
+        if (qJson && typeof qJson === "object") remoteOmniQual = qJson;
+      }
+      if (hResp && hResp.ok) {
+        const hJson = await hResp.json().catch(() => null);
+        if (hJson && typeof hJson === "object") remoteScoreHistory = hJson;
+      }
+    } catch (e) {}
     try { recordScoreSnapshot(md.updated_label || ""); } catch (e) {}
     saveLocalState();
     const isLive = Object.values(stocksMap).some(s => s.live_analytics);
@@ -1751,6 +1804,14 @@ function computePortfolioMetrics(customList = null) {
       manualStatus: p.status,
       valEur, costEur, pnlEur, pnlPct, upside, p52,
       conviction: sc.conviction,
+      convictionLegacy: sc.convictionLegacy,
+      omni3: sc.omni3,
+      omni3Score: sc.omni3Score,
+      omni3Provisional: sc.omni3Provisional,
+      omni3Confidence: sc.omni3Confidence,
+      omni3Timing10: sc.omni3Timing10,
+      omni3Irr: sc.omni3Irr,
+      omni3Verdict: sc.omni3Verdict,
       deltaConv: getScoreDelta(p.ticker, "conv"),
       scoreQual: sc.qualScore, scorePot: sc.potScore, scoreTiming: sc.timingScore,
       rr: sc.rr, pegCheck: sc.pegCheck, omni: sc.omni,
@@ -2084,6 +2145,14 @@ function computeWlMetrics(list, pm) {
     return {
       ...w, p52, potFv, distBuy, status, opp, eq, fitPct, pert, conviction, verdict, promoteReady,
       zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore, scoreTiming: sc.timingScore,
+      convictionLegacy: sc.convictionLegacy,
+      omni3: sc.omni3,
+      omni3Score: sc.omni3Score,
+      omni3Provisional: sc.omni3Provisional,
+      omni3Confidence: sc.omni3Confidence,
+      omni3Timing10: sc.omni3Timing10,
+      omni3Irr: sc.omni3Irr,
+      omni3Verdict: sc.omni3Verdict,
       rr: sc.rr, pegCheck: sc.pegCheck, omni: sc.omni,
       deltaConv: getScoreDelta(w.ticker, "conv"),
       deltaQual: getScoreDelta(w.ticker, "qual"),
@@ -2494,18 +2563,28 @@ function getUnifiedStockScores(item) {
   const wf = item.price > 0 ? computeWeinsteinAndFomo(item, analytics, tech, reg) : null;
   const redFlags = item.price > 0 ? computeStockRedFlags(item, analytics, wf, nf) : [];
   const omni = computeOmniScorecard(item, analytics, reg, cons, tech, nf, wf, redFlags);
+  const omni3 = item.price > 0 ? computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFlags) : null;
+  const use3 = (state.scoringModel || "omni3") === "omni3" && !!omni3;
   const zScore = reg && isFinite(reg.zScore) ? reg.zScore : null;
   return {
     qualScore: omni.qualScore,
     potScore: omni.valScore,
     timingScore: omni.timingScore,
-    conviction: omni.conviction,
+    conviction: use3 ? omni3.fundamentalScore : omni.conviction,
+    convictionLegacy: omni.conviction,
+    omni3Score: omni3 ? omni3.fundamentalScore : null,
+    omni3Provisional: omni3 ? omni3.provisional : true,
+    omni3Confidence: omni3 ? omni3.confidence.score : null,
+    omni3Timing10: omni3 ? omni3.timing.score : null,
+    omni3Irr: omni3 && omni3.scenarios ? omni3.scenarios.weightedIrr : null,
+    omni3Verdict: omni3 ? omni3.decision.verdict : null,
     rr: omni.rr,
     pegCheck: omni.pegCheck,
     zScore,
     qual,
     pot,
     omni,
+    omni3,
     reg,
     tech,
     nf,
@@ -3015,10 +3094,12 @@ function renderPortefeuille(el, pm) {
             <div class="flex items-center justify-between gap-2 pt-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${r.autoReason || ''}">${r.status}</span>
-                ${scorePill("Conv.", r.conviction, r.deltaConv)}
-                ${r.rr !== null && r.rr !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.rr >= 1.5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-400'}">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
-                ${r.pegCheck !== null && r.pegCheck !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.pegCheck < 1.0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.pegCheck <= 1.6 ? 'bg-slate-800 text-slate-200' : 'bg-amber-500/15 text-amber-300'}">PEG ${r.pegCheck.toFixed(1).replace(".", ",")}</span>` : ""}
-                ${scorePill("Qual.", r.scoreQual, r.deltaQual)}
+                ${scorePill(state.scoringModel === "omni3" ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
+                ${state.scoringModel === "omni3" && r.omni3Confidence != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700" title="Confiance documentaire">🛡️ ${r.omni3Confidence}%</span>` : ""}
+                ${state.scoringModel === "omni3" && r.omni3Timing10 != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.omni3Timing10 >= 7 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : r.omni3Timing10 >= 5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}" title="Indice Timing indépendant">⏱️ ${r.omni3Timing10.toFixed(1).replace(".", ",")}/10</span>` : ""}
+                ${state.scoringModel === "omni3" && r.omni3Irr != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.omni3Irr >= 13 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-sky-300'}">TRI ${r.omni3Irr > 0 ? "+" : ""}${r.omni3Irr.toFixed(0)}%</span>` : ""}
+                ${state.scoringModel !== "omni3" && r.rr !== null && r.rr !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.rr >= 1.5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-400'}">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
+                ${state.scoringModel !== "omni3" ? scorePill("Qual.", r.scoreQual, r.deltaQual) : ""}
                 ${r.weinstein && r.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${r.weinstein.stageCls}">${r.weinstein.stageLabel}</span>` : ""}
                 ${r.weinstein && r.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
                 ${r.redFlags && r.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${r.redFlags.length}</span>` : ""}
@@ -3057,6 +3138,8 @@ function renderWatchlists(el, wl1m, wl2m) {
   else if (wlSort === "pot") filtered.sort((a, b) => (b.scorePot ?? -1) - (a.scorePot ?? -1));
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
   else if (wlSort === "upside") filtered.sort((a, b) => b.potFv - a.potFv);
+  else if (wlSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
+  else if (wlSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
 
   el.innerHTML = `
@@ -3067,7 +3150,9 @@ function renderWatchlists(el, wl1m, wl2m) {
     <div class="flex gap-2">
       <input value="${wlSearch}" oninput="wlSearch=this.value;render()" placeholder="🔍 Filtrer dans cette watchlist..." class="flex-1 px-3 py-2 text-sm" />
       <select onchange="wlSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
-        <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Conviction (/100)</option>
+        <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: ${state.scoringModel==='omni3'?'Fondamental 3.0':'Conviction (/100)'}</option>
+        <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
+        <option value="timing" ${wlSort==='timing'?'selected':''}>Tri: Timing (/10)</option>
         <option value="rr" ${wlSort==='rr'?'selected':''}>Tri: Ratio R/R</option>
         <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Fit Portefeuille</option>
         <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité &amp; Moat</option>
@@ -3096,8 +3181,11 @@ function renderWatchlists(el, wl1m, wl2m) {
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">Conv. ${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">${w.rr !== null && w.rr !== undefined ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}${w.pegCheck !== null && w.pegCheck !== undefined ? ` • PEG <b class="${w.pegCheck < 1 ? 'text-emerald-300' : 'text-slate-200'}">${w.pegCheck.toFixed(1).replace(".", ",")}</b>` : ""}</div>
+                <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${state.scoringModel === "omni3" ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${state.scoringModel === "omni3"
+                  ? `🛡️ <b class="text-slate-200">${w.omni3Confidence ?? "—"}%</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
+                  : `${w.rr !== null && w.rr !== undefined ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}${w.pegCheck !== null && w.pegCheck !== undefined ? ` • PEG <b class="${w.pegCheck < 1 ? 'text-emerald-300' : 'text-slate-200'}">${w.pegCheck.toFixed(1).replace(".", ",")}</b>` : ""}`
+                }</div>
               </div>
             </div>
             <div class="flex items-center justify-between gap-2">
@@ -6026,6 +6114,1596 @@ function computeOmniScorecard(item, analytics, reg, cons, tech, nf, wf, redFlags
       { name: "3. Timing & Anti-Biais (25%)", score: timingScore, detail: macroDiag }
     ]
   };
+}
+
+
+// ============================================================================
+// OMNIANALYST 3.0 — ARCHITECTURE MODULAIRE (5 MOTEURS INDÉPENDANTS)
+// ============================================================================
+const OMNI3_CONFIG = {
+  version: "omni_3.0",
+  defaultPillarWeights: { A: 30, B: 25, C: 20, D: 15, E: 10 },
+  pillars: [
+    {
+      id: "A", name: "Prix & Valorisation", short: "Prix & Valo", color: "#38BDF8",
+      criteria: [
+        { id: "A1_multiples_prosp", name: "Multiples prospectifs 2027–2030", weight: 6, kind: "quant" },
+        { id: "A2_intrinsic_val", name: "Valorisation intrinsèque (DCF / Secteur)", weight: 7, kind: "quant" },
+        { id: "A3_hist_peers", name: "Valorisation historique & pairs", weight: 4, kind: "quant" },
+        { id: "A4_reverse_dcf", name: "Attentes cours & Reverse DCF", weight: 5, kind: "quant" },
+        { id: "A5_mos_irr", name: "Marge de sécurité & TRI espéré", weight: 8, kind: "quant" }
+      ]
+    },
+    {
+      id: "B", name: "Qualité économique & financière", short: "Qualité Éco.", color: "#34D399",
+      criteria: [
+        { id: "B1_unit_econ", name: "Modèle économique & Unit economics", weight: 5, kind: "hybrid" },
+        { id: "B2_roic_roce", name: "ROIC, ROCE, ROE & capital incrémental", weight: 6, kind: "quant" },
+        { id: "B3_cash_conv", name: "Qualité bénéfices & conversion FCF", weight: 5, kind: "quant" },
+        { id: "B4_capital_alloc", name: "Management & allocation du capital", weight: 5, kind: "hybrid" },
+        { id: "B5_governance", name: "Gouvernance & alignement actionnarial", weight: 4, kind: "qual" }
+      ]
+    },
+    {
+      id: "C", name: "Potentiel de création de valeur", short: "Potentiel", color: "#A78BFA",
+      criteria: [
+        { id: "C1_tam", name: "Marché adressable (TAM) & pénétration", weight: 3, kind: "qual" },
+        { id: "C2_organic_growth", name: "Croissance organique & parts de marché", weight: 4, kind: "quant" },
+        { id: "C3_margin_exp", name: "Expansion des marges & levier opé.", weight: 4, kind: "quant" },
+        { id: "C4_eps_fcf_growth", name: "Croissance BPA & FCF par action", weight: 5, kind: "quant" },
+        { id: "C5_optionality", name: "Optionnalité, nouveaux marchés & catalyseurs", weight: 4, kind: "qual" }
+      ]
+    },
+    {
+      id: "D", name: "Durabilité & Avantage concurrentiel", short: "Durabilité / Moat", color: "#FBBF24",
+      criteria: [
+        { id: "D1_moat", name: "Solidité du Moat", weight: 5, kind: "hybrid" },
+        { id: "D2_comp_pos", name: "Position concurrentielle & structure secteur", weight: 3, kind: "hybrid" },
+        { id: "D3_tech_resist", name: "Résistance aux ruptures technologiques", weight: 3, kind: "qual" },
+        { id: "D4_resilience", name: "Résilience revenus & modèle éco.", weight: 2, kind: "quant" },
+        { id: "D5_reinvest_runway", name: "Durée du potentiel de réinvestissement", weight: 2, kind: "quant" }
+      ]
+    },
+    {
+      id: "E", name: "Risques & Robustesse", short: "Risques", color: "#FB7185",
+      criteria: [
+        { id: "E1_balance_sheet", name: "Bilan, dette, liquidité & refinancement", weight: 3, kind: "quant" },
+        { id: "E2_op_conc", name: "Risques opérationnels & concentration", weight: 2, kind: "qual" },
+        { id: "E3_reg_geopol", name: "Risques tech., réglem. & géopolitiques", weight: 2, kind: "hybrid" },
+        { id: "E4_dilution_ma", name: "Dilution, financement & acquisitions", weight: 2, kind: "quant" },
+        { id: "E5_cyclicality", name: "Cyclicité & exposition macroéconomique", weight: 1, kind: "quant" }
+      ]
+    }
+  ],
+  grades: [
+    { min: 90, label: "Exceptionnel", cls: "text-emerald-300 bg-emerald-500/20 border-emerald-400/45" },
+    { min: 85, label: "Excellent", cls: "text-emerald-300 bg-emerald-500/20 border-emerald-400/40" },
+    { min: 78, label: "Très bon", cls: "text-teal-300 bg-teal-500/20 border-teal-400/40" },
+    { min: 70, label: "Bon", cls: "text-sky-300 bg-sky-500/20 border-sky-400/40" },
+    { min: 60, label: "Moyen", cls: "text-amber-300 bg-amber-500/20 border-amber-400/40" },
+    { min: 50, label: "Faible", cls: "text-orange-300 bg-orange-500/20 border-orange-400/40" },
+    { min: 0,  label: "Très faible", cls: "text-rose-300 bg-rose-500/20 border-rose-400/40" }
+  ]
+};
+
+const OMNI3_SECTOR_MODELS = {
+  semis: {
+    id: "semis", label: "Semi-conducteurs & Optique",
+    valMethod: "PER normalisé / EV-FCF & Cycle",
+    keyMetrics: ["PER normalisé", "EV/EBITDA", "Marge brute & opé.", "CapEx / OCF", "FCF", "Position tech."],
+    ignoreMetrics: ["P/B (actifs immatériels & R&D)", "Dividende seul"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.5, exitMultBase: 24
+  },
+  saas: {
+    id: "saas", label: "SaaS, Logiciels & Cybersécurité",
+    valMethod: "EV/FCF & DCF (ajusté SBC)",
+    keyMetrics: ["Marge brute (>70%)", "EV/FCF & P/FCF", "Croissance CA + Marge FCF (Rule of 40)", "SBC / FCF", "Rétention / NRR"],
+    ignoreMetrics: ["P/B", "PER comptable seul si SBC élevé"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.0, exitMultBase: 28
+  },
+  banks_fintech: {
+    id: "banks_fintech", label: "Banques, Assurances & Paiements",
+    valMethod: "P/E & P/B vs ROE (Banques) / FCF (Paiements)",
+    keyMetrics: ["ROE / ROTCE", "P/B vs ROE", "Rendement & Payout", "Qualité crédit / CET1", "Marge nette"],
+    ignoreMetrics: ["Dette Nette / EBITDA (non pertinent bilans financiers)", "Marge brute classique"],
+    usePbfVal: true, ignoreDebtEbitda: true, waccDefault: 9.2, exitMultBase: 14
+  },
+  industry_defense: {
+    id: "industry_defense", label: "Industrie, Défense & Aérospatiale",
+    valMethod: "EV/EBITDA & DCF FCF",
+    keyMetrics: ["ROCE & ROIC", "Marge opérationnelle", "Conversion FCF", "Carnet / Backlog", "Aftermarket"],
+    ignoreMetrics: ["P/S seul (marges très variables selon contrats)"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.5, exitMultBase: 20
+  },
+  mining_commodities: {
+    id: "mining_commodities", label: "Mines, Or & Matières Premières",
+    valMethod: "NAV / P-FCF & Cycle Matières 1ères",
+    keyMetrics: ["Marge FCF / AISC", "Bilan Cash Net", "Sensibilité prix métaux", "Durée de vie réserves", "CapEx maintien"],
+    ignoreMetrics: ["PER de haut de cycle (piège cyclique)", "Croissance linéaire 10A"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.5, exitMultBase: 14
+  },
+  biotech_pharma: {
+    id: "biotech_pharma", label: "Biotech & Pharmacie",
+    valMethod: "rNPV Pipeline (Biotech) / PER & FCF (Pharma)",
+    keyMetrics: ["Pipeline & Phases cliniques", "Cash runway & Dilution", "Marge brute / R&D", "Brevets", "FCF / Royalties"],
+    ignoreMetrics: ["PER court terme sur biotech pré-rentable"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.2, exitMultBase: 20
+  },
+  energy_infra: {
+    id: "energy_infra", label: "Énergie, Nucléaire & Infrastructures",
+    valMethod: "EV/EBITDA, Yield & Contrats LT",
+    keyMetrics: ["EV/EBITDA", "Rendement & FCF", "CapEx / OCF", "Contrats LT / Régulation", "ROIC vs WACC"],
+    ignoreMetrics: ["P/S seul"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.2, exitMultBase: 16
+  },
+  platforms_consumer: {
+    id: "platforms_consumer", label: "Plateformes, E-commerce & Luxe",
+    valMethod: "DCF FCF & Multiples de qualité",
+    keyMetrics: ["ROIC", "Marge brute & Pricing Power", "Croissance organique", "Conversion FCF", "Rétention clients"],
+    ignoreMetrics: ["P/B (actifs de marque hors bilan)"],
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.8, exitMultBase: 24
+  }
+};
+
+function getOmniQualitative(ticker) {
+  const r = (remoteOmniQual && remoteOmniQual[ticker]) || {};
+  const l = (state.omniQualitative && state.omniQualitative[ticker]) || {};
+  return {
+    ...r,
+    ...l,
+    criteria_overrides: { ...(r.criteria_overrides || {}), ...(l.criteria_overrides || {}) },
+    scenarios_2030: l.scenarios_2030 || r.scenarios_2030 || null,
+    risks_matrix: l.risks_matrix || r.risks_matrix || null,
+    invalidation_conditions: l.invalidation_conditions || r.invalidation_conditions || null
+  };
+}
+
+function resolveOmniSectorModel(item, qualDoc) {
+  if (qualDoc && qualDoc.sector_model && OMNI3_SECTOR_MODELS[qualDoc.sector_model]) {
+    return OMNI3_SECTOR_MODELS[qualDoc.sector_model];
+  }
+  const sec = (item && item.sector || "").toLowerCase();
+  const sub = (item && item.subsector || "").toLowerCase();
+  if (sec.includes("semi-conducteurs") || sec.includes("optique")) return OMNI3_SECTOR_MODELS.semis;
+  if (sec.includes("logiciels") || sub.includes("saas") || sub.includes("cybersécurité")) return OMNI3_SECTOR_MODELS.saas;
+  if (sec.includes("banques") || sec.includes("assurances")) return OMNI3_SECTOR_MODELS.banks_fintech;
+  if (sec.includes("paiements")) {
+    // Processeurs de paiement (Adyen, Mastercard, Visa, SPGI, MCO) = modèles asset-light FCF, pas banques bilancielles
+    return (sub.includes("banque") ? OMNI3_SECTOR_MODELS.banks_fintech : OMNI3_SECTOR_MODELS.platforms_consumer);
+  }
+  if (sec.includes("défense") || sec.includes("industrie") || sec.includes("chimie")) return OMNI3_SECTOR_MODELS.industry_defense;
+  if (sec.includes("matériaux critiques") || sec.includes("mines")) return OMNI3_SECTOR_MODELS.mining_commodities;
+  if (sec.includes("biotech") || sec.includes("santé")) return OMNI3_SECTOR_MODELS.biotech_pharma;
+  if (sec.includes("nucléaire") || sec.includes("énergie") || sec.includes("immobilier")) return OMNI3_SECTOR_MODELS.energy_infra;
+  return OMNI3_SECTOR_MODELS.platforms_consumer;
+}
+
+function getOmniPillarWeights() {
+  const w = (state.omniWeights && typeof state.omniWeights === "object") ? state.omniWeights : OMNI3_CONFIG.defaultPillarWeights;
+  const sum = (w.A || 0) + (w.B || 0) + (w.C || 0) + (w.D || 0) + (w.E || 0);
+  if (sum !== 100) return { ...OMNI3_CONFIG.defaultPillarWeights };
+  return w;
+}
+
+function computeReverseDcf(item, analytics, q, sectorModel) {
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  if (pNow <= 0) return null;
+  const cleanPfcf = resolveStandardPfcf(item, analytics);
+  const fvd = (analytics && analytics.fair_value_data) || {};
+  const val = (analytics && analytics.valuation) || {};
+
+  // Utilise FCF/action standard (ou EPS pour banques/assurances où FCF n'est pas pertinent)
+  let baseCfPs = null;
+  let cfLabel = "FCF/act.";
+  if (sectorModel.id === "banks_fintech") {
+    baseCfPs = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm : (val.pe_current > 0 ? pNow / val.pe_current : null);
+    cfLabel = "BNPA";
+  } else {
+    baseCfPs = (cleanPfcf.pfcf && cleanPfcf.pfcf > 0) ? (pNow / cleanPfcf.pfcf)
+      : (fvd.fcf_ps_ttm && fvd.fcf_ps_ttm > 0 ? fvd.fcf_ps_ttm : null);
+    if (!baseCfPs && fvd.eps_ttm && fvd.eps_ttm > 0) {
+      baseCfPs = fvd.eps_ttm * 0.85;
+      cfLabel = "FCF est. (85% BNPA)";
+    }
+  }
+  if (!baseCfPs || !isFinite(baseCfPs) || baseCfPs <= 0) return null;
+
+  const waccLast = lastValid(q && q.wacc);
+  const waccPct = (waccLast && isFinite(waccLast) && waccLast >= 6.5 && waccLast <= 14.5)
+    ? waccLast
+    : (sectorModel.waccDefault || 9.0);
+  const r = waccPct / 100;
+  const gTerm = Math.min(0.03, r - 0.035);
+  const years = 10;
+
+  const dcfPrice = (g) => {
+    let pv = 0, cf = baseCfPs;
+    for (let t = 1; t <= years; t++) {
+      cf *= (1 + g);
+      pv += cf / Math.pow(1 + r, t);
+    }
+    const tv = (cf * (1 + gTerm)) / Math.max(0.02, r - gTerm);
+    return pv + tv / Math.pow(1 + r, years);
+  };
+
+  let lo = -0.25, hi = 0.65;
+  if (dcfPrice(lo) >= pNow) {
+    return { impliedGrowthPct: -25.0, waccPct: +waccPct.toFixed(1), terminalPct: +(gTerm * 100).toFixed(1), baseCfPs: +baseCfPs.toFixed(2), cfLabel, dcfCheckPrice: +dcfPrice(lo).toFixed(2) };
+  }
+  if (dcfPrice(hi) <= pNow) {
+    return { impliedGrowthPct: 65.0, waccPct: +waccPct.toFixed(1), terminalPct: +(gTerm * 100).toFixed(1), baseCfPs: +baseCfPs.toFixed(2), cfLabel, dcfCheckPrice: +dcfPrice(hi).toFixed(2) };
+  }
+  for (let iter = 0; iter < 36; iter++) {
+    const mid = (lo + hi) / 2;
+    if (dcfPrice(mid) < pNow) lo = mid;
+    else hi = mid;
+  }
+  const impliedG = (lo + hi) / 2;
+  return {
+    impliedGrowthPct: +(impliedG * 100).toFixed(1),
+    waccPct: +waccPct.toFixed(1),
+    terminalPct: +(gTerm * 100).toFixed(1),
+    baseCfPs: +baseCfPs.toFixed(2),
+    cfLabel,
+    dcfCheckPrice: +dcfPrice(impliedG).toFixed(2)
+  };
+}
+
+function buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc) {
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  if (pNow <= 0) return null;
+  const curYr = new Date().getFullYear();
+  const saved = qualDoc && qualDoc.scenarios_2030 ? qualDoc.scenarios_2030 : null;
+  const horizonYear = Math.max(curYr + 2, Math.min(2032, Number((saved && saved.horizon_year) || 2030)));
+  const nYrs = Math.max(2, horizonYear - curYr);
+
+  const val = (analytics && analytics.valuation) || {};
+  const bb = (analytics && analytics.buybacks) || {};
+  const fvd = (analytics && analytics.fair_value_data) || {};
+  const cleanPfcf = resolveStandardPfcf(item, analytics);
+  const km = (q && q.key_metrics) || {};
+
+  // Base per-share metric (EPS for financials or if FCF <= 0, else Standard FCF/share)
+  const useEps = sectorModel.id === "banks_fintech" || !(cleanPfcf.pfcf && cleanPfcf.pfcf > 0);
+  const epsBase = (fvd.eps_ttm && fvd.eps_ttm > 0) ? fvd.eps_ttm : (val.pe_current > 0 ? pNow / val.pe_current : null);
+  const fcfBase = (cleanPfcf.pfcf && cleanPfcf.pfcf > 0) ? (pNow / cleanPfcf.pfcf) : (fvd.fcf_ps_ttm > 0 ? fvd.fcf_ps_ttm : null);
+  const metric0 = useEps ? epsBase : fcfBase;
+  const metricLabel = useEps ? "BNPA" : "FCF/act.";
+
+  // Base growth & margins from real data
+  const gCand = [km.ca_future, km.ca_5y, km.eps_future, km.eps_5y].filter(v => v !== null && v !== undefined && isFinite(v));
+  const rawG = gCand.length ? (gCand.reduce((a, b) => a + b, 0) / gCand.length) : 10;
+  const baseRevG = Math.max(-2, Math.min(28, +rawG.toFixed(1)));
+  const curFcfM = lastValid(q && q.fcf_margin) ?? lastValid(q && q.net_margin) ?? lastValid(q && q.op_margin) ?? 18;
+  const baseMgn = Math.max(4, Math.min(60, +curFcfM.toFixed(1)));
+  const shRate = (bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null && isFinite(bb.annual_rate_pct))
+    ? Math.max(-5, Math.min(6, +Number(bb.annual_rate_pct).toFixed(1)))
+    : 0;
+  const medMult = useEps
+    ? (val.pe_median_10y || val.pe_median || sectorModel.exitMultBase)
+    : (val.pfcf_median_10y || val.pfcf_median || sectorModel.exitMultBase);
+  const baseMult = Math.max(8, Math.min(42, +(medMult || sectorModel.exitMultBase).toFixed(1)));
+
+  const defaults = {
+    bear: {
+      prob: 25,
+      rev_cagr: Math.max(-5, +(baseRevG * 0.55).toFixed(1)),
+      fcf_margin: Math.max(3, +(baseMgn * 0.85).toFixed(1)),
+      dilution_yr: +(shRate + 0.5).toFixed(1),
+      exit_multiple: Math.max(7, +(baseMult * 0.78).toFixed(1)),
+      rationale: "Ralentissement croissance, pression marges & contraction multiple"
+    },
+    base: {
+      prob: 55,
+      rev_cagr: baseRevG,
+      fcf_margin: baseMgn,
+      dilution_yr: shRate,
+      exit_multiple: baseMult,
+      rationale: "Trajectoire centrale cohérente avec l'historique et le consensus"
+    },
+    bull: {
+      prob: 20,
+      rev_cagr: Math.min(35, +(baseRevG * 1.30 + 2).toFixed(1)),
+      fcf_margin: Math.min(65, +(baseMgn * 1.12).toFixed(1)),
+      dilution_yr: +(shRate - 0.5).toFixed(1),
+      exit_multiple: Math.min(48, +(baseMult * 1.15).toFixed(1)),
+      rationale: "Gains de parts de marché, levier opérationnel & prime qualité"
+    }
+  };
+
+  const mergeS = (k) => ({ ...defaults[k], ...((saved && saved[k]) || {}) });
+  const rawScen = { bear: mergeS("bear"), base: mergeS("base"), bull: mergeS("bull") };
+
+  // Normalisation stricte probabilités = 100%
+  const pSum = Math.max(1, (Number(rawScen.bear.prob) || 0) + (Number(rawScen.base.prob) || 0) + (Number(rawScen.bull.prob) || 0));
+  ["bear", "base", "bull"].forEach(k => {
+    rawScen[k].prob = Math.round(((Number(rawScen[k].prob) || 0) / pSum) * 100);
+  });
+  const drift = 100 - (rawScen.bear.prob + rawScen.base.prob + rawScen.bull.prob);
+  rawScen.base.prob += drift;
+
+  const divY = (analytics && analytics.dividends && analytics.dividends.current_yield_pct > 0)
+    ? Math.min(10, Number(analytics.dividends.current_yield_pct)) / 100
+    : 0;
+
+  const lastRevM = lastValid(q && q.revenue_m);
+  const lastSharesM = lastValid(q && q.shares_m) ?? lastValid(bb && bb.shares_m);
+
+  const calcOne = (sc, manualTargetPrice = null) => {
+    const g = (Number(sc.rev_cagr) || 0) / 100;
+    const mRatio = baseMgn > 0 ? ((Number(sc.fcf_margin) || baseMgn) / baseMgn) : 1;
+    const dil = (Number(sc.dilution_yr) || 0) / 100;
+    const mult = Math.max(4, Number(sc.exit_multiple) || baseMult);
+
+    let projMetricPs = null;
+    let targetPrice = null;
+    if (metric0 && metric0 > 0) {
+      projMetricPs = metric0 * Math.pow(1 + g, nYrs) * mRatio / Math.pow(1 + dil, nYrs);
+      targetPrice = Math.max(0.01, projMetricPs * mult);
+    } else if (manualTargetPrice && manualTargetPrice > 0) {
+      targetPrice = manualTargetPrice;
+    } else {
+      targetPrice = pNow * Math.pow(1 + g, nYrs);
+    }
+
+    // Cumul dividendes simples estimés sur la période
+    const cumDiv = pNow * divY * nYrs;
+    const totalVal = targetPrice + cumDiv;
+    const totalRetPct = ((totalVal - pNow) / pNow) * 100;
+    const irrPct = (Math.pow(Math.max(0.05, totalVal / pNow), 1 / nYrs) - 1) * 100;
+
+    const projRevM = lastRevM && lastRevM > 0 ? +(lastRevM * Math.pow(1 + g, nYrs)).toFixed(1) : null;
+    const projFcfM = projRevM ? +(projRevM * ((Number(sc.fcf_margin) || baseMgn) / 100)).toFixed(1) : null;
+    const projSharesM = lastSharesM && lastSharesM > 0 ? +(lastSharesM * Math.pow(1 + dil, nYrs)).toFixed(2) : null;
+
+    return {
+      ...sc,
+      projRevM,
+      projFcfM,
+      projSharesM,
+      projMetricPs: projMetricPs ? +projMetricPs.toFixed(2) : null,
+      targetPrice: +targetPrice.toFixed(2),
+      totalRetPct: +totalRetPct.toFixed(1),
+      irrPct: +irrPct.toFixed(1)
+    };
+  };
+
+  const bear = calcOne(rawScen.bear, item.scenarioBear);
+  const base = calcOne(rawScen.base, item.scenarioBase);
+  const bull = calcOne(rawScen.bull, item.scenarioBull);
+
+  const weightedTarget = +(
+    (bear.targetPrice * bear.prob + base.targetPrice * base.prob + bull.targetPrice * bull.prob) / 100
+  ).toFixed(2);
+  const weightedIrr = +(
+    (bear.irrPct * bear.prob + base.irrPct * base.prob + bull.irrPct * bull.prob) / 100
+  ).toFixed(1);
+  const weightedUpsidePct = +(((weightedTarget - pNow) / pNow) * 100).toFixed(1);
+
+  return {
+    horizonYear,
+    nYrs,
+    metricLabel,
+    metric0: metric0 ? +metric0.toFixed(2) : null,
+    isCustom: !!saved,
+    sourceTag: saved ? "Scénario utilisateur / OmniAnalyst" : "Modèle interne (données historiques + consensus)",
+    bear, base, bull,
+    weightedTarget,
+    weightedIrr,
+    weightedUpsidePct
+  };
+}
+
+function computeOmniTiming10(item, analytics, tech, wf, nf) {
+  const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  const p52 = pos52(item || {});
+
+  // 1. Tendance & Moyennes Mobiles (/2.0)
+  let t1 = 1.0, t1Txt = "MM200 indisponible";
+  if (wf && wf.stage) {
+    if (wf.stage === 2) t1 = wf.stageLabel.includes("Haussier") ? 1.85 : 1.5;
+    else if (wf.stage === 1) t1 = 1.65;
+    else if (wf.stage === 3) t1 = 0.85;
+    else if (wf.stage === 4) t1 = 0.45;
+    const sum = tech && tech.summary;
+    if (sum && sum.mm50_now && pNow > sum.mm50_now && wf.stage === 2) t1 = Math.min(2.0, t1 + 0.15);
+    t1Txt = `${wf.stageLabel}${wf.mm200DistPct !== null ? ` (${wf.mm200DistPct >= 0 ? "+" : ""}${Math.round(wf.mm200DistPct * 100)}% vs MM200)` : ""}`;
+  }
+
+  // 2. Force Relative vs Marché & Secteur (/3.0)
+  let t2 = 1.5, t2Txt = "Benchmark RS en attente MAJ v5.0", rsSource = "Proxy 52s";
+  const rs = analytics && analytics.relative_strength;
+  if (rs && (rs.rs_3m_vs_mkt !== null || rs.rs_6m_vs_mkt !== null)) {
+    rsSource = `${rs.benchmark_mkt_label || rs.benchmark_mkt}${rs.benchmark_sec ? " & " + rs.benchmark_sec : ""}`;
+    const rMkt = rs.rs_3m_vs_mkt !== null && rs.rs_6m_vs_mkt !== null
+      ? (rs.rs_3m_vs_mkt * 0.55 + rs.rs_6m_vs_mkt * 0.45)
+      : (rs.rs_3m_vs_mkt ?? rs.rs_6m_vs_mkt ?? 0);
+    const rSec = rs.rs_3m_vs_sec !== null ? rs.rs_3m_vs_sec : rMkt;
+    const blend = rMkt * 0.60 + rSec * 0.40;
+    // -20% -> 0.3 | 0% -> 1.5 | +20% -> 2.85
+    t2 = clampR(1.5 + (blend / 20) * 1.35, 0.2, 3.0);
+    t2Txt = `3M vs Marché ${rs.rs_3m_vs_mkt != null ? (rs.rs_3m_vs_mkt > 0 ? "+" : "") + rs.rs_3m_vs_mkt.toFixed(1) + "%" : "—"} • vs Secteur ${rs.rs_3m_vs_sec != null ? (rs.rs_3m_vs_sec > 0 ? "+" : "") + rs.rs_3m_vs_sec.toFixed(1) + "%" : "—"}`;
+  } else if (pNow > 0) {
+    // Repli prudent neutre basé sur position dans le range 52s (éviter sur-confiance sans benchmark)
+    t2 = clampR(0.8 + p52 * 1.4, 0.6, 2.2);
+    t2Txt = `Range 52s ${Math.round(p52 * 100)}% (lancer bot v5.0 pour RS Marché/Secteur)`;
+  }
+
+  // 3. Volumes & Accumulation (/2.0)
+  let t3 = 1.0, t3Txt = "Volumes normaux";
+  const rat = tech && tech.summary && tech.summary.ratings;
+  if (rat && rat.vol_ratio !== undefined && rat.vol_ratio !== null) {
+    const vr = Number(rat.vol_ratio);
+    const cArr = tech.c || [];
+    const upRecent = cArr.length >= 6 && cArr[cArr.length - 1] >= cArr[cArr.length - 6];
+    if (vr >= 1.25 && upRecent) { t3 = 1.85; t3Txt = `Accumulation (Vol ×${vr.toFixed(2)} en hausse)`; }
+    else if (vr >= 1.25 && !upRecent) { t3 = 0.55; t3Txt = `Distribution (Vol ×${vr.toFixed(2)} en baisse)`; }
+    else if (vr >= 0.90) { t3 = upRecent ? 1.35 : 0.95; t3Txt = `Volumes sains (×${vr.toFixed(2)})`; }
+    else { t3 = 0.85; t3Txt = `Volumes faibles (×${vr.toFixed(2)})`; }
+  }
+
+  // 4. Supports, Résistances & Structure du prix (/2.0)
+  let t4 = 1.0, t4Txt = "Structure neutre";
+  const sum = tech && tech.summary;
+  if (sum && sum.ct && sum.mt) {
+    const ds = Math.abs(Number(sum.ct.dist_sup ?? 10));
+    const dr = Math.abs(Number(sum.ct.dist_res ?? 10));
+    const stoch = sum.stoch_rsi_now;
+    let pts = 1.1;
+    if (ds <= 5 && dr >= 8) pts = 1.85;
+    else if (ds <= 8 && dr >= 6) pts = 1.45;
+    else if (dr <= 3) pts = 0.65;
+    if (stoch !== null && stoch !== undefined) {
+      if (stoch <= 25) pts += 0.25;
+      else if (stoch >= 85) pts -= 0.30;
+    }
+    if (wf && wf.isFomo) pts = Math.min(pts, 0.55);
+    t4 = clampR(pts, 0.2, 2.0);
+    t4Txt = `Dist. Sup. CT +${ds.toFixed(1)}% • Rés. -${dr.toFixed(1)}%${wf && wf.isFomo ? " • ⚠️ FOMO" : ""}`;
+  } else if (wf && wf.isFomo) {
+    t4 = 0.45; t4Txt = "Zone tendue / FOMO";
+  }
+
+  // 5. Calendrier catalyseurs & risque événementiel (/1.0)
+  let t5 = 0.6, t5Txt = "Aucun risque binaire imminent";
+  const nxt = analytics && analytics.next_earnings;
+  const nAvg = nf && nf.counts && nf.counts.total > 0 ? nf.avgScore : 0;
+  if (nxt && nxt.days_until !== null && nxt.days_until !== undefined) {
+    if (nxt.days_until <= 7) {
+      t5 = 0.25; t5Txt = `⚠️ Résultats dans ${nxt.days_until}j (${nxt.date}) — risque binaire`;
+    } else if (nxt.days_until <= 21) {
+      t5 = nAvg >= 1.5 ? 0.75 : 0.45; t5Txt = `Résultats dans ${nxt.days_until}j (${nxt.date})`;
+    } else {
+      t5 = nAvg >= 2.0 ? 0.90 : nAvg <= -2.0 ? 0.35 : 0.70;
+      t5Txt = `Prochains résultats ${nxt.date} (${nxt.days_until}j) • News ${nAvg >= 0 ? "+" : ""}${nAvg.toFixed(1)}`;
+    }
+  } else if (nf && nf.counts && nf.counts.total > 0) {
+    t5 = clampR(0.55 + (nAvg / 10) * 0.40, 0.15, 0.95);
+    t5Txt = `Flux catalyseurs : ${nAvg >= 0 ? "+" : ""}${nAvg.toFixed(1)}/10`;
+  }
+
+  const total = +(clampR(t1 + t2 + t3 + t4 + t5, 0, 10)).toFixed(1);
+  const label = total >= 7.5 ? "Favorable" : total >= 5.5 ? "Correct" : total >= 4.0 ? "Prudent" : "Défavorable";
+  return {
+    score: total,
+    label,
+    rsSource,
+    components: [
+      { name: "Tendance & Moyennes mobiles", pts: +t1.toFixed(1), max: 2.0, detail: t1Txt },
+      { name: "Force relative (Marché & Secteur)", pts: +t2.toFixed(1), max: 3.0, detail: t2Txt },
+      { name: "Volumes & Accumulation", pts: +t3.toFixed(1), max: 2.0, detail: t3Txt },
+      { name: "Supports, Résistances & Structure", pts: +t4.toFixed(1), max: 2.0, detail: t4Txt },
+      { name: "Calendrier & Risque événementiel", pts: +t5.toFixed(1), max: 1.0, detail: t5Txt }
+    ]
+  };
+}
+
+function computeOmniConfidence100(item, analytics, coveragePct, qualDoc, divergenceFlag) {
+  const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const prov = (analytics && analytics.data_provenance) || {};
+  const isPrev = !!(analytics && analytics.isPreview);
+
+  // 1. Fraîcheur des informations (25%)
+  let fScore = 40, fTxt = "Données embarquées (aperçu)";
+  if (!isPrev) {
+    const colIso = prov.collected_at || marketCache.updated_at || "";
+    const ageDays = colIso ? Math.max(0, (Date.now() - Date.parse(colIso)) / 86400000) : 7;
+    if (ageDays <= 3) { fScore = 98; fTxt = "Synchronisé < 3j"; }
+    else if (ageDays <= 10) { fScore = 88; fTxt = `Synchronisé il y a ${Math.round(ageDays)}j`; }
+    else if (ageDays <= 30) { fScore = 74; fTxt = `Données de ${Math.round(ageDays)}j`; }
+    else { fScore = 55; fTxt = `Données anciennes (${Math.round(ageDays)}j)`; }
+  }
+
+  // 2. Qualité des sources (30%)
+  const srcs = Array.isArray(prov.sources) && prov.sources.length
+    ? prov.sources
+    : (analytics && analytics.quant && Array.isArray(analytics.quant.sources) ? analytics.quant.sources : []);
+  const hasOfficial = !!prov.has_official_filing || srcs.some(s => /sec|edgar|fmp|nasdaq|edinet/i.test(String(s)));
+  const hasUserQual = !!(qualDoc && qualDoc.criteria_overrides && Object.keys(qualDoc.criteria_overrides).length >= 3);
+  let sScore = isPrev ? 30 : (hasOfficial ? 90 : 72);
+  if (hasUserQual) sScore = Math.min(100, sScore + 10);
+  const sTxt = isPrev ? "Aperçu local (lancer bot)" : `${srcs.slice(0, 3).join(", ") || "Yahoo Finance"}${hasUserQual ? " + Fiche Omni" : ""}`;
+
+  // 3. Complétude des données (25%) — couverture réelle des 25 critères
+  const cScore = Math.round(clampR(coveragePct, 0, 100));
+  const cTxt = `${cScore}% du poids des 25 critères couvert`;
+
+  // 4. Recoupement & vérification (20%)
+  const yrsCnt = prov.financials_years_count || ((analytics && analytics.quant && analytics.quant.years) ? analytics.quant.years.length : 0);
+  const anCnt = prov.consensus_analysts || (analytics && analytics.consensus_data && analytics.consensus_data.analyst_count) || 0;
+  let rScore = isPrev ? 25 : 55;
+  if (!isPrev) {
+    if (prov.cross_checked || srcs.length >= 2) rScore += 20;
+    if (yrsCnt >= 5) rScore += 15;
+    if (anCnt >= 5) rScore += 10;
+    if (divergenceFlag) rScore -= 12;
+  }
+  rScore = Math.round(clampR(rScore, 15, 100));
+  const rTxt = `${yrsCnt} ex. • ${anCnt || "0"} analystes${divergenceFlag ? " • ⚠️ Div. RN/FCF" : ""}`;
+
+  const total = Math.round(clampR(0.25 * fScore + 0.30 * sScore + 0.25 * cScore + 0.20 * rScore, 0, 100));
+  const label = total >= 80 ? "Élevée" : total >= 62 ? "Bonne" : total >= 45 ? "Modérée" : "Faible";
+
+  return {
+    score: total,
+    label,
+    components: [
+      { name: "Fraîcheur des informations (25%)", score: Math.round(fScore), detail: fTxt },
+      { name: "Qualité des sources (30%)", score: Math.round(sScore), detail: sTxt },
+      { name: "Complétude des données (25%)", score: cScore, detail: cTxt },
+      { name: "Recoupement & vérification (20%)", score: rScore, detail: rTxt }
+    ]
+  };
+}
+
+function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFlags) {
+  const clamp5 = v => Math.max(0, Math.min(5, +(Number(v)).toFixed(1)));
+  const qualDoc = getOmniQualitative(item.ticker);
+  const sectorModel = resolveOmniSectorModel(item, qualDoc);
+  const q = normalizeQuantForDisplay(item, analytics);
+  const val = (analytics && analytics.valuation) || {};
+  const bb = (analytics && analytics.buybacks) || {};
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  const prov = (analytics && analytics.data_provenance) || {};
+  const srcLabel = (analytics && analytics.isPreview) ? "Aperçu estimatif" : ((prov.sources && prov.sources[0]) || "Yahoo / SEC");
+  const dateLabel = (prov.collected_at || marketCache.updated_at || "").slice(0, 10) || "Local";
+
+  // 1. Calculs prospectifs 2028-2030 & Reverse DCF
+  const scenarios = buildOmniScenarios2030(item, analytics, q, cons, sectorModel, qualDoc);
+  const revDcf = computeReverseDcf(item, analytics, q, sectorModel);
+  const timing = computeOmniTiming10(item, analytics, tech, wf, nf);
+
+  // Détection divergence Bénéfices vs Trésorerie (FCF conversion)
+  const niLast = lastValid(q.net_income_m);
+  const fcfLast = lastValid(q.fcf_m);
+  const fcfConvPct = (niLast !== null && niLast > 0 && fcfLast !== null) ? +((fcfLast / niLast) * 100).toFixed(0) : null;
+  const earningsCashDivergence = !sectorModel.ignoreDebtEbitda && niLast !== null && niLast > 0 && (fcfConvPct !== null && fcfConvPct < 55);
+
+  // Downside borné sur support technique majeur (ou -20%)
+  const sum = tech && tech.summary;
+  let supRef = null, supLbl = "Plancher -20%";
+  if (pNow > 0 && sum) {
+    const cands = [
+      (sum.mt && sum.mt.sup > 0 && sum.mt.sup < pNow * 0.96) ? { p: sum.mt.sup, lbl: "Support MT" } : null,
+      (sum.lt && sum.lt.sup > 0 && sum.lt.sup < pNow * 0.96) ? { p: sum.lt.sup, lbl: "Support LT" } : null
+    ].filter(Boolean);
+    if (cands.length) { cands.sort((a, b) => b.p - a.p); supRef = cands[0].p; supLbl = cands[0].lbl; }
+  }
+  const downsidePct = (pNow > 0 && supRef && supRef < pNow) ? Math.max(6, Math.min(45, +(((pNow - supRef) / pNow) * 100).toFixed(1))) : 20.0;
+
+  // Helpers auto-scoring pour chaque critère (retourne { score_5: number|null, rationale, source, dataType })
+  const km = q.key_metrics || {};
+  const gComp = computeCompositeGrowth(item, analytics, q, reg);
+  const cleanPfcf = resolveStandardPfcf(item, analytics);
+  const roicAvg = avgValid(q.roic), roeAvg = avgValid(q.roe), roceAvg = avgValid(q.roce), spreadAvg = avgValid(q.roic_minus_wacc);
+  const fcfMAvg = avgValid(q.fcf_margin), opMAvg = avgValid(q.op_margin), gmAvg = avgValid(q.gross_margin);
+  const ndLast = lastValid(q.net_debt_ebitda);
+  const sbcLast = lastValid(q.sbc_fcf);
+  const shRate = bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null ? bb.annual_rate_pct : q.shares_cagr;
+
+  const autoEval = {};
+
+  // --- PILIER A : PRIX & VALORISATION (30) ---
+  // A1: Multiples prospectifs 2027-2030 (6)
+  const per2 = cons && cons.per ? (cons.per[2] || cons.per[1]) : val.forward_pe;
+  const gEpsFut = km.eps_future ?? (cons && cons.growth_pct ? (cons.growth_pct[2] ?? cons.growth_pct[1]) : null);
+  const pegF = (per2 && per2 > 0 && gEpsFut && gEpsFut >= 3) ? +(per2 / gEpsFut).toFixed(2) : (val.peg_ratio || null);
+  if (per2 && per2 > 0) {
+    let s = per2 <= 12 ? 4.8 : per2 <= 18 ? 4.0 : per2 <= 25 ? 3.2 : per2 <= 35 ? 2.1 : 1.0;
+    if (pegF !== null && pegF > 0) {
+      if (pegF <= 0.9) s = Math.min(5, s + 1.0);
+      else if (pegF <= 1.2) s = Math.min(5, s + 0.5);
+      else if (pegF >= 2.2) s = Math.max(0.5, s - 0.8);
+    }
+    autoEval.A1_multiples_prosp = { score_5: clamp5(s), rationale: `PER prospectif ${per2.toFixed(1)}x${pegF ? ` • PEG ${pegF.toFixed(2)}` : ""}`, source: "Consensus Yahoo", dataType: "Consensus" };
+  } else {
+    autoEval.A1_multiples_prosp = { score_5: null, rationale: "Estimations prospectives indisponibles", source: "N/D", dataType: "N/D" };
+  }
+
+  // A2: Valorisation intrinsèque DCF / Scénario Base 2030 (7)
+  if (scenarios && scenarios.base && scenarios.base.targetPrice > 0) {
+    const upBase = ((scenarios.base.targetPrice - pNow) / pNow) * 100;
+    const s = upBase >= 100 ? 4.8 : upBase >= 65 ? 4.1 : upBase >= 35 ? 3.3 : upBase >= 15 ? 2.4 : upBase >= 0 ? 1.5 : 0.6;
+    autoEval.A2_intrinsic_val = { score_5: clamp5(s), rationale: `Base ${scenarios.horizonYear} : ${fmtNum(scenarios.base.targetPrice)} ${item.currency} (${upBase >= 0 ? "+" : ""}${upBase.toFixed(0)}%) via ${sectorModel.valMethod}`, source: scenarios.sourceTag, dataType: "Modèle" };
+  } else {
+    autoEval.A2_intrinsic_val = { score_5: null, rationale: "Flux de base insuffisant pour DCF", source: "N/D", dataType: "N/D" };
+  }
+
+  // A3: Valorisation historique & pairs (4)
+  const peCur = val.pe_current, peMed = val.pe_median_10y ?? val.pe_median;
+  const pfCur = cleanPfcf.pfcf, pfMed = val.pfcf_median_10y ?? val.pfcf_median;
+  let relDiff = null, relRef = "";
+  if (peCur && peMed && peMed > 0) { relDiff = ((peCur - peMed) / peMed) * 100; relRef = `P/E ${peCur.toFixed(1)}x vs méd. ${peMed.toFixed(1)}x`; }
+  else if (pfCur && pfMed && pfMed > 0) { relDiff = ((pfCur - pfMed) / pfMed) * 100; relRef = `P/FCF ${pfCur.toFixed(1)}x vs méd. ${pfMed.toFixed(1)}x`; }
+  if (relDiff !== null || (reg && isFinite(reg.zScore))) {
+    let s = 2.8;
+    if (relDiff !== null) s = relDiff <= -25 ? 4.7 : relDiff <= -10 ? 4.0 : relDiff <= 8 ? 3.1 : relDiff <= 25 ? 2.0 : 1.0;
+    if (reg && isFinite(reg.zScore)) {
+      const zAdj = reg.zScore <= -1.0 ? 0.6 : reg.zScore >= 1.2 ? -0.7 : 0;
+      s += zAdj;
+    }
+    autoEval.A3_hist_peers = { score_5: clamp5(s), rationale: `${relRef || "Canal Hiboo"}${reg && isFinite(reg.zScore) ? ` • Z ${reg.zScore > 0 ? "+" : ""}${reg.zScore.toFixed(1)}σ` : ""}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.A3_hist_peers = { score_5: null, rationale: "Historique de multiples insuffisant", source: "N/D", dataType: "N/D" };
+  }
+
+  // A4: Attentes intégrées dans le cours & Reverse DCF (5)
+  if (revDcf) {
+    const expG = gComp.rate;
+    const gap = expG - revDcf.impliedGrowthPct; // > 0 => le marché demande moins que la croissance attendue (attractif!)
+    const s = gap >= 8 ? 4.8 : gap >= 3 ? 4.0 : gap >= -1 ? 3.2 : gap >= -6 ? 2.0 : 0.9;
+    autoEval.A4_reverse_dcf = { score_5: clamp5(s), rationale: `Cours implique ${revDcf.impliedGrowthPct > 0 ? "+" : ""}${revDcf.impliedGrowthPct}%/an (WACC ${revDcf.waccPct}%) vs croiss. att. ${expG > 0 ? "+" : ""}${expG}%`, source: "Reverse DCF interne", dataType: "Modèle" };
+  } else {
+    autoEval.A4_reverse_dcf = { score_5: null, rationale: "Reverse DCF impossible (FCF/BNPA <= 0)", source: "N/D", dataType: "N/D" };
+  }
+
+  // A5: Marge de sécurité & Rendement annualisé espéré (8)
+  if (scenarios) {
+    const irr = scenarios.weightedIrr;
+    const rr = scenarios.weightedUpsidePct > 0 ? +(scenarios.weightedUpsidePct / downsidePct).toFixed(1) : 0;
+    const s = irr >= 20 ? 4.9 : irr >= 15 ? 4.3 : irr >= 12 ? 3.6 : irr >= 9 ? 2.8 : irr >= 5 ? 1.8 : 0.7;
+    autoEval.A5_mos_irr = { score_5: clamp5(s), rationale: `TRI pondéré ${scenarios.horizonYear} : ${irr >= 0 ? "+" : ""}${irr}%/an • R/R ${rr}:1 (Downside -${downsidePct}%)`, source: scenarios.sourceTag, dataType: "Modèle" };
+  } else {
+    autoEval.A5_mos_irr = { score_5: null, rationale: "Impossible de projeter le TRI", source: "N/D", dataType: "N/D" };
+  }
+
+  // --- PILIER B : QUALITÉ ÉCONOMIQUE & FINANCIÈRE (25) ---
+  // B1: Modèle économique & Unit economics (5) — proxy marges brutes/opé si dispo
+  const mRef = sectorModel.ignoreDebtEbitda ? (roeAvg ?? lastValid(q.net_margin)) : (gmAvg !== null && opMAvg !== null ? gmAvg * 0.45 + opMAvg * 0.55 : (opMAvg ?? fcfMAvg));
+  if (mRef !== null && isFinite(mRef)) {
+    const s = sectorModel.ignoreDebtEbitda
+      ? (mRef >= 18 ? 4.5 : mRef >= 13 ? 3.8 : mRef >= 9 ? 3.0 : 1.8)
+      : (mRef >= 45 ? 4.7 : mRef >= 32 ? 4.0 : mRef >= 20 ? 3.3 : mRef >= 10 ? 2.3 : 1.1);
+    autoEval.B1_unit_econ = { score_5: clamp5(s), rationale: sectorModel.ignoreDebtEbitda ? `ROE/Marge nette moy. ${mRef.toFixed(1)}%` : `Marge brute ${gmAvg != null ? gmAvg.toFixed(0) + "%" : "—"} • Opé. ${opMAvg != null ? opMAvg.toFixed(0) + "%" : "—"}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.B1_unit_econ = { score_5: null, rationale: "Unit economics non documentés", source: "N/D", dataType: "N/D" };
+  }
+
+  // B2: ROIC, ROCE, ROE & capital incrémental (6)
+  const capRet = sectorModel.ignoreDebtEbitda ? roeAvg : (roicAvg ?? roceAvg ?? roeAvg);
+  if (capRet !== null && isFinite(capRet)) {
+    let s = sectorModel.ignoreDebtEbitda
+      ? (capRet >= 18 ? 4.6 : capRet >= 13 ? 3.9 : capRet >= 9 ? 3.0 : capRet >= 5 ? 1.8 : 0.8)
+      : (capRet >= 24 ? 4.7 : capRet >= 16 ? 4.0 : capRet >= 11 ? 3.2 : capRet >= 6 ? 2.1 : 0.9);
+    if (!sectorModel.ignoreDebtEbitda && spreadAvg !== null) {
+      if (spreadAvg >= 10) s += 0.3;
+      else if (spreadAvg < 0) s -= 1.0;
+    }
+    autoEval.B2_roic_roce = { score_5: clamp5(s), rationale: `${sectorModel.ignoreDebtEbitda ? "ROE" : "ROIC"} moy. ${capRet.toFixed(1)}%${spreadAvg !== null && !sectorModel.ignoreDebtEbitda ? ` (spread WACC ${spreadAvg >= 0 ? "+" : ""}${spreadAvg.toFixed(1)}%)` : ""}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.B2_roic_roce = { score_5: null, rationale: "ROIC/ROE non disponible", source: "N/D", dataType: "N/D" };
+  }
+
+  // B3: Qualité des bénéfices & conversion FCF (5)
+  if (!sectorModel.ignoreDebtEbitda && (fcfConvPct !== null || fcfMAvg !== null)) {
+    let s = 3.0;
+    if (fcfConvPct !== null) {
+      s = fcfConvPct >= 100 ? 4.7 : fcfConvPct >= 85 ? 4.1 : fcfConvPct >= 65 ? 3.3 : fcfConvPct >= 40 ? 2.1 : 1.0;
+    } else if (fcfMAvg !== null) {
+      s = fcfMAvg >= 22 ? 4.5 : fcfMAvg >= 14 ? 3.8 : fcfMAvg >= 7 ? 2.9 : 1.4;
+    }
+    autoEval.B3_cash_conv = { score_5: clamp5(s), rationale: `${fcfConvPct !== null ? `Conversion FCF/RN : ${fcfConvPct}%` : `Marge FCF moy. ${fcfMAvg.toFixed(1)}%`}${earningsCashDivergence ? " (⚠️ Divergence RN vs Cash)" : ""}`, source: srcLabel, dataType: "Réel" };
+  } else if (sectorModel.ignoreDebtEbitda && lastValid(q.net_margin) !== null) {
+    const nm = lastValid(q.net_margin);
+    autoEval.B3_cash_conv = { score_5: clamp5(nm >= 22 ? 4.3 : nm >= 14 ? 3.6 : nm >= 8 ? 2.8 : 1.5), rationale: `Secteur financier : marge nette ${nm.toFixed(1)}% (FCF classique non applicable)`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.B3_cash_conv = { score_5: null, rationale: "Conversion cash indisponible", source: "N/D", dataType: "N/D" };
+  }
+
+  // B4: Management & allocation du capital (5) — buybacks/SBC/ROIC
+  if (shRate !== null && shRate !== undefined && isFinite(shRate)) {
+    let s = shRate <= -2.0 ? 4.6 : shRate <= -0.5 ? 4.0 : shRate <= 0.5 ? 3.2 : shRate <= 2.0 ? 2.1 : 1.0;
+    if (sbcLast !== null && isFinite(sbcLast)) {
+      if (sbcLast <= 5) s += 0.3;
+      else if (sbcLast > 20) s -= 1.0;
+    }
+    autoEval.B4_capital_alloc = { score_5: clamp5(s), rationale: `Actions ${shRate > 0 ? "+" : ""}${Number(shRate).toFixed(1)}%/an${sbcLast != null ? ` • SBC/FCF ${sbcLast.toFixed(0)}%` : ""}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.B4_capital_alloc = { score_5: null, rationale: "Allocation capital non documentée", source: "N/D", dataType: "N/D" };
+  }
+
+  // B5: Gouvernance & alignement actionnarial (4) — qualitatif pur (N/D par défaut sauf import/override)
+  autoEval.B5_governance = { score_5: null, rationale: "Critère qualitatif (à renseigner ou importer depuis OmniAnalyst)", source: "N/D", dataType: "N/D" };
+
+  // --- PILIER C : POTENTIEL DE CRÉATION DE VALEUR (20) ---
+  // C1: TAM & pénétration (3) — qualitatif pur
+  autoEval.C1_tam = { score_5: null, rationale: "TAM / pénétration non renseigné (importer fiche OmniAnalyst)", source: "N/D", dataType: "N/D" };
+
+  // C2: Croissance organique & parts de marché (4)
+  const caG = km.ca_5y ?? q.rev_cagr ?? km.ca_1y;
+  if (caG !== null && caG !== undefined && isFinite(caG)) {
+    const s = caG >= 20 ? 4.8 : caG >= 13 ? 4.1 : caG >= 7 ? 3.3 : caG >= 2 ? 2.4 : 1.0;
+    autoEval.C2_organic_growth = { score_5: clamp5(s), rationale: `CAGR CA ${caG > 0 ? "+" : ""}${Number(caG).toFixed(1)}%/an${km.ca_future != null ? ` • Futur est. ${km.ca_future > 0 ? "+" : ""}${km.ca_future}%` : ""}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.C2_organic_growth = { score_5: null, rationale: "Historique CA insuffisant", source: "N/D", dataType: "N/D" };
+  }
+
+  // C3: Expansion des marges & levier opérationnel (4)
+  const omDelta = deltaValid(q.op_margin);
+  if (omDelta !== null && isFinite(omDelta)) {
+    const s = omDelta >= 4 ? 4.7 : omDelta >= 1.5 ? 4.0 : omDelta >= -0.5 ? 3.2 : omDelta >= -3 ? 2.1 : 1.0;
+    autoEval.C3_margin_exp = { score_5: clamp5(s), rationale: `Évolution marge opé. : ${omDelta > 0 ? "+" : ""}${omDelta.toFixed(1)} pts (actuel ${lastValid(q.op_margin)?.toFixed(1) ?? "—"}%)`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.C3_margin_exp = { score_5: null, rationale: "Série de marges opé. insuffisante", source: "N/D", dataType: "N/D" };
+  }
+
+  // C4: Croissance BPA & FCF par action (5)
+  const epsFcfG = [km.eps_5y, km.eps_future, q.fcf_cagr].filter(v => v !== null && v !== undefined && isFinite(v));
+  if (epsFcfG.length) {
+    const avgG = epsFcfG.reduce((a, b) => a + b, 0) / epsFcfG.length;
+    const s = avgG >= 22 ? 4.8 : avgG >= 15 ? 4.2 : avgG >= 9 ? 3.4 : avgG >= 3 ? 2.4 : 1.0;
+    autoEval.C4_eps_fcf_growth = { score_5: clamp5(s), rationale: `Croissance BPA/FCF composite : ${avgG > 0 ? "+" : ""}${avgG.toFixed(1)}%/an`, source: srcLabel, dataType: "Réel & Consensus" };
+  } else {
+    autoEval.C4_eps_fcf_growth = { score_5: null, rationale: "Croissance BPA/FCF indisponible", source: "N/D", dataType: "N/D" };
+  }
+
+  // C5: Optionnalité & catalyseurs (4) — qualitatif / news catalyseurs
+  if (nf && nf.counts && nf.counts.catalysts >= 1 && nf.avgScore >= 2.0) {
+    autoEval.C5_optionality = { score_5: clamp5(3.5 + Math.min(1.2, nf.avgScore / 5)), rationale: `${nf.counts.catalysts} catalyseur(s) actif(s) • News ${nf.avgScore > 0 ? "+" : ""}${nf.avgScore.toFixed(1)}`, source: "News Flow", dataType: "Actualités" };
+  } else {
+    autoEval.C5_optionality = { score_5: null, rationale: "Optionnalité à qualifier (ou aucun catalyseur fort récent)", source: "N/D", dataType: "N/D" };
+  }
+
+  // --- PILIER D : DURABILITÉ & MOAT (15) ---
+  // D1: Solidité du Moat (5)
+  if (item.moat === "Large") {
+    autoEval.D1_moat = { score_5: 4.7, rationale: "Moat Large déclaré par l'utilisateur", source: "Saisie utilisateur", dataType: "Qualitatif" };
+  } else if (item.moat === "Étroit") {
+    autoEval.D1_moat = { score_5: 3.2, rationale: "Moat Étroit déclaré par l'utilisateur", source: "Saisie utilisateur", dataType: "Qualitatif" };
+  } else if (item.moat === "Inexistant") {
+    autoEval.D1_moat = { score_5: 1.2, rationale: "Moat Inexistant déclaré par l'utilisateur", source: "Saisie utilisateur", dataType: "Qualitatif" };
+  } else if (roicAvg !== null && fcfMAvg !== null) {
+    const s = (roicAvg >= 20 && fcfMAvg >= 18) ? 4.3 : (roicAvg >= 14 && fcfMAvg >= 12) ? 3.5 : (roicAvg >= 8 ? 2.6 : 1.5);
+    autoEval.D1_moat = { score_5: clamp5(s), rationale: `Moat estimé par persistance ROIC (${roicAvg.toFixed(0)}%) & FCF (${fcfMAvg.toFixed(0)}%)`, source: srcLabel, dataType: "Modèle" };
+  } else {
+    autoEval.D1_moat = { score_5: null, rationale: "Moat non qualifié", source: "N/D", dataType: "N/D" };
+  }
+
+  // D2: Position concurrentielle (3) — qualitatif pur sauf override
+  autoEval.D2_comp_pos = { score_5: null, rationale: "Structure concurrentielle à qualifier (import OmniAnalyst)", source: "N/D", dataType: "N/D" };
+
+  // D3: Résistance aux ruptures technologiques (3) — qualitatif pur sauf override
+  autoEval.D3_tech_resist = { score_5: null, rationale: "Risque de rupture tech. à qualifier (import OmniAnalyst)", source: "N/D", dataType: "N/D" };
+
+  // D4: Résilience revenus & modèle éco (2) — R² Hiboo + constance marges
+  if (reg && isFinite(reg.r2)) {
+    const r2p = reg.r2 * 100;
+    const s = r2p >= 85 ? 4.6 : r2p >= 70 ? 3.8 : r2p >= 50 ? 2.8 : 1.6;
+    autoEval.D4_resilience = { score_5: clamp5(s), rationale: `Régularité long terme R² = ${r2p.toFixed(0)}% • Cycle : ${item.cycle}`, source: "Régression Hiboo", dataType: "Réel" };
+  } else {
+    autoEval.D4_resilience = { score_5: null, rationale: "Historique insuffisant pour mesurer la résilience", source: "N/D", dataType: "N/D" };
+  }
+
+  // D5: Durée du potentiel de réinvestissement (2) — ROIC × croissance
+  if (roicAvg !== null && gComp.rate !== null) {
+    const s = (roicAvg >= 15 && gComp.rate >= 12) ? 4.5 : (roicAvg >= 12 && gComp.rate >= 7) ? 3.6 : (roicAvg >= 8 ? 2.6 : 1.5);
+    autoEval.D5_reinvest_runway = { score_5: clamp5(s), rationale: `ROIC ${roicAvg.toFixed(0)}% × Croissance ${gComp.rate > 0 ? "+" : ""}${gComp.rate}%`, source: srcLabel, dataType: "Modèle" };
+  } else {
+    autoEval.D5_reinvest_runway = { score_5: null, rationale: "Données insuffisantes", source: "N/D", dataType: "N/D" };
+  }
+
+  // --- PILIER E : RISQUES & ROBUSTESSE (10) ---
+  // E1: Bilan, dette, liquidité (3)
+  if (sectorModel.ignoreDebtEbitda) {
+    autoEval.E1_balance_sheet = { score_5: roeAvg != null ? clamp5(roeAvg >= 12 ? 3.8 : 2.8) : null, rationale: "Secteur financier : Dette/EBITDA ignoré (évalué via solvabilité/ROE)", source: srcLabel, dataType: "Modèle" };
+  } else if (ndLast !== null && isFinite(ndLast)) {
+    const s = ndLast < 0 ? 4.9 : ndLast <= 1.0 ? 4.3 : ndLast <= 2.0 ? 3.4 : ndLast <= 3.0 ? 2.1 : 0.8;
+    autoEval.E1_balance_sheet = { score_5: clamp5(s), rationale: `Dette Nette / EBITDA : ${ndLast.toFixed(2)}x${ndLast < 0 ? " (Cash net)" : ""}`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.E1_balance_sheet = { score_5: null, rationale: "Ratio d'endettement indisponible", source: "N/D", dataType: "N/D" };
+  }
+
+  // E2: Risques opérationnels & concentration (2) — qualitatif pur
+  autoEval.E2_op_conc = { score_5: null, rationale: "Concentration clients/fournisseurs à qualifier (import OmniAnalyst)", source: "N/D", dataType: "N/D" };
+
+  // E3: Risques tech, réglem. & géopolitiques (2) — News Flow macro/bad news si présent
+  if (nf && nf.counts && (nf.counts.bad > 0 || nf.counts.macro > 0)) {
+    const s = nf.avgScore <= -3.0 ? 1.2 : nf.avgScore <= -1.0 ? 2.3 : nf.avgScore >= 1.5 ? 3.8 : 3.0;
+    autoEval.E3_reg_geopol = { score_5: clamp5(s), rationale: `${nf.counts.macro || 0} news macro • ${nf.counts.bad || 0} alerte(s) • Score news ${nf.avgScore.toFixed(1)}`, source: "News Flow", dataType: "Actualités" };
+  } else {
+    autoEval.E3_reg_geopol = { score_5: null, rationale: "Risques réglem./géopolitiques à qualifier", source: "N/D", dataType: "N/D" };
+  }
+
+  // E4: Dilution, financement & acquisitions (2)
+  if (shRate !== null && shRate !== undefined && isFinite(shRate)) {
+    const s = shRate <= -1.0 ? 4.8 : shRate <= 0.3 ? 4.0 : shRate <= 1.5 ? 2.8 : shRate <= 3.5 ? 1.6 : 0.6;
+    autoEval.E4_dilution_ma = { score_5: clamp5(s), rationale: `Variation actions ${shRate > 0 ? "+" : ""}${Number(shRate).toFixed(1)}%/an`, source: srcLabel, dataType: "Réel" };
+  } else {
+    autoEval.E4_dilution_ma = { score_5: null, rationale: "Évolution actions indisponible", source: "N/D", dataType: "N/D" };
+  }
+
+  // E5: Cyclicité & exposition macro (1)
+  const beta1y = analytics && analytics.relative_strength && analytics.relative_strength.beta_1y;
+  const cycBase = (item.cycle || "").includes("Séculaire") || (item.cycle || "").includes("Défensif") || (item.cycle || "").includes("Refuge") ? 4.2
+    : (item.cycle || "").includes("Expansion") ? 3.3 : 2.3;
+  const betaAdj = (beta1y && isFinite(beta1y)) ? (beta1y <= 0.85 ? 0.5 : beta1y >= 1.5 ? -0.9 : 0) : 0;
+  autoEval.E5_cyclicality = {
+    score_5: clamp5(cycBase + betaAdj),
+    rationale: `Cycle : ${item.cycle}${beta1y ? ` • Bêta ${beta1y.toFixed(2)}` : ""}`,
+    source: beta1y ? "Bêta 1A + Profil" : "Profil cycle",
+    dataType: beta1y ? "Réel" : "Modèle"
+  };
+
+  // --- ASSEMBLAGE DES 5 PILIERS AVEC OVERRIDES UTILISATEUR & GESTION STRICTE N/D ---
+  const customPillarW = getOmniPillarWeights();
+  const overrides = (qualDoc && qualDoc.criteria_overrides) || {};
+  let totalCoveredWeight = 0;
+  let totalWeightedPoints = 0;
+  let totalCoveredRawPts = 0;
+  let anyLowPillarCov = false;
+
+  const pillarsOut = OMNI3_CONFIG.pillars.map(pDef => {
+    const pTargetW = customPillarW[pDef.id] ?? OMNI3_CONFIG.defaultPillarWeights[pDef.id];
+    const pDefSum = pDef.criteria.reduce((s, c) => s + c.weight, 0);
+    const scaleFactor = pDefSum > 0 ? (pTargetW / pDefSum) : 1;
+
+    let pCovW = 0, pEarned = 0;
+    const critList = pDef.criteria.map(cDef => {
+      const effW = +(cDef.weight * scaleFactor).toFixed(2);
+      const ov = overrides[cDef.id];
+      const auto = autoEval[cDef.id] || { score_5: null, rationale: "Donnée indisponible", source: "N/D", dataType: "N/D" };
+      const isOverridden = !!(ov && ov.score_5 !== undefined && ov.score_5 !== null && isFinite(Number(ov.score_5)));
+      const score_5 = isOverridden ? clamp5(ov.score_5) : auto.score_5;
+      const pts = score_5 !== null ? +((effW * score_5) / 5).toFixed(2) : null;
+      if (score_5 !== null) {
+        pCovW += effW;
+        pEarned += pts;
+      }
+      return {
+        id: cDef.id,
+        name: cDef.name,
+        kind: cDef.kind,
+        weight: effW,
+        score_5,
+        pts,
+        isOverridden,
+        rationale: isOverridden ? (ov.rationale || "Note personnalisée OmniAnalyst") : auto.rationale,
+        source: isOverridden ? (ov.source || qualDoc.author || "OmniAnalyst Import") : auto.source,
+        date: isOverridden ? (ov.date || qualDoc.updated_at || dateLabel) : dateLabel,
+        dataType: isOverridden ? "Qualitatif / Import" : auto.dataType
+      };
+    });
+
+    const pCoveragePct = pTargetW > 0 ? Math.round((pCovW / pTargetW) * 100) : 0;
+    if (pCoveragePct < 35) anyLowPillarCov = true;
+    // Score pilier renormalisé sur le poids couvert (jamais 0 pour les N/D)
+    const pNormPts = pCovW > 0 ? +((pEarned / pCovW) * pTargetW).toFixed(1) : null;
+    const pPct100 = pNormPts !== null && pTargetW > 0 ? Math.round((pNormPts / pTargetW) * 100) : null;
+
+    totalCoveredWeight += pCovW;
+    totalCoveredRawPts += pEarned;
+    if (pNormPts !== null) totalWeightedPoints += pNormPts;
+
+    return {
+      id: pDef.id,
+      name: pDef.name,
+      short: pDef.short,
+      color: pDef.color,
+      weight: pTargetW,
+      coveredWeight: +pCovW.toFixed(1),
+      coveragePct: pCoveragePct,
+      earnedRaw: +pEarned.toFixed(1),
+      scorePts: pNormPts,
+      score100: pPct100,
+      criteria: critList
+    };
+  });
+
+  const coveragePct = Math.round(Math.min(100, totalCoveredWeight));
+  const provisional = coveragePct < 65 || anyLowPillarCov || !!(analytics && analytics.isPreview);
+  // Note fondamentale /100 basée sur la somme des piliers couverts (renormalisée si un pilier entier est N/D)
+  const validPillarW = pillarsOut.filter(p => p.scorePts !== null).reduce((s, p) => s + p.weight, 0);
+  const fundamentalScore = validPillarW > 0
+    ? Math.max(0, Math.min(100, Math.round((totalWeightedPoints / validPillarW) * 100)))
+    : 0;
+
+  const confidence = computeOmniConfidence100(item, analytics, coveragePct, qualDoc, earningsCashDivergence);
+  const decision = computeOmniDecision(item, fundamentalScore, provisional, pillarsOut, scenarios, timing, confidence, downsidePct, supLbl, wf, nf, redFlags, qualDoc);
+
+  return {
+    version: OMNI3_CONFIG.version,
+    fundamentalScore,
+    provisional,
+    coveragePct,
+    confidence,
+    timing,
+    decision,
+    pillars: pillarsOut,
+    scenarios,
+    revDcf,
+    sectorModel,
+    lynchType: qualDoc.lynch_type || item.lynch || "Stalwart",
+    earningsCashDivergence,
+    fcfConvPct,
+    downsidePct,
+    supLbl,
+    revisions: prov.revisions || {},
+    qualDoc
+  };
+}
+
+function computeOmniDecision(item, fundScore, provisional, pillars, scenarios, timing, confidence, downsidePct, supLbl, wf, nf, redFlags, qualDoc) {
+  const pNow = item && item.price > 0 ? Number(item.price) : 0;
+  const pA = pillars.find(p => p.id === "A");
+  const pB = pillars.find(p => p.id === "B");
+  const pD = pillars.find(p => p.id === "D");
+  const priceRatio = pA && pA.scorePts !== null ? (pA.scorePts / pA.weight) : 0.5;
+  const qualRatio = pB && pB.scorePts !== null ? (pB.scorePts / pB.weight) : 0.5;
+  const moatRatio = pD && pD.scorePts !== null ? (pD.scorePts / pD.weight) : 0.5;
+
+  const expectedIrr = scenarios ? scenarios.weightedIrr : null;
+  const weightedTarget = scenarios ? scenarios.weightedTarget : null;
+  const nYrs = scenarios ? scenarios.nYrs : 4;
+  const hardVetos = (redFlags || []).filter(f => !f.tag.includes("Éligible PEA") && !f.tag.includes("Weinstein S4"));
+
+  const gradeObj = OMNI3_CONFIG.grades.find(g => fundScore >= g.min) || OMNI3_CONFIG.grades[OMNI3_CONFIG.grades.length - 1];
+
+  // Zones d'entrée (Attractive = prix offrant >= 12%/an vers cible pondérée ; Idéale = >= 15%/an)
+  const attractiveEntry = (weightedTarget && weightedTarget > 0) ? +(weightedTarget / Math.pow(1.12, nYrs)).toFixed(2) : (pNow > 0 ? +(pNow * 0.92).toFixed(2) : null);
+  const idealEntry = (weightedTarget && weightedTarget > 0) ? +(weightedTarget / Math.pow(1.15, nYrs)).toFixed(2) : (pNow > 0 ? +(pNow * 0.82).toFixed(2) : null);
+
+  // Règle d'or OmniAnalyst 3.0 : une excellente entreprise trop chère -> ATTENTE D'UN MEILLEUR PRIX
+  const isExpensive = (priceRatio < 0.50) || (expectedIrr !== null && expectedIrr < 9.0) || !!(wf && wf.isFomo);
+  const isHighQuality = (qualRatio >= 0.65 && moatRatio >= 0.60);
+
+  let verdict = "🟠 SURVEILLANCE / SPÉCULATION";
+  let verdictCode = "WATCH";
+  let verdictCls = "bg-amber-500/20 text-amber-200 border-amber-400/40";
+  let justification = "";
+
+  if (fundScore < 50 || (hardVetos.length >= 3 && qualRatio < 0.50)) {
+    verdict = "🔴 REJET";
+    verdictCode = "REJECT";
+    verdictCls = "bg-rose-500/25 text-rose-200 border-rose-400/45";
+    justification = `Score fondamental faible (${fundScore}/100)${hardVetos.length ? ` avec ${hardVetos.length} red flag(s)` : ""} : capital mieux employé ailleurs.`;
+  } else if (isExpensive && (fundScore >= 64 || isHighQuality)) {
+    verdict = "⏳ ATTENTE D'UN MEILLEUR PRIX";
+    verdictCode = "WAIT";
+    verdictCls = "bg-sky-500/20 text-sky-200 border-sky-400/40";
+    justification = `Entreprise de qualité (${fundScore}/100), mais valorisation tendue (${expectedIrr !== null ? "TRI " + expectedIrr + "%/an" : "Prix " + (pA ? pA.scorePts : "—") + "/" + (pA ? pA.weight : 30)}). Attendre un repli vers ${attractiveEntry ? fmtNum(attractiveEntry) + " " + item.currency : "la zone attractive"}.`;
+  } else if (fundScore >= 78 && !isExpensive && hardVetos.length === 0 && (expectedIrr === null || expectedIrr >= 13.0)) {
+    verdict = "🟢 ACHAT PRIORITAIRE";
+    verdictCode = "STRONG_BUY";
+    verdictCls = "bg-emerald-500/25 text-emerald-200 border-emerald-400/45";
+    justification = `Alignement rare Qualité + Prix (${fundScore}/100, TRI espéré ${expectedIrr !== null ? "+" + expectedIrr + "%/an" : "élevé"}, 0 veto).${timing.score < 5.5 ? " Timing encore prudent (" + timing.score + "/10) : entrer par paliers." : ""}`;
+  } else if (fundScore >= 68 && !isExpensive && hardVetos.length <= 1) {
+    verdict = "🟢 ACHAT PROGRESSIF";
+    verdictCode = "BUY_STEP";
+    verdictCls = "bg-teal-500/20 text-teal-200 border-teal-400/40";
+    justification = `Couple Qualité/Valorisation attractif (${fundScore}/100, TRI ${expectedIrr !== null ? "+" + expectedIrr + "%/an" : "positif"}). Entrée échelonnée recommandée.`;
+  } else {
+    verdict = "🟠 SURVEILLANCE / SPÉCULATION";
+    verdictCode = "WATCH";
+    verdictCls = "bg-amber-500/20 text-amber-200 border-amber-400/40";
+    justification = `Profil intermédiaire ou incertitude élevée (${fundScore}/100 • Conf. ${confidence.score}/100). À surveiller sans précipitation.`;
+  }
+
+  const invalidationList = (qualDoc && Array.isArray(qualDoc.invalidation_conditions) && qualDoc.invalidation_conditions.length)
+    ? qualDoc.invalidation_conditions
+    : [item.thesisExit, item.watchMetric12m ? `Dégradation de : ${item.watchMetric12m}` : null, "ROIC durablement inférieur au WACC ou rupture de marge FCF"].filter(Boolean);
+
+  return {
+    verdict,
+    verdictCode,
+    verdictCls,
+    gradeLabel: gradeObj.label,
+    gradeCls: gradeObj.cls,
+    justification,
+    attractiveEntry,
+    idealEntry,
+    expectedIrr,
+    downsidePct,
+    supLbl,
+    invalidationList
+  };
+}
+
+function findOmniSectorPeers(item, maxPeers = 5) {
+  const all = getAllTrackableStocks().filter(x => x.item && x.item.ticker !== item.ticker && x.item.price > 0);
+  const sameSec = all.filter(x => x.item.sector === item.sector);
+  const sameEng = all.filter(x => x.item.sector !== item.sector && getMacroEngine(x.item) === getMacroEngine(item));
+  const pool = [...sameSec, ...sameEng].slice(0, 12);
+  const scored = pool.map(entry => {
+    const sc = getUnifiedStockScores(entry.item);
+    const o3 = sc.omni3;
+    return {
+      source: entry.source,
+      sourceLabel: entry.sourceLabel,
+      item: entry.item,
+      fundScore: o3 ? o3.fundamentalScore : sc.conviction,
+      provisional: o3 ? o3.provisional : true,
+      confidence: o3 ? o3.confidence.score : 50,
+      timing: o3 ? o3.timing.score : 5.0,
+      irr: o3 && o3.scenarios ? o3.scenarios.weightedIrr : null,
+      verdict: o3 ? o3.decision.verdict : "—",
+      qualPts: o3 ? (o3.pillars[1].score100 ?? 50) : sc.qualScore,
+      valPts: o3 ? (o3.pillars[0].score100 ?? 50) : sc.potScore
+    };
+  });
+  scored.sort((a, b) => (b.fundScore - a.fundScore) || ((b.irr ?? -99) - (a.irr ?? -99)));
+  return scored.slice(0, maxPeers);
+}
+
+// ============================================================================
+// OMNIANALYST 3.0 — ÉDITION CRITÈRE, SCÉNARIOS, IMPORT JSON & PROMPT GENERATOR
+// ============================================================================
+function setOmniCriterionOverride(ticker, critId, scoreVal) {
+  state.omniQualitative = state.omniQualitative || {};
+  const doc = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {} };
+  doc.criteria_overrides = doc.criteria_overrides || {};
+  if (scoreVal === null || scoreVal === "auto") {
+    delete doc.criteria_overrides[critId];
+    showToast("↩️ Critère remis en calcul Auto / N/D");
+  } else {
+    const prev = doc.criteria_overrides[critId] || {};
+    const ratEl = document.getElementById("omniCritRatInput");
+    const srcEl = document.getElementById("omniCritSrcInput");
+    doc.criteria_overrides[critId] = {
+      score_5: Number(scoreVal),
+      rationale: (ratEl && ratEl.value.trim()) || prev.rationale || "Évaluation manuelle OmniAnalyst",
+      source: (srcEl && srcEl.value.trim()) || prev.source || "Saisie utilisateur",
+      date: new Date().toISOString().slice(0, 10)
+    };
+    showToast(`✅ Note ${scoreVal}/5 enregistrée sur ${critId}`);
+  }
+  doc.updated_at = new Date().toISOString().slice(0, 10);
+  state.omniQualitative[ticker] = doc;
+  saveLocalState();
+  renderStockModal();
+}
+
+function saveOmniCriterionText(ticker, critId) {
+  state.omniQualitative = state.omniQualitative || {};
+  const doc = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {} };
+  doc.criteria_overrides = doc.criteria_overrides || {};
+  const prev = doc.criteria_overrides[critId];
+  if (!prev || prev.score_5 === undefined) {
+    return showToast("Sélectionnez d'abord une note (0 à 5)", true);
+  }
+  const ratEl = document.getElementById("omniCritRatInput");
+  const srcEl = document.getElementById("omniCritSrcInput");
+  prev.rationale = ratEl ? ratEl.value.trim() : prev.rationale;
+  prev.source = srcEl ? srcEl.value.trim() : prev.source;
+  prev.date = new Date().toISOString().slice(0, 10);
+  doc.updated_at = prev.date;
+  state.omniQualitative[ticker] = doc;
+  saveLocalState();
+  renderStockModal();
+  showToast("💾 Justification sauvegardée");
+}
+
+function saveOmniScenariosForm(e, ticker) {
+  e.preventDefault();
+  const num = (id, def) => { const v = parseFloat((document.getElementById(id) || {}).value); return isFinite(v) ? v : def; };
+  const hYr = parseInt((document.getElementById("omScenHorizon") || {}).value, 10) || 2030;
+  const pBear = Math.max(0, Math.round(num("omBearProb", 25)));
+  const pBase = Math.max(0, Math.round(num("omBaseProb", 55)));
+  const pBull = Math.max(0, Math.round(num("omBullProb", 20)));
+  if (pBear + pBase + pBull !== 100) {
+    return showToast(`La somme des probabilités doit faire 100% (actuel : ${pBear + pBase + pBull}%)`, true);
+  }
+  state.omniQualitative = state.omniQualitative || {};
+  const doc = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {} };
+  doc.scenarios_2030 = {
+    horizon_year: hYr,
+    bear: { prob: pBear, rev_cagr: num("omBearG", 5), fcf_margin: num("omBearM", 15), dilution_yr: num("omBearD", 0.5), exit_multiple: num("omBearX", 15), rationale: (document.getElementById("omBearR") || {}).value || "" },
+    base: { prob: pBase, rev_cagr: num("omBaseG", 12), fcf_margin: num("omBaseM", 20), dilution_yr: num("omBaseD", 0), exit_multiple: num("omBaseX", 22), rationale: (document.getElementById("omBaseR") || {}).value || "" },
+    bull: { prob: pBull, rev_cagr: num("omBullG", 18), fcf_margin: num("omBullM", 25), dilution_yr: num("omBullD", -0.5), exit_multiple: num("omBullX", 28), rationale: (document.getElementById("omBullR") || {}).value || "" }
+  };
+  doc.updated_at = new Date().toISOString().slice(0, 10);
+  state.omniQualitative[ticker] = doc;
+  saveLocalState();
+  renderStockModal();
+  showToast("🔮 Scénarios prospectifs enregistrés !");
+}
+
+function resetOmniScenarios(ticker) {
+  if (state.omniQualitative && state.omniQualitative[ticker]) {
+    delete state.omniQualitative[ticker].scenarios_2030;
+    saveLocalState();
+  }
+  renderStockModal();
+  showToast("↩️ Scénarios réinitialisés sur le modèle auto");
+}
+
+function copyOmniPromptForStock(ticker, name) {
+  const promptTxt = `Analyse l'action ${name} (${ticker}) selon la méthode OmniAnalyst 3.0 (sources officielles récentes uniquement, ne jamais inventer de chiffre — mettre null si inconnu).
+À la fin de ton rapport, génère STRICTEMENT ce bloc JSON valide pour import direct dans PulseCap :
+\`\`\`json
+{
+  "ticker": "${ticker}",
+  "schema_version": "omni_3.0",
+  "updated_at": "${new Date().toISOString().slice(0, 10)}",
+  "author": "OmniAnalyst_Import",
+  "sector_model": "semis | saas | banks_fintech | industry_defense | mining_commodities | biotech_pharma | energy_infra | platforms_consumer",
+  "lynch_type": "Fast Grower | Stalwart | Cyclical | Slow Grower | Turnaround | Asset Play",
+  "criteria_overrides": {
+    "B1_unit_econ": { "score_5": 4, "rationale": "...", "source": "Rapport Annuel" },
+    "B4_capital_alloc": { "score_5": 4, "rationale": "...", "source": "Rapport Annuel" },
+    "B5_governance": { "score_5": 4, "rationale": "...", "source": "Proxy / AGM" },
+    "C1_tam": { "score_5": 4, "rationale": "...", "source": "Investor Day" },
+    "C5_optionality": { "score_5": 4, "rationale": "...", "source": "Guidance" },
+    "D1_moat": { "score_5": 5, "rationale": "...", "source": "Analyse stratégique" },
+    "D2_comp_pos": { "score_5": 4, "rationale": "...", "source": "Parts de marché" },
+    "D3_tech_resist": { "score_5": 4, "rationale": "...", "source": "R&D" },
+    "E2_op_conc": { "score_5": 3, "rationale": "...", "source": "10-K / UR" },
+    "E3_reg_geopol": { "score_5": 3, "rationale": "...", "source": "Risques 10-K" }
+  },
+  "scenarios_2030": {
+    "horizon_year": 2030,
+    "bear": { "prob": 20, "rev_cagr": 8, "fcf_margin": 20, "dilution_yr": 0.5, "exit_multiple": 16, "rationale": "..." },
+    "base": { "prob": 55, "rev_cagr": 15, "fcf_margin": 25, "dilution_yr": 0.0, "exit_multiple": 24, "rationale": "..." },
+    "bull": { "prob": 25, "rev_cagr": 22, "fcf_margin": 30, "dilution_yr": -0.5, "exit_multiple": 30, "rationale": "..." }
+  },
+  "risks_matrix": [
+    { "label": "Risque majeur 1", "prob": "Moyenne", "impact": "Élevé" }
+  ],
+  "invalidation_conditions": [
+    "Condition objective de sortie 1"
+  ]
+}
+\`\`\``;
+  navigator.clipboard.writeText(promptTxt).then(() => showToast("📋 Prompt JSON OmniAnalyst 3.0 copié !")).catch(() => alert(promptTxt));
+}
+
+function importOmniJsonForStock(ticker) {
+  const el = document.getElementById("omniJsonImportArea");
+  if (!el || !el.value.trim()) return showToast("Collez d'abord un bloc JSON", true);
+  try {
+    let raw = el.value.trim();
+    const m = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (m) raw = m[1].trim();
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object") throw new Error("Objet JSON invalide");
+
+    state.omniQualitative = state.omniQualitative || {};
+    const prev = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {} };
+    const mergedOv = { ...(prev.criteria_overrides || {}) };
+    if (obj.criteria_overrides && typeof obj.criteria_overrides === "object") {
+      Object.entries(obj.criteria_overrides).forEach(([k, v]) => {
+        if (v && v.score_5 !== null && v.score_5 !== undefined && isFinite(Number(v.score_5))) {
+          mergedOv[k] = {
+            score_5: Math.max(0, Math.min(5, Number(v.score_5))),
+            rationale: String(v.rationale || "Import OmniAnalyst"),
+            source: String(v.source || "OmniAnalyst 3.0"),
+            date: String(v.date || obj.updated_at || new Date().toISOString().slice(0, 10))
+          };
+        }
+      });
+    }
+    state.omniQualitative[ticker] = {
+      ...prev,
+      schema_version: "omni_3.0",
+      updated_at: String(obj.updated_at || new Date().toISOString().slice(0, 10)),
+      author: String(obj.author || "OmniAnalyst_Import"),
+      sector_model: OMNI3_SECTOR_MODELS[obj.sector_model] ? obj.sector_model : prev.sector_model,
+      lynch_type: obj.lynch_type || prev.lynch_type,
+      criteria_overrides: mergedOv,
+      scenarios_2030: obj.scenarios_2030 || prev.scenarios_2030,
+      risks_matrix: Array.isArray(obj.risks_matrix) ? obj.risks_matrix : prev.risks_matrix,
+      invalidation_conditions: Array.isArray(obj.invalidation_conditions) ? obj.invalidation_conditions : prev.invalidation_conditions
+    };
+    saveLocalState();
+    activeOmniSubTab = "scorecard";
+    renderStockModal();
+    showToast("✅ Fiche OmniAnalyst 3.0 importée !");
+  } catch (err) {
+    showToast("Erreur JSON : " + err.message, true);
+  }
+}
+
+function saveOmniSnapshotNow(ticker, omni3, fitPct, price) {
+  state.omniSnapshots = state.omniSnapshots || {};
+  const arr = Array.isArray(state.omniSnapshots[ticker]) ? state.omniSnapshots[ticker] : [];
+  const today = new Date().toISOString().slice(0, 10);
+  const snap = {
+    date: today,
+    model_version: OMNI3_CONFIG.version,
+    price: price,
+    fundamental_score: omni3.fundamentalScore,
+    provisional: omni3.provisional,
+    confidence_score: omni3.confidence.score,
+    timing_score: omni3.timing.score,
+    fit_score: fitPct,
+    verdict: omni3.decision.verdict,
+    pillars: Object.fromEntries(omni3.pillars.map(p => [p.id, p.scorePts]))
+  };
+  const last = arr[arr.length - 1];
+  if (last && last.date === today && last.model_version === snap.model_version) {
+    arr[arr.length - 1] = snap;
+  } else {
+    arr.push(snap);
+  }
+  state.omniSnapshots[ticker] = arr.slice(-40);
+  saveLocalState();
+}
+
+function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM) {
+  const isLegacy = state.scoringModel === "v417";
+  const subBtn = (k, lbl) => `<button type="button" onclick="activeOmniSubTab='${k}';renderStockModal()" class="shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold transition ${activeOmniSubTab===k ? 'bg-sky-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}">${lbl}</button>`;
+
+  const topSummary = `
+    <div class="glass-card p-3.5 space-y-3 border border-sky-500/30">
+      <div class="flex items-start justify-between gap-2 flex-wrap">
+        <div class="space-y-0.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-extrabold text-white">🎯 OmniAnalyst 3.0</span>
+            <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">${o3.sectorModel.label}</span>
+            <span class="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300">${o3.lynchType}</span>
+            ${o3.provisional ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40" title="Certains critères qualitatifs sont N/D (non assimilés à zéro)">⚠️ Provisoire • Couv. ${o3.coveragePct}%</span>` : `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">✓ Complet (${o3.coveragePct}%)</span>`}
+          </div>
+          <div class="text-[10.5px] text-slate-400">Séparation stricte : Fondamental (/100) • Confiance (/100) • Timing (/10) • Fit Portefeuille</div>
+        </div>
+        <button type="button" onclick="setScoringModel('${isLegacy ? 'omni3' : 'v417'}')" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-white">
+          ${isLegacy ? 'Passer en Omni 3.0' : 'Comparer v4.17'}
+        </button>
+      </div>
+
+      <!-- 3 INDICATEURS OMNIANALYST 3.0 STRICTEMENT SÉPARÉS -->
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="bg-slate-950/85 rounded-xl p-2.5 border ${o3.decision.gradeCls}">
+          <div class="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">Fondamental</div>
+          <div class="text-xl font-extrabold text-white mt-0.5">${o3.fundamentalScore}<span class="text-xs text-slate-400">/100</span></div>
+          <div class="text-[10px] font-bold mt-0.5">${o3.decision.gradeLabel}</div>
+        </div>
+        <div class="bg-slate-950/85 rounded-xl p-2.5 border border-slate-800">
+          <div class="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">🛡️ Confiance</div>
+          <div class="text-xl font-extrabold ${o3.confidence.score >= 75 ? 'text-emerald-300' : o3.confidence.score >= 55 ? 'text-sky-300' : 'text-amber-300'} mt-0.5">${o3.confidence.score}<span class="text-xs text-slate-400">/100</span></div>
+          <div class="text-[10px] text-slate-300 font-semibold mt-0.5">${o3.confidence.label}</div>
+        </div>
+        <div class="bg-slate-950/85 rounded-xl p-2.5 border border-slate-800">
+          <div class="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">⏱️ Timing</div>
+          <div class="text-xl font-extrabold ${o3.timing.score >= 7 ? 'text-emerald-300' : o3.timing.score >= 5 ? 'text-sky-300' : 'text-amber-300'} mt-0.5">${o3.timing.score.toFixed(1).replace(".", ",")}<span class="text-xs text-slate-400">/10</span></div>
+          <div class="text-[10px] text-slate-300 font-semibold mt-0.5">${o3.timing.label}</div>
+        </div>
+      </div>
+
+      <!-- CARTE DÉCISION OPÉRATIONNELLE -->
+      <div class="rounded-xl p-3 border ${o3.decision.verdictCls} space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="font-extrabold text-sm">${o3.decision.verdict}</div>
+          <div class="text-[11px] font-bold">TRI espéré ${o3.scenarios ? o3.scenarios.horizonYear : 2030} : <span class="text-white">${o3.decision.expectedIrr !== null ? (o3.decision.expectedIrr > 0 ? "+" : "") + o3.decision.expectedIrr.toFixed(1).replace(".", ",") + "%/an" : "—"}</span></div>
+        </div>
+        <p class="text-[11px] opacity-95 leading-snug">${o3.decision.justification}</p>
+        <div class="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/10 text-center text-[10px]">
+          <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Zone attractive</div><div class="font-extrabold text-white">${o3.decision.attractiveEntry ? fmtNum(o3.decision.attractiveEntry) + " " + item.currency : "—"}</div></div>
+          <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Zone idéale</div><div class="font-extrabold text-emerald-300">${o3.decision.idealEntry ? fmtNum(o3.decision.idealEntry) + " " + item.currency : "—"}</div></div>
+          <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Downside (${o3.supLbl})</div><div class="font-extrabold text-rose-300">-${o3.downsidePct.toFixed(1).replace(".", ",")}%</div></div>
+        </div>
+      </div>
+
+      <!-- SOUS-NAVIGATION INTERNE OMNI 3.0 -->
+      <div class="flex gap-1.5 overflow-x-auto pill-scroll pt-0.5">
+        ${subBtn("scorecard", "📊 5 Piliers & 25 Critères")}
+        ${subBtn("scenarios", "🔮 Scénarios 2030 & Rev-DCF")}
+        ${subBtn("timing", "⏱️ Timing, Confiance & Secteur")}
+        ${subBtn("peers", "⚖️ Pairs, Risques & Hist.")}
+        ${subBtn("import", "📥 Import Omni JSON")}
+      </div>
+    </div>
+  `;
+
+  let subHtml = "";
+
+  if (activeOmniSubTab === "scorecard") {
+    subHtml = `
+      <div class="space-y-2.5 text-xs">
+        <div class="glass-card p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white">Contribution des 5 Piliers (Formule : Poids × Note/5)</span>
+            <span class="text-[10px] text-slate-400">Cliquez un critère pour éditer / sourcer</span>
+          </div>
+          ${o3.pillars.map(p => {
+            const pct = p.score100 ?? 0;
+            return `<div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-slate-100">${p.id}. ${p.name} <span class="text-[9.5px] text-slate-400 font-normal">(couv. ${p.coveragePct}%)</span></span>
+                <span class="font-extrabold" style="color:${p.color}">${p.scorePts !== null ? p.scorePts.toFixed(1).replace(".", ",") : "N/D"} / ${p.weight}</span>
+              </div>
+              <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+                <div class="h-full rounded-full" style="width:${pct}%;background:${p.color}"></div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+
+        ${o3.pillars.map(p => `
+          <div class="glass-card p-3 space-y-1.5">
+            <div class="flex items-center justify-between pb-1 border-b border-slate-800/80">
+              <span class="font-extrabold text-[11.5px]" style="color:${p.color}">${p.id}. ${p.name}</span>
+              <span class="text-[10.5px] font-bold text-slate-300">${p.scorePts !== null ? p.scorePts.toFixed(1).replace(".", ",") : "N/D"} / ${p.weight} pts</span>
+            </div>
+            ${p.criteria.map(c => {
+              const isOpen = activeOmniCritId === c.id;
+              const badgeCls = c.score_5 === null
+                ? "bg-slate-800 text-slate-400 border-slate-700"
+                : c.score_5 >= 4 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+                : c.score_5 >= 3 ? "bg-sky-500/20 text-sky-300 border-sky-500/35"
+                : c.score_5 >= 2 ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
+                : "bg-rose-500/20 text-rose-300 border-rose-500/35";
+              return `
+                <div class="rounded-xl bg-slate-900/65 border ${isOpen ? 'border-sky-500/50' : 'border-slate-800/70'} p-2 space-y-1.5">
+                  <div onclick="activeOmniCritId=(activeOmniCritId==='${c.id}'?null:'${c.id}');renderStockModal()" class="flex items-center justify-between gap-2 cursor-pointer">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-slate-100 text-[11px] flex items-center gap-1.5 flex-wrap">
+                        <span>${c.name}</span>
+                        <span class="text-[9px] text-slate-400">(${c.weight} pts)</span>
+                        ${c.isOverridden ? `<span class="text-[8.5px] px-1 rounded bg-sky-500/25 text-sky-200 font-bold">Perso</span>` : ""}
+                      </div>
+                      <div class="text-[10px] text-slate-400 truncate">${c.rationale}</div>
+                    </div>
+                    <div class="shrink-0 text-right">
+                      <span class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border ${badgeCls}">${c.score_5 !== null ? c.score_5.toFixed(1).replace(".", ",") + "/5" : "N/D"}</span>
+                      <div class="text-[9px] text-slate-500 mt-0.5">${c.pts !== null ? c.pts.toFixed(1).replace(".", ",") + " pts" : "Exclu"}</div>
+                    </div>
+                  </div>
+                  ${isOpen ? `
+                    <div class="pt-2 border-t border-slate-800 space-y-2 text-[10.5px]">
+                      <div class="flex items-center justify-between text-slate-400 flex-wrap gap-1">
+                        <span>Source : <b class="text-slate-200">${c.source}</b> (${c.date})</span>
+                        <span>Type : <b class="text-sky-300">${c.dataType}</b></span>
+                      </div>
+                      <div class="flex items-center gap-1 flex-wrap">
+                        <span class="text-slate-400 mr-1">Noter (0–5) :</span>
+                        ${[0, 1, 2, 3, 4, 5].map(v => `<button type="button" onclick="setOmniCriterionOverride('${ticker}','${c.id}',${v})" class="px-2 py-0.5 rounded-md font-extrabold ${c.isOverridden && Math.round(c.score_5)===v ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'}">${v}</button>`).join("")}
+                        ${c.isOverridden ? `<button type="button" onclick="setOmniCriterionOverride('${ticker}','${c.id}','auto')" class="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 font-semibold ml-auto">↩️ Auto</button>` : ""}
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <input id="omniCritRatInput" value="${(c.rationale || "").replace(/"/g, "&quot;")}" placeholder="Justification / preuve chiffrée..." class="p-1.5 text-[10.5px]" />
+                        <div class="flex gap-1">
+                          <input id="omniCritSrcInput" value="${(c.source || "").replace(/"/g, "&quot;")}" placeholder="Source (ex. 10-K 2025)" class="flex-1 p-1.5 text-[10.5px]" />
+                          <button type="button" onclick="saveOmniCriterionText('${ticker}','${c.id}')" class="px-2.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 font-bold">💾</button>
+                        </div>
+                      </div>
+                    </div>
+                  ` : ""}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `).join("")}
+      </div>
+    `;
+  } else if (activeOmniSubTab === "scenarios") {
+    const sc = o3.scenarios;
+    const rd = o3.revDcf;
+    subHtml = `
+      <div class="space-y-3 text-xs">
+        <!-- REVERSE DCF (MAUBOUSSIN) -->
+        <div class="glass-card p-3.5 space-y-2 border border-violet-500/30">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-bold text-violet-300">🔄 Reverse DCF — Attentes intégrées dans le cours</div>
+            ${rd ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-violet-500/20 text-violet-200">WACC ${rd.waccPct}% • g∞ ${rd.terminalPct}%</span>` : ""}
+          </div>
+          ${rd ? `
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="bg-slate-900/80 rounded-xl p-2"><div class="text-[10px] text-slate-400">Base ${rd.cfLabel}</div><div class="font-extrabold text-white text-sm">${fmtNum(rd.baseCfPs)} ${item.currency}</div></div>
+              <div class="bg-slate-900/80 rounded-xl p-2 border border-violet-400/40"><div class="text-[10px] text-violet-300">Croiss. implicite 10A</div><div class="font-extrabold text-violet-200 text-sm">${rd.impliedGrowthPct > 0 ? "+" : ""}${rd.impliedGrowthPct.toFixed(1).replace(".", ",")}%/an</div></div>
+              <div class="bg-slate-900/80 rounded-xl p-2"><div class="text-[10px] text-slate-400">Verdict attentes</div><div class="font-extrabold text-xs mt-0.5 ${rd.impliedGrowthPct <= 10 ? 'text-emerald-300' : rd.impliedGrowthPct <= 18 ? 'text-sky-300' : 'text-amber-300'}">${rd.impliedGrowthPct <= 10 ? 'Exigences modérées' : rd.impliedGrowthPct <= 18 ? 'Exigences équilibrées' : 'Exigences élevées'}</div></div>
+            </div>
+            <p class="text-[10.5px] text-slate-300">Au cours de <b>${fmtNum(item.price)} ${item.currency}</b>, le marché anticipe une croissance annuelle composée de <b>${rd.impliedGrowthPct > 0 ? "+" : ""}${rd.impliedGrowthPct.toFixed(1).replace(".", ",")}%/an</b> sur 10 ans (puis ${rd.terminalPct}% à l'infini).</p>
+          ` : `<p class="text-slate-400">Reverse DCF indisponible : FCF/BNPA de base négatif ou manquant.</p>`}
+        </div>
+
+        ${sc ? `
+          <!-- TABLEAU COMPARATIF BEAR / BASE / BULL -->
+          <div class="glass-card p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="font-bold text-white">🔮 Scénarios Prospectifs ${sc.horizonYear} (Σ Probas = 100%)</div>
+                <div class="text-[10px] text-slate-400">Source : ${sc.sourceTag} • Métrique : ${sc.metricLabel} (${sc.metric0 != null ? fmtNum(sc.metric0) + " " + item.currency : "—"})</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[10px] text-slate-400">Cible pondérée ${sc.horizonYear}</div>
+                <div class="font-extrabold text-emerald-300 text-sm">${fmtNum(sc.weightedTarget)} ${item.currency} (${sc.weightedIrr > 0 ? "+" : ""}${sc.weightedIrr.toFixed(1).replace(".", ",")}%/an)</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              ${[["bear","🐻 Bear","border-rose-500/35 text-rose-300"],["base","🎯 Base","border-sky-500/35 text-sky-300"],["bull","🐂 Bull","border-emerald-500/35 text-emerald-300"]].map(([k, lbl, cls]) => {
+                const s = sc[k];
+                return `<div class="bg-slate-900/80 rounded-xl p-2.5 border ${cls.split(" ")[0]} space-y-1">
+                  <div class="flex justify-between items-center font-extrabold ${cls.split(" ")[1]}"><span>${lbl}</span><span>${s.prob}%</span></div>
+                  <div class="text-base font-extrabold text-white">${fmtNum(s.targetPrice)} ${item.currency}</div>
+                  <div class="text-[10.5px] font-bold ${s.irrPct >= 12 ? 'text-emerald-300' : s.irrPct >= 6 ? 'text-sky-300' : 'text-rose-300'}">TRI ${s.irrPct > 0 ? "+" : ""}${s.irrPct.toFixed(1).replace(".", ",")}%/an (${s.totalRetPct > 0 ? "+" : ""}${s.totalRetPct.toFixed(0)}%)</div>
+                  <div class="text-[9.5px] text-slate-400 pt-1 border-t border-slate-800 space-y-0.5">
+                    <div>CA : <b>${s.rev_cagr > 0 ? "+" : ""}${s.rev_cagr}%/an</b> • Marge : <b>${s.fcf_margin}%</b></div>
+                    <div>Dilution : <b>${s.dilution_yr > 0 ? "+" : ""}${s.dilution_yr}%/an</b> • Mult. : <b>${s.exit_multiple}x</b></div>
+                    ${s.projRevM ? `<div>CA ${sc.horizonYear} : <b>${fmtCompactMoneyM(s.projRevM)}</b> • FCF : <b>${fmtCompactMoneyM(s.projFcfM)}</b></div>` : ""}
+                  </div>
+                </div>`;
+              }).join("")}
+            </div>
+            <div class="h-44 pt-1"><canvas id="omniScenChart"></canvas></div>
+          </div>
+
+          <!-- FORMULAIRE D'AJUSTEMENT DES 3 SCÉNARIOS -->
+          <form onsubmit="saveOmniScenariosForm(event,'${ticker}')" class="glass-card p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-slate-200">✏️ Personnaliser vos hypothèses Bear / Base / Bull</span>
+              <div class="flex items-center gap-1.5">
+                <select id="omScenHorizon" class="p-1 text-[10.5px] font-bold">
+                  ${[2028, 2029, 2030, 2031].map(y => `<option value="${y}" ${sc.horizonYear===y?'selected':''}>Horizon ${y}</option>`).join("")}
+                </select>
+                ${sc.isCustom ? `<button type="button" onclick="resetOmniScenarios('${ticker}')" class="text-[10px] text-rose-300 underline">Auto</button>` : ""}
+              </div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-[10px] text-left border-collapse">
+                <thead><tr class="text-slate-400 border-b border-slate-800"><th class="py-1">Scén.</th><th>Proba%</th><th>CA%/an</th><th>Marge%</th><th>Dilut.%</th><th>Mult.x</th></tr></thead>
+                <tbody>
+                  ${[["Bear","omBear",sc.bear,"text-rose-300"],["Base","omBase",sc.base,"text-sky-300"],["Bull","omBull",sc.bull,"text-emerald-300"]].map(([lbl, pfx, s, col]) => `
+                    <tr class="border-b border-slate-800/50">
+                      <td class="py-1 font-bold ${col}">${lbl}</td>
+                      <td><input id="${pfx}Prob" type="number" step="5" value="${s.prob}" class="w-12 p-1 text-center" /></td>
+                      <td><input id="${pfx}G" type="number" step="0.5" value="${s.rev_cagr}" class="w-14 p-1 text-center" /></td>
+                      <td><input id="${pfx}M" type="number" step="0.5" value="${s.fcf_margin}" class="w-14 p-1 text-center" /></td>
+                      <td><input id="${pfx}D" type="number" step="0.1" value="${s.dilution_yr}" class="w-14 p-1 text-center" /></td>
+                      <td><input id="${pfx}X" type="number" step="0.5" value="${s.exit_multiple}" class="w-14 p-1 text-center" /></td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+            <button type="submit" class="w-full py-2 rounded-xl bg-sky-500 text-slate-950 font-extrabold text-xs">💾 Recalculer &amp; sauvegarder les scénarios</button>
+          </form>
+        ` : `<div class="glass-card p-4 text-slate-400">Scénarios indisponibles sans cours actif.</div>`}
+      </div>
+    `;
+  } else if (activeOmniSubTab === "timing") {
+    const rev = o3.revisions || {};
+    subHtml = `
+      <div class="space-y-3 text-xs">
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white">⏱️ Indice de Timing indépendant : <b class="text-sky-300">${o3.timing.score.toFixed(1).replace(".", ",")}/10</b></span>
+            <span class="text-[10px] text-slate-400">RS : ${o3.timing.rsSource}</span>
+          </div>
+          ${o3.timing.components.map(c => {
+            const pct = Math.round((c.pts / c.max) * 100);
+            const bar = pct >= 70 ? "bg-emerald-400" : pct >= 45 ? "bg-sky-400" : "bg-amber-400";
+            return `<div class="space-y-0.5">
+              <div class="flex justify-between text-[11px]"><span class="text-slate-200 font-semibold">${c.name}</span><span class="font-extrabold text-white">${c.pts.toFixed(1).replace(".", ",")} / ${c.max.toFixed(0)}</span></div>
+              <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${bar} h-full rounded-full" style="width:${pct}%"></div></div>
+              <div class="text-[10px] text-slate-400">${c.detail}</div>
+            </div>`;
+          }).join("")}
+        </div>
+
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white">🛡️ Indice de Confiance Documentaire : <b class="text-emerald-300">${o3.confidence.score}/100</b></span>
+            <span class="text-[10px] text-slate-400">${o3.confidence.label}</span>
+          </div>
+          ${o3.confidence.components.map(c => {
+            const bar = c.score >= 75 ? "bg-emerald-400" : c.score >= 50 ? "bg-sky-400" : "bg-amber-400";
+            return `<div class="space-y-0.5">
+              <div class="flex justify-between text-[11px]"><span class="text-slate-200 font-semibold">${c.name}</span><span class="font-extrabold text-white">${c.score}/100</span></div>
+              <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${bar} h-full rounded-full" style="width:${c.score}%"></div></div>
+              <div class="text-[10px] text-slate-400">${c.detail}</div>
+            </div>`;
+          }).join("")}
+          ${o3.earningsCashDivergence ? `<div class="text-[10.5px] p-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200">⚠️ <b>Alerte qualité des résultats :</b> conversion Résultat Net → FCF faible (${o3.fcfConvPct}%). Vérifier BFR, CapEx ou éléments non-cash.</div>` : ""}
+          ${(rev.eps_rev_30d_pct != null || rev.eps_rev_90d_pct != null || rev.target_rev_30d_pct != null) ? `
+            <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800 text-[10.5px]">
+              <div class="bg-slate-900/70 rounded-lg p-2">Rév. BNPA 30j / 90j : <b class="text-white">${rev.eps_rev_30d_pct != null ? (rev.eps_rev_30d_pct > 0 ? "+" : "") + rev.eps_rev_30d_pct + "%" : "—"} / ${rev.eps_rev_90d_pct != null ? (rev.eps_rev_90d_pct > 0 ? "+" : "") + rev.eps_rev_90d_pct + "%" : "—"}</b></div>
+              <div class="bg-slate-900/70 rounded-lg p-2">Rév. Objectif 30j / 90j : <b class="text-white">${rev.target_rev_30d_pct != null ? (rev.target_rev_30d_pct > 0 ? "+" : "") + rev.target_rev_30d_pct + "%" : "—"} / ${rev.target_rev_90d_pct != null ? (rev.target_rev_90d_pct > 0 ? "+" : "") + rev.target_rev_90d_pct + "%" : "—"}</b></div>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="font-bold text-teal-300">🏭 Modèle Sectoriel Adaptatif : ${o3.sectorModel.label}</div>
+          <div class="text-[10.5px] text-slate-300"><b>Méthode de valo :</b> ${o3.sectorModel.valMethod}</div>
+          <div class="flex flex-wrap gap-1">${o3.sectorModel.keyMetrics.map(m => `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 text-[10px]">✓ ${m}</span>`).join("")}</div>
+          <div class="text-[10px] text-amber-300"><b>Métriques à ignorer / nuancer :</b> ${o3.sectorModel.ignoreMetrics.join(" • ")}</div>
+        </div>
+      </div>
+    `;
+  } else if (activeOmniSubTab === "peers") {
+    const peers = findOmniSectorPeers(item, 5);
+    const bestPeer = peers[0] || null;
+    const betterAlt = bestPeer && bestPeer.fundScore > o3.fundamentalScore + 3;
+    const snaps = (state.omniSnapshots && state.omniSnapshots[ticker]) || [];
+    const rHist = (remoteScoreHistory && remoteScoreHistory[ticker]) || [];
+
+    subHtml = `
+      <div class="space-y-3 text-xs">
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-bold text-white">⚖️ Concurrents &amp; Alternatives dans PulseCap</div>
+            <span class="text-[10px] text-slate-400">${item.sector}</span>
+          </div>
+          ${betterAlt ? `
+            <div class="p-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10.5px] flex items-center justify-between gap-2">
+              <span>💡 Meilleure alternative actuelle : <b>${bestPeer.item.name}</b> (${bestPeer.fundScore}/100 vs ${o3.fundamentalScore}/100${bestPeer.irr != null ? ", TRI " + bestPeer.irr + "%/an" : ""}).</span>
+              <button type="button" onclick="openCompareModal('${source}','${ticker}','${bestPeer.source}','${bestPeer.item.ticker}')" class="shrink-0 px-2 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[10px]">Duel</button>
+            </div>
+          ` : `<div class="text-[10.5px] text-emerald-300">✅ ${item.name} figure parmi les meilleures opportunités de son secteur dans votre univers.</div>`}
+          <div class="space-y-1.5">
+            ${peers.length ? peers.map(pr => `
+              <div class="bg-slate-900/75 rounded-xl p-2 flex items-center justify-between gap-2 border border-slate-800">
+                <div class="min-w-0">
+                  <div class="font-bold text-white truncate">${pr.item.name} <span class="text-[9.5px] text-slate-400 font-normal">(${pr.sourceLabel})</span></div>
+                  <div class="text-[10px] text-slate-400">Fond. <b class="text-white">${pr.fundScore}/100</b> • Conf. ${pr.confidence}% • Timing ${pr.timing.toFixed(1)}/10${pr.irr != null ? ` • TRI ${pr.irr > 0 ? "+" : ""}${pr.irr}%/an` : ""}</div>
+                </div>
+                <div class="flex gap-1 shrink-0">
+                  <button type="button" onclick="openCompareModal('${source}','${ticker}','${pr.source}','${pr.item.ticker}')" class="px-2 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/35 text-[10px] font-bold">⚖️</button>
+                  ${source === "portfolio" ? `<button type="button" onclick="openSwitchModal('${ticker}','${pr.source}','${pr.item.ticker}')" class="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-400/35 text-[10px] font-bold">🔀</button>` : ""}
+                </div>
+              </div>
+            `).join("") : `<div class="text-slate-400">Aucun pair sectoriel coté détecté dans vos listes.</div>`}
+          </div>
+        </div>
+
+        <!-- RISQUES & INVALIDATION -->
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="font-bold text-rose-300">⚠️ Matrice des Risques &amp; Conditions d'invalidation</div>
+          ${(o3.qualDoc && Array.isArray(o3.qualDoc.risks_matrix) && o3.qualDoc.risks_matrix.length) ? `
+            <div class="space-y-1">
+              ${o3.qualDoc.risks_matrix.map(rm => `<div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"><span class="text-slate-200">${rm.label}</span><span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200">P: ${rm.prob || "?"} • I: ${rm.impact || "?"}</span></div>`).join("")}
+            </div>
+          ` : `<div class="text-[10.5px] text-slate-400">Risques qualitatifs détaillés non encore importés (onglet Import Omni JSON).</div>`}
+          <div class="pt-1 border-t border-slate-800 space-y-1">
+            <div class="text-[10px] font-bold text-slate-300">🚪 Conditions d'invalidation de la thèse :</div>
+            ${o3.decision.invalidationList.map(inv => `<div class="text-[10.5px] text-rose-200">• ${inv}</div>`).join("")}
+          </div>
+        </div>
+
+        <!-- HISTORIQUE FIGÉ DES ANALYSES -->
+        <div class="glass-card p-3.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-sky-300">🕒 Historique figé des analyses (${snaps.length} snapshots)</span>
+            <button type="button" onclick="saveOmniSnapshotNow('${ticker}', getUnifiedStockScores(state['${source}'].find(x=>x.ticker==='${ticker}')).omni3, ${Math.round((balM.total/50)*100)}, ${item.price});renderStockModal();showToast('📸 Snapshot OmniAnalyst 3.0 figé !')" class="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35 text-[10px] font-bold">📸 Figer aujourd'hui</button>
+          </div>
+          ${snaps.length ? `
+            <div class="space-y-1 max-h-40 overflow-y-auto">
+              ${[...snaps].reverse().slice(0, 8).map(sn => `<div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px]">
+                <span class="text-slate-300 font-mono">${sn.date} <span class="text-slate-500">(${sn.model_version})</span></span>
+                <span>Cours <b>${fmtNum(sn.price)}</b> • Fond. <b class="text-emerald-300">${sn.fundamental_score}/100</b> • Tim. ${sn.timing_score}/10</span>
+              </div>`).join("")}
+            </div>
+          ` : `<div class="text-[10.5px] text-slate-400">Cliquez sur « 📸 Figer aujourd'hui » pour archiver un point de référence immuable (${rHist.length} pts cours/consensus sur GitHub).</div>`}
+        </div>
+      </div>
+    `;
+  } else if (activeOmniSubTab === "import") {
+    const curJson = JSON.stringify(o3.qualDoc || {}, null, 2);
+    subHtml = `
+      <div class="glass-card p-3.5 space-y-2.5 text-xs">
+        <div class="font-bold text-emerald-300">📥 Couche Qualitative OmniAnalyst 3.0 (0 € API)</div>
+        <p class="text-[11px] text-slate-300 leading-relaxed">Pour faire passer l'<b>Indice de Confiance</b> au-dessus de 90/100 sur vos convictions clés, copiez le prompt structuré ci-dessous dans votre analyse OmniAnalyst, puis collez le JSON généré ici.</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="copyOmniPromptForStock('${ticker}','${item.name.replace(/'/g, "\\'")}')" class="px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-200 border border-sky-400/40 font-bold text-[11px]">📋 Copier le Prompt JSON OmniAnalyst 3.0</button>
+          <button type="button" onclick="navigator.clipboard.writeText(JSON.stringify(state.omniQualitative||{},null,2)).then(()=>showToast('📋 omni_qualitative.json copié !'))" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 font-semibold text-[11px]">📤 Exporter tout omni_qualitative.json</button>
+        </div>
+        <textarea id="omniJsonImportArea" rows="8" placeholder='Collez ici le bloc JSON OmniAnalyst 3.0 pour ${item.name}...' class="w-full p-2.5 font-mono text-[10.5px]">${Object.keys(o3.qualDoc.criteria_overrides || {}).length || o3.qualDoc.scenarios_2030 ? curJson.replace(/</g, "&lt;") : ""}</textarea>
+        <button type="button" onclick="importOmniJsonForStock('${ticker}')" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">✅ Valider &amp; Fusionner dans OmniAnalyst 3.0</button>
+      </div>
+    `;
+  }
+
+  return topSummary + subHtml;
 }
 
 function getHistoryDepthMeta(dates) {
@@ -9719,6 +11397,8 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeShowQualityInfo = false;
   activeShowPotentialInfo = false;
   activeShowOmniInfo = false;
+  activeOmniSubTab = "scorecard";
+  activeOmniCritId = null;
   activeShowBalanceInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
@@ -9775,7 +11455,7 @@ function renderStockModal() {
   destroyCharts();
   const panelEl = document.getElementById("stockModalPanel");
   if (panelEl) {
-    panelEl.classList.toggle("modal-wide", activeModalTab === "cours" || activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
+    panelEl.classList.toggle("modal-wide", activeModalTab === "omni3" || activeModalTab === "cours" || activeModalTab === "quant" || activeModalTab === "regression" || activeModalTab === "valuation" || activeModalTab === "buybacks" || activeModalTab === "fairvalue" || activeModalTab === "news");
     panelEl.classList.toggle("landscape-cours-active", activeModalTab === "cours");
     panelEl.classList.toggle("landscape-reg-active", activeModalTab === "regression");
     panelEl.classList.toggle("landscape-fv-active", activeModalTab === "fairvalue");
@@ -9790,7 +11470,15 @@ function renderStockModal() {
   const p52 = pos52(item);
 
   let bodyHtml = "";
-  if (activeModalTab === "cours") {
+  if (activeModalTab === "omni3") {
+    const scO = item.price > 0 ? getUnifiedStockScores(item) : null;
+    const pmO = computePortfolioMetrics();
+    const balO = computeBalanceScore(item, pmO);
+    const simFitO = simulatePostAddFit(item, pmO);
+    bodyHtml = (scO && scO.omni3)
+      ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO)
+      : `<div class="glass-card p-5 text-center text-xs text-slate-400">Scorecard OmniAnalyst 3.0 indisponible sans cours actif.</div>`;
+  } else if (activeModalTab === "cours") {
     const mdRaw = (marketCache.stocks || {})[item.ticker];
     if (!(mdRaw && mdRaw.tech_chart && Array.isArray(mdRaw.tech_chart.dates) && mdRaw.tech_chart.dates.length >= 20) && item.yahoo) {
       hydrateLiveDailyTechSeries(item);
@@ -11826,13 +13514,20 @@ function renderStockModal() {
           ? (omniM.conviction >= 75 ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/45" : omniM.conviction >= 58 ? "bg-sky-500/20 text-sky-200 border-sky-400/40" : omniM.conviction >= 44 ? "bg-amber-500/20 text-amber-200 border-amber-400/40" : "bg-rose-500/20 text-rose-200 border-rose-400/40")
           : "bg-slate-800 text-slate-300 border-slate-700";
         let extra = "";
-        if (omniM || wfM) {
+        const o3M = scM.omni3;
+        if (o3M || omniM || wfM) {
           extra += `<div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/70">
-            ${omniM ? `<button type="button" onclick="activeShowOmniInfo=!activeShowOmniInfo;renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${convCls}">🎯 Conv. ${omniM.conviction}/100 ${activeShowOmniInfo ? "▲" : "▾"}</button>` : ""}
-            ${omniM && omniM.rr !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-sky-300 border-slate-700'}">R/R ${omniM.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
-            ${omniM && omniM.pegCheck !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.pegCheck < 1.0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-slate-200 border-slate-700'}">PEG ${omniM.pegCheck.toFixed(2).replace(".", ",")}</span>` : ""}
-            ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
-            ${scorePill("Valo", scM.potScore, getScoreDelta(item.ticker, "pot"))}
+            ${state.scoringModel === "omni3" && o3M ? `
+              <button type="button" onclick="activeModalTab='omni3';renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${o3M.decision.gradeCls}">🎯 Fond. ${o3M.fundamentalScore}/100${o3M.provisional ? " ~" : ""}</button>
+              <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-slate-800/90 text-slate-200 border-slate-700">🛡️ Conf. ${o3M.confidence.score}%</button>
+              <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${o3M.timing.score >= 7 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : o3M.timing.score >= 5 ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'}">⏱️ Tim. ${o3M.timing.score.toFixed(1).replace(".", ",")}/10</button>
+              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls}">${o3M.decision.verdict}</span>
+            ` : `
+              ${omniM ? `<button type="button" onclick="activeShowOmniInfo=!activeShowOmniInfo;renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${convCls}">🎯 Conv. ${omniM.conviction}/100 ${activeShowOmniInfo ? "▲" : "▾"}</button>` : ""}
+              ${omniM && omniM.rr !== null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${omniM.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : 'bg-slate-800 text-sky-300 border-slate-700'}">R/R ${omniM.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
+              ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
+              ${scorePill("Valo", scM.potScore, getScoreDelta(item.ticker, "pot"))}
+            `}
             ${wfM && wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
             ${wfM && wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
           </div>`;
@@ -11950,7 +13645,8 @@ function renderStockModal() {
       })()}
     </div>
     ${analytics.isPreview && activeModalTab !== "edit" ? `<div class="modal-preview-banner text-[11px] px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200">⏳ <b>Aperçu estimatif</b> — Lancez GitHub Actions (<code>update_data.py</code>) pour charger l'historique réel Yahoo Finance.</div>` : ""}
-    <div class="modal-tabs-grid grid grid-cols-4 sm:grid-cols-8 gap-1 bg-slate-900 p-1 rounded-xl text-[10.5px] font-bold">
+    <div class="modal-tabs-grid grid grid-cols-3 sm:grid-cols-9 gap-1 bg-slate-900 p-1 rounded-xl text-[10px] font-bold">
+      <button onclick="activeModalTab='omni3';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='omni3'?'bg-sky-400 text-slate-950':'text-sky-300/80'}">🎯 Omni 3.0</button>
       <button onclick="activeModalTab='cours';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='cours'?'bg-cyan-400 text-slate-950':'text-slate-400'}">🕯️ Cours</button>
       <button onclick="activeModalTab='quant';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='quant'?'bg-blue-500 text-white':'text-slate-400'}">📊 Quant.</button>
       <button onclick="activeModalTab='regression';renderStockModal()" class="py-1.5 rounded-lg ${activeModalTab==='regression'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📈 Régression</button>
@@ -11963,7 +13659,35 @@ function renderStockModal() {
     ${bodyHtml}
   `;
 
-  if (activeModalTab === "cours") {
+  if (activeModalTab === "omni3" && activeOmniSubTab === "scenarios") {
+    const scC = item.price > 0 ? getUnifiedStockScores(item) : null;
+    const scObj = scC && scC.omni3 && scC.omni3.scenarios;
+    const cnv = document.getElementById("omniScenChart");
+    if (cnv && scObj) {
+      const curY = new Date().getFullYear();
+      const yrs = Array.from({ length: scObj.nYrs + 1 }, (_, i) => String(curY + i));
+      const pathOf = (targetP) => yrs.map((_, i) => +(item.price * Math.pow(Math.max(0.05, targetP / item.price), i / scObj.nYrs)).toFixed(2));
+      activeCharts.push(new Chart(cnv, {
+        type: "line",
+        data: {
+          labels: yrs,
+          datasets: [
+            { label: `🐂 Bull (${scObj.bull.prob}%)`, data: pathOf(scObj.bull.targetPrice), borderColor: "#34D399", borderWidth: 2, tension: 0.25, pointRadius: 2.5 },
+            { label: `🎯 Base (${scObj.base.prob}%)`, data: pathOf(scObj.base.targetPrice), borderColor: "#38BDF8", backgroundColor: "rgba(56,189,248,0.10)", fill: true, borderWidth: 2.6, tension: 0.25, pointRadius: 3 },
+            { label: `🐻 Bear (${scObj.bear.prob}%)`, data: pathOf(scObj.bear.targetPrice), borderColor: "#FB7185", borderDash: [4, 4], borderWidth: 2, tension: 0.25, pointRadius: 2.5 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 9.5 } } } },
+          scales: {
+            x: { ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { display: false } },
+            y: { position: "right", ticks: { color: "#94A3B8", font: { size: 9.5 } }, grid: { color: "rgba(148,163,184,0.08)" } }
+          }
+        }
+      }));
+    }
+  } else if (activeModalTab === "cours") {
     const tech = getTechChartData(item, analytics);
     const cEl = document.getElementById("modalCoursCanvas");
     if (cEl && tech) {
@@ -13385,7 +15109,60 @@ function deleteStock(source, ticker, confirmed = false) {
   showToast(`🗑️ ${label} retiré`);
 }
 
+function syncSettingsModelUI() {
+  const is3 = (state.scoringModel || "omni3") === "omni3";
+  const b3 = document.getElementById("btnModelOmni3");
+  const b4 = document.getElementById("btnModelV417");
+  const bd = document.getElementById("cfgModelBadge");
+  if (b3) b3.className = "py-1.5 rounded-lg text-[11px] transition " + (is3 ? "bg-sky-500 text-slate-950 font-extrabold" : "text-slate-400");
+  if (b4) b4.className = "py-1.5 rounded-lg text-[11px] transition " + (!is3 ? "bg-emerald-500 text-slate-950 font-extrabold" : "text-slate-400");
+  if (bd) bd.textContent = is3 ? "OmniAnalyst 3.0" : "Legacy v4.17";
+  const w = state.omniWeights || { A: 30, B: 25, C: 20, D: 15, E: 10 };
+  ["A","B","C","D","E"].forEach(k => {
+    const el = document.getElementById("cfgW_" + k);
+    if (el) el.value = w[k] ?? 10;
+  });
+}
+
+function setScoringModel(ver) {
+  state.scoringModel = (ver === "v417") ? "v417" : "omni3";
+  saveLocalState();
+  syncSettingsModelUI();
+  render();
+  if (activeModalStock) renderStockModal();
+  if (activeSwitch) renderSwitchModal();
+  showToast(state.scoringModel === "omni3" ? "🎯 Modèle actif : OmniAnalyst 3.0" : "⚡ Modèle actif : Legacy v4.17");
+}
+
+function saveOmniWeights() {
+  const w = {};
+  let sum = 0;
+  ["A","B","C","D","E"].forEach(k => {
+    const v = Math.max(1, parseInt((document.getElementById("cfgW_" + k) || {}).value, 10) || 10);
+    w[k] = v;
+    sum += v;
+  });
+  if (sum !== 100) {
+    return showToast(`La somme des 5 piliers doit faire 100 (actuel : ${sum})`, true);
+  }
+  state.omniWeights = w;
+  saveLocalState();
+  render();
+  if (activeModalStock) renderStockModal();
+  showToast("✅ Pondérations OmniAnalyst 3.0 mises à jour !");
+}
+
+function resetOmniWeights() {
+  state.omniWeights = { A: 30, B: 25, C: 20, D: 15, E: 10 };
+  saveLocalState();
+  syncSettingsModelUI();
+  render();
+  if (activeModalStock) renderStockModal();
+  showToast("↩️ Pondérations par défaut restaurées (30/25/20/15/10)");
+}
+
 function openSettingsModal() {
+  syncSettingsModelUI();
   document.getElementById("settingsSyncInfo").textContent = `Source : ${marketCache.source || "Local"} • Dernière MAJ : ${marketCache.updated_label || "N/A"}`;
   document.getElementById("cfgGhRepo").value = state.apiConfig.ghRepo || "";
   document.getElementById("cfgGhToken").value = state.apiConfig.ghToken || "";
@@ -13798,7 +15575,7 @@ function renderSwitchModal() {
     <div class="glass-card p-3 text-xs space-y-2.5">
       <div class="font-bold text-white">Bilan Comparatif Avant / Après Switch</div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-        <div class="bg-slate-900/70 rounded-xl p-2 border border-sky-500/25"><div class="text-[10px] text-sky-300 font-bold">Δ Conviction</div><div class="mt-0.5">${fmtDeltaInt(dConv)}</div><div class="text-[9.5px] text-slate-400">${sellConv} → ${buyConv}/100</div></div>
+        <div class="bg-slate-900/70 rounded-xl p-2 border border-sky-500/25"><div class="text-[10px] text-sky-300 font-bold">${state.scoringModel==='omni3'?'Δ Fondamental 3.0':'Δ Conviction'}</div><div class="mt-0.5">${fmtDeltaInt(dConv)}</div><div class="text-[9.5px] text-slate-400">${sellConv} → ${buyConv}/100</div></div>
         <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Δ Qualité</div><div class="mt-0.5">${fmtDeltaInt(dQual)}</div><div class="text-[9.5px] text-slate-500">${sellRow.scoreQual} → ${buyItem.scoreQual ?? '-'}</div></div>
         <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Ratio R/R</div><div class="mt-0.5 font-extrabold text-sky-300">${buyItem.rr != null ? buyItem.rr.toFixed(1).replace(".", ",") + ':1' : '—'}</div><div class="text-[9.5px] text-slate-500">vs ${sellRow.rr != null ? sellRow.rr.toFixed(1).replace(".", ",") + ':1' : '—'}</div></div>
         <div class="bg-slate-900/70 rounded-xl p-2"><div class="text-[10px] text-slate-400">Note Portef.</div><div class="mt-0.5">${fmtDeltaInt(dPortScore)}</div><div class="text-[9.5px] text-slate-500">${pm.portScore} → ${pmAfter.portScore}/100</div></div>
