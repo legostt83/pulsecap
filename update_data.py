@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v5.0 (OmniAnalyst 3.0 Core : Benchmarks Force Relative, Provenance, Calendrier Résultats & Révisions 30j/90j + Standard FCF OCF-CapEx) — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v5.1 (Historique 6–11 ex. : SEC multi-tags + 40-F + Priorité SEC + Yahoo Fundamentals-Timeseries + FMP < 8 ex. + Persistance cumulative) — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -1942,7 +1942,7 @@ def _load_sec_cik_map():
 
 
 def _get_sec_companyfacts(ysym):
-    """Charge et met en cache les faits XBRL SEC EDGAR pour les titres US et les grands émetteurs 20-F."""
+    """Charge et met en cache les faits XBRL SEC EDGAR pour les titres US et les émetteurs 20-F / 40-F."""
     if not ysym:
         return None, None
     up = ysym.strip().upper()
@@ -1973,16 +1973,19 @@ def _get_sec_companyfacts(ysym):
 
 
 def _extract_sec_annual_series(facts, namespaces, tag_names, preferred_units, is_duration=True, max_years=11):
-    """Extrait une série annuelle (10-K / 20-F) depuis SEC EDGAR companyfacts (compatible US-GAAP & IFRS)."""
+    """Extrait jusqu'à 11 exercices annuels (10-K / 20-F / 40-F) depuis SEC EDGAR companyfacts en fusionnant tous les tags par priorité."""
     if not facts or not isinstance(facts, dict):
         return {}
     f_root = facts.get("facts") or {}
-    by_year = {}
+    by_year = {}  # yr -> (val, filed, prio)
+    prio = 0
     for ns in namespaces:
         ns_dict = f_root.get(ns) or {}
         if not ns_dict:
+            prio += len(tag_names)
             continue
         for tag in tag_names:
+            prio += 1
             node = ns_dict.get(tag)
             if not node:
                 continue
@@ -1994,9 +1997,10 @@ def _extract_sec_annual_series(facts, namespaces, tag_names, preferred_units, is
                     break
             if not chosen_entries:
                 continue
+            tag_by_yr = {}
             for e in chosen_entries:
                 form = str(e.get("form") or "")
-                if form not in ("10-K", "10-K/A", "20-F", "20-F/A"):
+                if form not in ("10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"):
                     continue
                 val = safe_float(e.get("val"))
                 if val is None:
@@ -2015,13 +2019,13 @@ def _extract_sec_annual_series(facts, namespaces, tag_names, preferred_units, is
                             pass
                 yr = end_s[:4]
                 filed = str(e.get("filed") or "")
-                prev = by_year.get(yr)
-                if prev is None or filed >= prev[1]:
-                    by_year[yr] = (val, filed)
-            if len(by_year) >= 4:
-                break
-        if len(by_year) >= 4:
-            break
+                prev_t = tag_by_yr.get(yr)
+                if prev_t is None or filed >= prev_t[1]:
+                    tag_by_yr[yr] = (val, filed)
+            # Fusionne les années manquantes sans écraser les années déjà couvertes par un tag plus prioritaire
+            for yr, (val, filed) in tag_by_yr.items():
+                if yr not in by_year:
+                    by_year[yr] = (val, filed, prio)
     if not by_year:
         return {}
     yrs_sorted = sorted(by_year.keys())[-max_years:]
@@ -2227,6 +2231,173 @@ def fetch_fmp_deep_quant(ysym):
         return None
 
 
+def _fy_label_to_year(fy_lbl):
+    """Convertit 'FY21' ou '2021' en année 4 chiffres string ('2021')."""
+    s = str(fy_lbl or "").strip().upper()
+    if s.startswith("FY"):
+        s = s[2:]
+    if len(s) == 4 and s.isdigit():
+        return s
+    if len(s) == 2 and s.isdigit():
+        n = int(s)
+        return str(2000 + n if n < 80 else 1900 + n)
+    return None
+
+
+def _unpack_existing_quant_records(existing_quant, target_fin_curr):
+    """Reconstruit des records annuels + ratios pré-calculés depuis existing_quant (cumul inter-runs)."""
+    if not existing_quant or not isinstance(existing_quant, dict):
+        return {}, {}
+    ex_curr = str(existing_quant.get("fin_currency") or "").strip().upper()
+    t_curr = str(target_fin_curr or "").strip().upper()
+    if ex_curr and t_curr and ex_curr != t_curr:
+        return {}, {}
+    yrs = existing_quant.get("years") or []
+    if not isinstance(yrs, list) or not yrs:
+        return {}, {}
+
+    def _get(key, i):
+        arr = existing_quant.get(key)
+        if isinstance(arr, list) and i < len(arr):
+            return safe_float(arr[i])
+        return None
+
+    recs = {}
+    cached_ratios = {}
+    for i, fy_lbl in enumerate(yrs):
+        yr = _fy_label_to_year(fy_lbl)
+        if not yr:
+            continue
+        rev_m = _get("revenue_m", i)
+        ni_m = _get("net_income_m", i)
+        fcf_m = _get("fcf_m", i)
+        cash_m = _get("cash_m", i)
+        debt_m = _get("debt_m", i)
+        sh_m = _get("shares_m", i)
+        emp_k = _get("employees_k", i)
+        eps = _get("eps", i)
+        if any(x is not None for x in (rev_m, ni_m, fcf_m, eps, cash_m, debt_m, sh_m)):
+            recs[yr] = {
+                "rev": rev_m * 1e6 if rev_m is not None else None,
+                "gp": None, "op_inc": None, "ebit": None, "ebitda": None,
+                "ni": ni_m * 1e6 if ni_m is not None else None,
+                "eps": eps,
+                "ocf": None, "capex": None,
+                "fcf": fcf_m * 1e6 if fcf_m is not None else None,
+                "sbc": None, "pretax": None, "tax": None, "int_exp": None,
+                "cash": cash_m * 1e6 if cash_m is not None else None,
+                "debt": debt_m * 1e6 if debt_m is not None else None,
+                "net_debt": ((debt_m - cash_m) * 1e6) if (debt_m is not None and cash_m is not None) else None,
+                "equity": None, "inv_cap": None, "assets": None, "curr_liab": None,
+                "shares": sh_m * 1e6 if (sh_m is not None and sh_m > 0) else None,
+                "yr_price": None,
+                "employees": emp_k * 1000.0 if (emp_k is not None and emp_k > 0) else None,
+            }
+            cached_ratios[yr] = {
+                "gm": _get("gross_margin", i),
+                "om": _get("op_margin", i),
+                "nm": _get("net_margin", i),
+                "fm": _get("fcf_margin", i),
+                "roe": _get("roe", i),
+                "roic": _get("roic", i),
+                "roce": _get("roce", i),
+                "wacc": _get("wacc", i),
+                "spread": _get("roic_minus_wacc", i),
+                "capex_ocf": _get("capex_ocf", i),
+                "sbc_fcf": _get("sbc_fcf", i),
+                "nd_ebitda": _get("net_debt_ebitda", i),
+            }
+    return recs, cached_ratios
+
+
+def fetch_yahoo_timeseries_deep_quant(ysym, max_years=10):
+    """Récupère les séries annuelles étendues (souvent 5 à 6+ ex.) via Yahoo fundamentals-timeseries (gratuit, sans clé)."""
+    if not ysym:
+        return None
+    ts_types = [
+        "annualTotalRevenue", "annualOperatingRevenue", "annualGrossProfit",
+        "annualOperatingIncome", "annualEBIT", "annualNormalizedEBITDA",
+        "annualNetIncome", "annualNetIncomeCommonStockholders", "annualDilutedEPS",
+        "annualOperatingCashFlow", "annualCapitalExpenditure", "annualFreeCashFlow",
+        "annualStockBasedCompensation", "annualPretaxIncome", "annualTaxProvision",
+        "annualInterestExpense", "annualCashCashEquivalentsAndShortTermInvestments",
+        "annualCashAndCashEquivalents", "annualTotalDebt", "annualNetDebt",
+        "annualStockholdersEquity", "annualInvestedCapital", "annualTotalAssets",
+        "annualCurrentLiabilities", "annualDilutedAverageShares", "annualOrdinarySharesNumber",
+        "annualRepurchaseOfCapitalStock", "annualCashDividendsPaid",
+    ]
+    now_ts = int(time.time())
+    start_ts = now_ts - int(11 * 365.25 * 86400)
+    field_map = {
+        "annualTotalRevenue": "rev", "annualOperatingRevenue": "rev",
+        "annualGrossProfit": "gp", "annualOperatingIncome": "op_inc",
+        "annualEBIT": "ebit", "annualNormalizedEBITDA": "ebitda",
+        "annualNetIncome": "ni", "annualNetIncomeCommonStockholders": "ni",
+        "annualDilutedEPS": "eps", "annualOperatingCashFlow": "ocf",
+        "annualCapitalExpenditure": "capex", "annualFreeCashFlow": "fcf",
+        "annualStockBasedCompensation": "sbc", "annualPretaxIncome": "pretax",
+        "annualTaxProvision": "tax", "annualInterestExpense": "int_exp",
+        "annualCashCashEquivalentsAndShortTermInvestments": "cash",
+        "annualCashAndCashEquivalents": "cash",
+        "annualTotalDebt": "debt", "annualNetDebt": "net_debt",
+        "annualStockholdersEquity": "equity", "annualInvestedCapital": "inv_cap",
+        "annualTotalAssets": "assets", "annualCurrentLiabilities": "curr_liab",
+        "annualDilutedAverageShares": "shares", "annualOrdinarySharesNumber": "shares",
+        "annualRepurchaseOfCapitalStock": "buyback",
+        "annualCashDividendsPaid": "div_paid",
+    }
+    raw_by_yr = {}
+    for chunk in (ts_types[:14], ts_types[14:]):
+        url = (
+            f"https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+            f"{urllib.parse.quote(ysym)}?lang=en-US&region=US&symbol={urllib.parse.quote(ysym)}"
+            f"&period1={start_ts}&period2={now_ts}&type={','.join(chunk)}"
+        )
+        try:
+            data = _http_get_json_custom(url, headers=HTTP_HEADERS, timeout=8)
+            results = (data.get("timeseries") or {}).get("result") or []
+            for block in results:
+                meta_types = (block.get("meta") or {}).get("type") or []
+                for tname in meta_types:
+                    if tname not in field_map:
+                        continue
+                    entries = block.get(tname) or []
+                    fk = field_map[tname]
+                    for ent in entries:
+                        as_of = str(ent.get("asOfDate") or "")
+                        if len(as_of) < 4 or not as_of[:4].isdigit():
+                            continue
+                        raw_v = ent.get("reportedValue")
+                        v = safe_float(raw_v.get("raw") if isinstance(raw_v, dict) else raw_v)
+                        if v is None:
+                            continue
+                        if fk in ("capex", "sbc", "int_exp", "buyback", "div_paid"):
+                            v = abs(v)
+                        yr = as_of[:4]
+                        rec = raw_by_yr.setdefault(yr, {})
+                        if rec.get(fk) is None:
+                            rec[fk] = v
+        except Exception:
+            continue
+    if not raw_by_yr:
+        return None
+    yrs_sorted = sorted(raw_by_yr.keys())[-max_years:]
+    out = {}
+    for yr in yrs_sorted:
+        r = raw_by_yr[yr]
+        if r.get("rev") is None and r.get("ni") is None and r.get("ocf") is None:
+            continue
+        ocf, cap = r.get("ocf"), r.get("capex")
+        if ocf is not None and cap is not None:
+            r["fcf"] = ocf - abs(cap)
+        if r.get("ebit") is None and r.get("op_inc") is not None:
+            r["ebit"] = r["op_inc"]
+        if r.get("net_debt") is None and (r.get("debt") is not None or r.get("cash") is not None):
+            r["net_debt"] = (r.get("debt") or 0.0) - (r.get("cash") or 0.0)
+        out[yr] = r
+    return out if out else None
+
+
 def _get_risk_free_rate(currency):
     global _RF_10Y_USD
     if _RF_10Y_USD is None:
@@ -2263,34 +2434,90 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
 
     merged = {}
     sources = []
+    sec_core_fields = {
+        "rev", "gp", "op_inc", "ebit", "ni", "ocf", "capex", "fcf", "sbc",
+        "pretax", "tax", "int_exp", "cash", "debt", "net_debt", "equity",
+        "assets", "curr_liab", "div_paid", "buyback", "issuance", "net_buyback", "debt_repay"
+    }
 
-    # 1. Source profonde SEC EDGAR (10-11 ans XBRL pour US & 20-F européens)
+    # 0. Mémoire persistante des runs précédents (conserve les exercices archivés quand Yahoo glisse sa fenêtre de 4 ans)
+    ex_recs, ex_ratios = _unpack_existing_quant_records(existing_quant, fin_curr)
+    if ex_recs:
+        for yr, rec in ex_recs.items():
+            merged[yr] = dict(rec)
+
+    # 1. Source profonde SEC EDGAR (10-11 ans XBRL pour US, 20-F européens & 40-F canadiens) — prioritaire & protégée
     sec_recs, sec_src = fetch_sec_edgar_deep_quant(ysym, fin_curr)
+    sec_years_set = set(sec_recs.keys()) if sec_recs else set()
     if sec_recs:
         sources.append(sec_src)
         for yr, rec in sec_recs.items():
-            merged[yr] = dict(rec)
+            cur = merged.setdefault(yr, {})
+            for k, v in rec.items():
+                if v is not None:
+                    cur[k] = v
 
-    # 2. Source FMP optionnelle pour les valeurs non couvertes par la SEC
-    if not sec_recs:
-        fmp_recs = fetch_fmp_deep_quant(ysym)
-        if fmp_recs:
-            sources.append("FMP (IFRS)")
-            for yr, rec in fmp_recs.items():
-                merged[yr] = dict(rec)
-
-    # 3. Source universelle Yahoo Finance (prioritaire pour les années récentes pour cohérence devise/ajustements)
+    # 2. Source universelle Yahoo Finance annuel (complète champs manquants + années récentes hors SEC)
+    yf_years_set = set(yf_records.keys()) if yf_records else set()
     if yf_records:
         sources.append("Yahoo Finance")
         for yr, rec in yf_records.items():
             if yr not in merged:
                 merged[yr] = dict(rec)
             else:
+                cur = merged[yr]
+                is_sec_yr = yr in sec_years_set
                 for k, v in rec.items():
-                    if v is not None:
-                        merged[yr][k] = v
+                    if v is None:
+                        continue
+                    # Protège les postes audités SEC (notamment CapEx PP&E pur vs acquisitions incluses par Yahoo)
+                    if is_sec_yr and k in sec_core_fields and cur.get(k) is not None:
+                        continue
+                    cur[k] = v
 
-    # 4. Injecte les employés actuels (info.fullTimeEmployees) sur le dernier exercice si absent
+    # 3. Complément gratuit Yahoo fundamentals-timeseries (souvent 5–6+ ex.) si < 8 exercices réels
+    real_yrs_now = [y for y, r in merged.items() if str(y).isdigit() and (r.get("rev") is not None or r.get("ni") is not None or r.get("ocf") is not None)]
+    if len(real_yrs_now) < 8:
+        ts_recs = fetch_yahoo_timeseries_deep_quant(ysym, max_years=10)
+        if ts_recs:
+            added_ts = 0
+            for yr, rec in ts_recs.items():
+                if yr not in merged:
+                    merged[yr] = dict(rec)
+                    added_ts += 1
+                else:
+                    cur = merged[yr]
+                    for k, v in rec.items():
+                        if v is not None and cur.get(k) is None:
+                            cur[k] = v
+            if added_ts > 0 and "Yahoo TS" not in sources:
+                sources.append("Yahoo TS")
+
+    # 4. Complément optionnel FMP (si FMP_API_KEY configurée) dès que < 8 exercices réels (couvre aussi US à historique court)
+    real_yrs_now = [y for y, r in merged.items() if str(y).isdigit() and (r.get("rev") is not None or r.get("ni") is not None or r.get("ocf") is not None)]
+    if len(real_yrs_now) < 8:
+        fmp_recs = fetch_fmp_deep_quant(ysym)
+        if fmp_recs:
+            sources.append("FMP (IFRS)")
+            for yr, rec in fmp_recs.items():
+                if yr not in merged:
+                    merged[yr] = dict(rec)
+                else:
+                    cur = merged[yr]
+                    is_sec_yr = yr in sec_years_set
+                    for k, v in rec.items():
+                        if v is None:
+                            continue
+                        if is_sec_yr and k in sec_core_fields and cur.get(k) is not None:
+                            continue
+                        if cur.get(k) is None:
+                            cur[k] = v
+
+    if ex_recs and any(yr not in sec_years_set and yr not in yf_years_set for yr in ex_recs.keys()):
+        if "Archive PulseCap" not in sources:
+            sources.append("Archive PulseCap")
+
+    # 5. Injecte les employés actuels (info.fullTimeEmployees) sur le dernier exercice si absent
     cur_emp = safe_float(info.get("fullTimeEmployees"))
     if cur_emp and cur_emp > 0 and merged:
         last_yr_k = sorted(merged.keys())[-1]
@@ -2301,10 +2528,10 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         out_merged["records"] = merged
         out_merged["sources"] = list(sources)
         out_merged["fin_currency"] = fin_curr
-        out_merged["sec_years"] = set(sec_recs.keys()) if sec_recs else set()
-        out_merged["yf_years"] = set(yf_records.keys()) if yf_records else set()
+        out_merged["sec_years"] = sec_years_set
+        out_merged["yf_years"] = yf_years_set
 
-    sorted_yrs = sorted([y for y in merged.keys() if y.isdigit()])[-11:]
+    sorted_yrs = sorted([y for y in merged.keys() if str(y).isdigit()])[-11:]
 
     # Préparation paramètres WACC
     rf = _get_risk_free_rate(fin_curr)
@@ -2428,20 +2655,21 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
         q_ni_m.append(round(ni / 1e6, 1) if ni is not None else None)
         q_fcf_m.append(round(fcf / 1e6, 1) if fcf is not None else None)
         q_eps.append(round(eps, 2) if eps is not None else None)
-        q_gm.append(gm_v)
-        q_om.append(om_v)
-        q_nm.append(nm_v)
-        q_fcf_mgn.append(fm_v)
-        q_roe.append(roe_v)
-        q_roic.append(roic_v)
-        q_roce.append(roce_v)
-        q_wacc.append(wacc_v)
-        q_spread.append(spread_v)
-        q_capex_ocf.append(cap_ocf_v)
-        q_sbc_fcf.append(sbc_fcf_v)
+        er = ex_ratios.get(yr, {})
+        q_gm.append(gm_v if gm_v is not None else er.get("gm"))
+        q_om.append(om_v if om_v is not None else er.get("om"))
+        q_nm.append(nm_v if nm_v is not None else er.get("nm"))
+        q_fcf_mgn.append(fm_v if fm_v is not None else er.get("fm"))
+        q_roe.append(roe_v if roe_v is not None else er.get("roe"))
+        q_roic.append(roic_v if roic_v is not None else er.get("roic"))
+        q_roce.append(roce_v if roce_v is not None else er.get("roce"))
+        q_wacc.append(wacc_v if wacc_v is not None else er.get("wacc"))
+        q_spread.append(spread_v if spread_v is not None else er.get("spread"))
+        q_capex_ocf.append(cap_ocf_v if cap_ocf_v is not None else er.get("capex_ocf"))
+        q_sbc_fcf.append(sbc_fcf_v if sbc_fcf_v is not None else er.get("sbc_fcf"))
         q_cash_m.append(round(cash / 1e6, 1) if cash is not None else None)
         q_debt_m.append(round(debt / 1e6, 1) if debt is not None else None)
-        q_nd_ebitda.append(nd_eb_v)
+        q_nd_ebitda.append(nd_eb_v if nd_eb_v is not None else er.get("nd_ebitda"))
         q_shares_m.append(round(sh / 1e6, 2) if (sh and sh > 0) else None)
         q_emp_k.append(round(emp / 1000.0, 2) if (emp and emp > 0) else None)
 
@@ -2537,21 +2765,20 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
     def calc_cagr_window(arr, span):
         valid = [(i, v) for i, v in enumerate(arr) if v is not None and v > 0]
         if len(valid) < 2:
-            return None
+            return None, None
         i_end, v_end = valid[-1]
-        # Cherche le point le plus proche de i_end - span
         target_i = i_end - span
         if target_i < valid[0][0]:
             if span >= 5 and (i_end - valid[0][0]) < max(2, span - 3):
-                return None
+                return None, None
             i_start, v_start = valid[0]
         else:
             cand = min(valid[:-1], key=lambda pair: abs(pair[0] - target_i))
             i_start, v_start = cand
         n = i_end - i_start
         if n <= 0 or v_start <= 0:
-            return None
-        return round((((v_end / v_start) ** (1.0 / n)) - 1.0) * 100.0, 2)
+            return None, None
+        return round((((v_end / v_start) ** (1.0 / n)) - 1.0) * 100.0, 2), int(n)
 
     def avg_last_n(arr, n=5):
         vals = [v for v in arr[-n:] if v is not None]
@@ -2569,14 +2796,26 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
     sh_perf, sh_cagr = calc_pc(q_shares_m)
     emp_perf, emp_cagr = calc_pc(q_emp_k)
 
+    ca_1y_v, _ = calc_cagr_window(q_rev_m, 1)
+    ca_5y_v, ca_5y_sp = calc_cagr_window(q_rev_m, 5)
+    ca_10y_v, ca_10y_sp = calc_cagr_window(q_rev_m, 10)
+    eps_1y_v, _ = calc_cagr_window(q_eps, 1)
+    eps_5y_v, eps_5y_sp = calc_cagr_window(q_eps, 5)
+    eps_10y_v, eps_10y_sp = calc_cagr_window(q_eps, 10)
+    real_years_count = sum(1 for i in range(len(q_years)) if (q_rev_m[i] is not None or q_ni_m[i] is not None or q_fcf_m[i] is not None))
+
     key_metrics = {
-        "ca_1y": calc_cagr_window(q_rev_m, 1),
-        "ca_5y": calc_cagr_window(q_rev_m, 5),
-        "ca_10y": calc_cagr_window(q_rev_m, 10),
+        "ca_1y": ca_1y_v,
+        "ca_5y": ca_5y_v,
+        "ca_5y_span": ca_5y_sp,
+        "ca_10y": ca_10y_v,
+        "ca_10y_span": ca_10y_sp,
         "ca_future": ca_future_pct,
-        "eps_1y": calc_cagr_window(q_eps, 1),
-        "eps_5y": calc_cagr_window(q_eps, 5),
-        "eps_10y": calc_cagr_window(q_eps, 10),
+        "eps_1y": eps_1y_v,
+        "eps_5y": eps_5y_v,
+        "eps_5y_span": eps_5y_sp,
+        "eps_10y": eps_10y_v,
+        "eps_10y_span": eps_10y_sp,
         "eps_future": eps_future_pct,
         "gross_margin": last_non_null(q_gm),
         "op_margin": last_non_null(q_om),
@@ -2588,6 +2827,7 @@ def build_deep_quant_payload(tk, ysym, info, yf_records, hist_close, consensus_d
 
     return {
         "years": q_years,
+        "real_years_count": int(real_years_count),
         "fin_currency": fin_curr or None,
         "sources": sources,
         "revenue_m": q_rev_m,
@@ -2946,7 +3186,7 @@ def _extract_quarterly_mcap_and_buybacks(tk, ysym, hist_close, info, fin_curr="U
     }
 
 
-def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info=None, yf_records=None, hist_close=None, is_pence=False):
+def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info=None, yf_records=None, hist_close=None, is_pence=False, quant_meta=None):
     """
     Moteur complet Shareholder Returns & Yields (jusqu'à 11 exercices annuels + trimestriel) :
     Compile silencieusement SEC EDGAR XBRL (US + 20-F), Yahoo Finance annuel (.SW/.AX/global),
@@ -2963,12 +3203,23 @@ def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info
     active_sources = []
     remaining_auth_m = None
 
-    # 1. Source profonde SEC EDGAR XBRL (US + 20-F européens : 10-11 ans)
-    sec_recs, sec_src = fetch_sec_edgar_deep_quant(ysym, fin_curr)
-    if sec_recs:
-        active_sources.append("SEC EDGAR (XBRL)")
-        for yr, rec in sec_recs.items():
+    # 0. Réutilise directement les agrégats unifiés Quant (SEC 10-K/20-F/40-F + Yahoo + TS + FMP + Archive) si transmis
+    qm_recs = (quant_meta or {}).get("records") if isinstance(quant_meta, dict) else None
+    sec_years_bb = set((quant_meta or {}).get("sec_years") or set()) if isinstance(quant_meta, dict) else set()
+    if qm_recs:
+        for yr, rec in qm_recs.items():
             merged[yr] = dict(rec)
+        for s_lbl in ((quant_meta or {}).get("sources") or []):
+            if s_lbl not in active_sources:
+                active_sources.append("SEC EDGAR (XBRL)" if "SEC EDGAR" in s_lbl else s_lbl)
+        sec_recs = {yr: qm_recs[yr] for yr in sec_years_bb if yr in qm_recs}
+    else:
+        sec_recs, sec_src = fetch_sec_edgar_deep_quant(ysym, fin_curr)
+        sec_years_bb = set(sec_recs.keys()) if sec_recs else set()
+        if sec_recs:
+            active_sources.append("SEC EDGAR (XBRL)")
+            for yr, rec in sec_recs.items():
+                merged[yr] = dict(rec)
 
     if zcode == "US":
         sec_bb = fetch_sec_edgar_buybacks(ysym)
@@ -2983,8 +3234,8 @@ def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info
                 if cur.get("net_buyback") is None:
                     cur["net_buyback"] = rep_m * 1e6 - abs(cur.get("issuance") or 0.0)
 
-    # 2. FMP optionnel pour Europe hors SEC (jusqu'à 10 ans IFRS)
-    if not sec_recs and zcode in ("EU", "FR", "DE", "IT", "CH", "GB"):
+    # 2. FMP optionnel seulement si quant_meta non fourni et hors SEC (évite le double appel quota)
+    if not qm_recs and not sec_recs and zcode in ("EU", "FR", "DE", "IT", "CH", "GB"):
         fmp_recs = fetch_fmp_deep_quant(ysym)
         if fmp_recs:
             active_sources.append("FMP (IFRS)")
@@ -3001,16 +3252,21 @@ def enrich_buybacks_multi_source(mic_ticker, ysym, name, buybacks, tk=None, info
                 cur["buyback"] = rep_m * 1e6
                 cur["net_buyback"] = rep_m * 1e6
 
-    # 4. Yahoo Finance annuel (socle universel 13 zones ; prioritaire sur les années récentes)
-    if yf_records:
+    # 4. Yahoo Finance annuel (ne remplace pas les flux audités SEC existants)
+    if not qm_recs and yf_records:
         active_sources.append("Yahoo Finance")
         for yr, rec in yf_records.items():
             if yr not in merged:
                 merged[yr] = dict(rec)
             else:
+                cur = merged[yr]
+                is_sec_yr = yr in sec_years_bb
                 for k, v in rec.items():
-                    if v is not None:
-                        merged[yr][k] = v
+                    if v is None:
+                        continue
+                    if is_sec_yr and cur.get(k) is not None and k in ("div_paid", "buyback", "issuance", "net_buyback", "debt_repay"):
+                        continue
+                    cur[k] = v
 
     sorted_yrs = sorted([y for y in merged.keys() if str(y).isdigit()])[-11:]
     mcap_now = safe_float(info.get("marketCap"))
@@ -3793,7 +4049,7 @@ def build_deep_valuation_payload(
             "ps": ann_ps,
             "pb": ann_pb,
         },
-        "real_statement_years": len(sorted_yrs),
+        "real_statement_years": sum(1 for y_s in sorted_yrs if (merged.get(y_s, {}).get("rev") is not None or merged.get(y_s, {}).get("ni") is not None or merged.get(y_s, {}).get("eps") is not None)),
         "pe_current": round(pe_cur, 2) if pe_cur is not None else val.get("pe_current"),
         "pe_median": round(pe_med10, 1) if pe_med10 is not None else val.get("pe_median"),
         "pe_median_10y": pe_med10,
@@ -6523,7 +6779,7 @@ def update_score_history_file(stocks_out, existing_hist, now_utc):
     return out
 
 
-def fetch_stock_data(mic_ticker, meta, fx_map=None, benchmarks=None, hist_list=None):
+def fetch_stock_data(mic_ticker, meta, fx_map=None, benchmarks=None, hist_list=None, existing_stock=None):
     ysym = meta.get("yahoo")
     if not ysym:
         return None
@@ -6695,16 +6951,17 @@ def fetch_stock_data(mic_ticker, meta, fx_map=None, benchmarks=None, hist_list=N
     )
     consensus_data = fetch_consensus_estimates(tk, info, price, fair_value_data, is_pence)
     quant_meta = {}
+    existing_quant = (existing_stock or {}).get("quant") if isinstance(existing_stock, dict) else None
     quant = build_deep_quant_payload(
         tk, ysym, info, yf_annual_records,
         raw_clean if not raw_clean.empty else adj_clean,
-        consensus_data, is_pence=is_pence, out_merged=quant_meta
+        consensus_data, existing_quant=existing_quant, is_pence=is_pence, out_merged=quant_meta
     )
     buybacks = enrich_buybacks_multi_source(
         mic_ticker, ysym, meta.get("name", ""), buybacks,
         tk=tk, info=info, yf_records=yf_annual_records,
         hist_close=raw_clean if not raw_clean.empty else adj_clean,
-        is_pence=is_pence
+        is_pence=is_pence, quant_meta=quant_meta
     )
     dividends = compute_dividend_history(
         div_dict, raw_daily, price, info, div_sources, scale=scale, eps_ttm=(fair_value_data or {}).get("eps_ttm")
@@ -6804,7 +7061,7 @@ def main():
         if not meta.get("yahoo"):
             continue
         try:
-            res = fetch_stock_data(mic, meta, fx_map=fx, benchmarks=benchmarks, hist_list=existing_hist.get(mic))
+            res = fetch_stock_data(mic, meta, fx_map=fx, benchmarks=benchmarks, hist_list=existing_hist.get(mic), existing_stock=existing.get("stocks", {}).get(mic))
             if res:
                 stocks_out[mic] = res
                 success += 1
