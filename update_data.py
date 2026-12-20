@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PulseCap v4.16 (Standard FCF OCF-CapEx anti-LFCF) — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
+PulseCap v5.0 (OmniAnalyst 3.0 Core : Benchmarks Force Relative, Provenance, Calendrier Résultats & Révisions 30j/90j + Standard FCF OCF-CapEx) — Moteur multi-sources profond (News Flow Zéro-0 + Catalyseurs + Quantitatif anti-reclassement + Valorisation 5-10 ans + Shareholder Returns + Quantitatif 10 ans) (Valorisation 10 ans P/E, Forward P/E, PEG, P/FCF, PFG, P/OCF, P/S, P/B + Repères sectoriels + Shareholder Returns + Quantitatif 10 ans) (Shareholder Returns & Yield 10 ans + Cap & Buybacks trimestriel + Quantitatif 10 ans SEC XBRL/IFRS/Yahoo/FMP/EODHD)
 Récupère pour vos 132 valeurs :
   - Cours actuel, plus bas / plus haut 52 semaines, objectif consensus & multiples
   - Taux de change FX en direct vers l'EUR (12 devises)
@@ -28,6 +28,7 @@ import yfinance as yf
 
 OUTPUT_FILE = "market_data.json"
 CUSTOM_TICKERS_FILE = "custom_tickers.json"
+SCORE_HISTORY_FILE = "score_history.json"
 
 FX_PAIRS = {
     "USD": "EURUSD=X",
@@ -6227,7 +6228,302 @@ def compute_tech_chart_payload(hist_d, scale=1.0, max_bars=320):
         },
     }
 
-def fetch_stock_data(mic_ticker, meta, fx_map=None):
+
+# ============================================================================
+# OMNIANALYST 3.0 — BENCHMARKS FORCE RELATIVE, CALENDRIER, PROVENANCE & RÉVISIONS
+# ============================================================================
+BENCHMARK_SYMBOLS = {
+    "^GSPC": "S&P 500",
+    "^STOXX": "STOXX 600",
+    "^N225": "Nikkei 225",
+    "^HSI": "Hang Seng",
+    "SMH": "ETF Semi-conducteurs",
+    "IGV": "ETF Logiciels/SaaS",
+    "ITA": "ETF Défense & Aéro",
+    "XLI": "ETF Industrie",
+    "XLE": "ETF Énergie",
+    "GDX": "ETF Mines & Or",
+    "XLV": "ETF Santé",
+    "XBI": "ETF Biotech",
+    "XLF": "ETF Finance",
+    "XLY": "ETF Conso Discr.",
+    "XLP": "ETF Conso Défensive",
+    "XLRE": "ETF Immobilier/Infra",
+    "URA": "ETF Nucléaire/Uranium",
+}
+
+
+def fetch_benchmark_series():
+    """Télécharge une seule fois par run (~15 mois journaliers) les indices & ETF sectoriels pour la Force Relative."""
+    out = {}
+    for sym in BENCHMARK_SYMBOLS:
+        try:
+            h = yf.Ticker(sym).history(period="15mo", interval="1d", auto_adjust=True)
+            if h is not None and not h.empty and "Close" in h.columns:
+                s = pd.to_numeric(h["Close"], errors="coerce").dropna()
+                s = s[s > 0]
+                if s.index.tz is not None:
+                    s.index = s.index.tz_localize(None)
+                s = s[~s.index.duplicated(keep="last")].sort_index()
+                if len(s) >= 40:
+                    out[sym] = s
+        except Exception:
+            pass
+        time.sleep(0.12)
+    return out
+
+
+def _pick_market_and_sector_benchmarks(mic_ticker, info):
+    mic = (mic_ticker.split(":")[0] if ":" in mic_ticker else "").upper()
+    if mic in ("XPAR", "XAMS", "XETR", "MTAA", "XMAD", "XBRU", "XCSE", "XATH", "XOSL", "XSTO", "XSWX", "XLON", "XHEL", "XLIS"):
+        mkt = "^STOXX"
+    elif mic == "XTKS":
+        mkt = "^N225"
+    elif mic in ("XHKG", "XSHG", "XSHE"):
+        mkt = "^HSI"
+    else:
+        mkt = "^GSPC"
+
+    sec_txt = f"{info.get('sector') or ''} {info.get('industry') or ''}".lower()
+    if any(k in sec_txt for k in ("semiconductor", "chip", "photonic", "optical")):
+        sec = "SMH"
+    elif any(k in sec_txt for k in ("uranium", "nuclear")):
+        sec = "URA"
+    elif any(k in sec_txt for k in ("aerospace", "defense")):
+        sec = "ITA"
+    elif any(k in sec_txt for k in ("software", "internet", "cyber", "cloud", "information technology")):
+        sec = "IGV"
+    elif "biotech" in sec_txt:
+        sec = "XBI"
+    elif any(k in sec_txt for k in ("health", "pharma", "medical", "diagnostic")):
+        sec = "XLV"
+    elif any(k in sec_txt for k in ("gold", "silver", "copper", "mining", "metal")):
+        sec = "GDX"
+    elif any(k in sec_txt for k in ("oil", "gas", "energy")):
+        sec = "XLE"
+    elif any(k in sec_txt for k in ("bank", "insurance", "financial", "capital market", "credit")):
+        sec = "XLF"
+    elif any(k in sec_txt for k in ("consumer defensive", "staple", "food", "beverage", "grocery")):
+        sec = "XLP"
+    elif any(k in sec_txt for k in ("consumer cyclical", "luxury", "retail", "travel", "auto", "restaurant")):
+        sec = "XLY"
+    elif any(k in sec_txt for k in ("real estate", "reit", "utilities")):
+        sec = "XLRE"
+    else:
+        sec = "XLI"
+    return mkt, sec
+
+
+def _period_return_pct(series, days_back):
+    if series is None or len(series) < 20:
+        return None
+    end_dt = series.index[-1]
+    start_target = end_dt - pd.Timedelta(days=days_back)
+    sub = series[series.index >= start_target]
+    if len(sub) < 10:
+        return None
+    v0 = float(sub.iloc[0])
+    v1 = float(sub.iloc[-1])
+    if v0 <= 0 or v1 <= 0:
+        return None
+    return round(((v1 / v0) - 1.0) * 100.0, 2)
+
+
+def compute_relative_strength(raw_daily, mic_ticker, info, benchmarks):
+    """Calcule la Force Relative (3M, 6M, 12M) vs Marché & ETF Sectoriel + Beta 1 an."""
+    if raw_daily is None or len(raw_daily) < 40 or not benchmarks:
+        return None
+    mkt_sym, sec_sym = _pick_market_and_sector_benchmarks(mic_ticker, info or {})
+    mkt_s = benchmarks.get(mkt_sym) or benchmarks.get("^GSPC")
+    if mkt_s is None:
+        mkt_sym = "^GSPC"
+    sec_s = benchmarks.get(sec_sym)
+
+    st_3m = _period_return_pct(raw_daily, 92)
+    st_6m = _period_return_pct(raw_daily, 183)
+    st_12m = _period_return_pct(raw_daily, 365)
+
+    mk_3m = _period_return_pct(mkt_s, 92) if mkt_s is not None else None
+    mk_6m = _period_return_pct(mkt_s, 183) if mkt_s is not None else None
+    mk_12m = _period_return_pct(mkt_s, 365) if mkt_s is not None else None
+
+    sc_3m = _period_return_pct(sec_s, 92) if sec_s is not None else None
+    sc_6m = _period_return_pct(sec_s, 183) if sec_s is not None else None
+
+    def _diff(a, b):
+        return round(a - b, 2) if (a is not None and b is not None) else None
+
+    beta_1y = None
+    if mkt_s is not None:
+        try:
+            cutoff = raw_daily.index[-1] - pd.Timedelta(days=365)
+            r_st = raw_daily[raw_daily.index >= cutoff].pct_change().dropna()
+            r_mk = mkt_s[mkt_s.index >= cutoff].pct_change().dropna()
+            joined = pd.concat([r_st.rename("st"), r_mk.rename("mk")], axis=1).dropna()
+            if len(joined) >= 60:
+                var_mk = float(joined["mk"].var())
+                if var_mk > 1e-10:
+                    b_val = float(joined["st"].cov(joined["mk"]) / var_mk)
+                    if -2.0 <= b_val <= 5.0:
+                        beta_1y = round(b_val, 2)
+        except Exception:
+            pass
+    if beta_1y is None:
+        b_info = safe_float((info or {}).get("beta"))
+        if b_info is not None and -2.0 <= b_info <= 5.0:
+            beta_1y = round(b_info, 2)
+
+    return {
+        "benchmark_mkt": mkt_sym,
+        "benchmark_mkt_label": BENCHMARK_SYMBOLS.get(mkt_sym, mkt_sym),
+        "benchmark_sec": sec_sym if sec_s is not None else None,
+        "benchmark_sec_label": BENCHMARK_SYMBOLS.get(sec_sym, sec_sym) if sec_s is not None else None,
+        "stock_3m": st_3m,
+        "stock_6m": st_6m,
+        "stock_12m": st_12m,
+        "rs_3m_vs_mkt": _diff(st_3m, mk_3m),
+        "rs_6m_vs_mkt": _diff(st_6m, mk_6m),
+        "rs_12m_vs_mkt": _diff(st_12m, mk_12m),
+        "rs_3m_vs_sec": _diff(st_3m, sc_3m),
+        "rs_6m_vs_sec": _diff(st_6m, sc_6m),
+        "beta_1y": beta_1y,
+    }
+
+
+def extract_next_earnings(tk, info):
+    """Récupère la prochaine date de résultats (pour l'indice Timing /10 — risque événementiel)."""
+    today = datetime.now(timezone.utc).date()
+    cand_dates = []
+    try:
+        cal = tk.calendar
+        if isinstance(cal, dict):
+            ed = cal.get("Earnings Date")
+            if isinstance(ed, (list, tuple)):
+                for d in ed:
+                    if hasattr(d, "date"):
+                        cand_dates.append(d.date())
+                    elif isinstance(d, datetime):
+                        cand_dates.append(d.date())
+                    elif hasattr(d, "year"):
+                        cand_dates.append(d)
+            elif hasattr(ed, "year"):
+                cand_dates.append(ed.date() if hasattr(ed, "date") else ed)
+    except Exception:
+        pass
+    try:
+        ts = (info or {}).get("earningsTimestamp") or (info or {}).get("earningsTimestampStart")
+        if ts and float(ts) > 1e8:
+            cand_dates.append(datetime.fromtimestamp(float(ts), tz=timezone.utc).date())
+    except Exception:
+        pass
+    future = sorted(d for d in cand_dates if d >= today)
+    if not future:
+        return None
+    nxt = future[0]
+    days = (nxt - today).days
+    return {"date": nxt.isoformat(), "days_until": int(days)}
+
+
+def compute_history_revisions(hist_list, cur_eps1, cur_target):
+    """Calcule gratuitement les révisions du consensus à 30j et 90j depuis score_history.json."""
+    if not hist_list or not isinstance(hist_list, list):
+        return {"eps_rev_30d_pct": None, "eps_rev_90d_pct": None, "target_rev_30d_pct": None, "target_rev_90d_pct": None}
+    today = datetime.now(timezone.utc).date()
+
+    def _find_near(days_ago):
+        best = None
+        best_gap = 999
+        for row in hist_list:
+            ds = row.get("date")
+            if not ds:
+                continue
+            try:
+                d = datetime.fromisoformat(ds[:10]).date()
+                age = (today - d).days
+                if age < int(days_ago * 0.55) or age > int(days_ago * 1.65):
+                    continue
+                gap = abs(age - days_ago)
+                if gap < best_gap:
+                    best_gap = gap
+                    best = row
+            except Exception:
+                continue
+        return best
+
+    def _pct(cur, old):
+        if cur is None or old is None or old <= 0:
+            return None
+        return round(((cur - old) / old) * 100.0, 2)
+
+    r30 = _find_near(30)
+    r90 = _find_near(90)
+    return {
+        "eps_rev_30d_pct": _pct(cur_eps1, r30.get("eps_n1") if r30 else None),
+        "eps_rev_90d_pct": _pct(cur_eps1, r90.get("eps_n1") if r90 else None),
+        "target_rev_30d_pct": _pct(cur_target, r30.get("target") if r30 else None),
+        "target_rev_90d_pct": _pct(cur_target, r90.get("target") if r90 else None),
+    }
+
+
+def build_data_provenance(quant, valuation, consensus_data, buybacks, trade_curr, now_iso, revisions=None):
+    """Trace l'origine, la fraîcheur et le recoupement multi-sources pour l'Indice de Confiance /100."""
+    q_srcs = list((quant or {}).get("sources") or [])
+    bb_srcs = list((buybacks or {}).get("sources") or [])
+    all_srcs = []
+    for s in q_srcs + bb_srcs:
+        if s and s not in all_srcs:
+            all_srcs.append(s)
+    if not all_srcs:
+        all_srcs = ["Yahoo Finance"]
+    has_official = any(k in " ".join(all_srcs).lower() for k in ("sec", "edgar", "fmp", "nasdaq", "edinet", "akshare"))
+    q_yrs = list((quant or {}).get("years") or [])
+    fin_curr = (quant or {}).get("fin_currency") or trade_curr
+    return {
+        "collected_at": now_iso,
+        "sources": all_srcs,
+        "has_official_filing": bool(has_official),
+        "cross_checked": bool(len(all_srcs) >= 2 or has_official),
+        "financials_period": q_yrs[-1] if q_yrs else None,
+        "financials_years_count": len(q_yrs),
+        "fin_currency": fin_curr,
+        "trade_currency": trade_curr,
+        "currency_converted": bool(str(fin_curr).upper() != str(trade_curr).upper()),
+        "consensus_analysts": (consensus_data or {}).get("analyst_count"),
+        "revisions": revisions or {},
+    }
+
+
+def update_score_history_file(stocks_out, existing_hist, now_utc):
+    """Met à jour score_history.json (append-only, max 1 point/jour et 120 points/titre)."""
+    today_str = now_utc.strftime("%Y-%m-%d")
+    out = dict(existing_hist or {})
+    for mic, st in stocks_out.items():
+        if not isinstance(st, dict) or not st.get("price"):
+            continue
+        cd = st.get("consensus_data") or {}
+        val = st.get("valuation") or {}
+        eps_list = cd.get("eps") or []
+        eps_n1 = eps_list[1] if len(eps_list) >= 2 else None
+        entry = {
+            "date": today_str,
+            "price": st.get("price"),
+            "target": cd.get("target_mean") or st.get("consensus"),
+            "eps_n1": eps_n1,
+            "pe": val.get("pe_current"),
+            "pfcf": val.get("pfcf_current"),
+        }
+        arr = list(out.get(mic) or [])
+        if arr and arr[-1].get("date") == today_str:
+            arr[-1] = entry
+        else:
+            arr.append(entry)
+        if len(arr) > 120:
+            arr = arr[-120:]
+        out[mic] = arr
+    return out
+
+
+def fetch_stock_data(mic_ticker, meta, fx_map=None, benchmarks=None, hist_list=None):
     ysym = meta.get("yahoo")
     if not ysym:
         return None
@@ -6428,6 +6724,15 @@ def fetch_stock_data(mic_ticker, meta, fx_map=None):
         domain = website.replace("https://", "").replace("http://", "").split("/")[0].replace("www.", "")
 
     country = str(info.get("country") or "").strip() or None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    relative_strength = compute_relative_strength(raw_daily, mic_ticker, info, benchmarks)
+    next_earnings = extract_next_earnings(tk, info)
+    eps_n1_cur = (consensus_data.get("eps") or [None, None])[1] if isinstance(consensus_data, dict) and len(consensus_data.get("eps") or []) >= 2 else None
+    revisions = compute_history_revisions(hist_list, eps_n1_cur, (consensus_data or {}).get("target_mean") or target)
+    data_provenance = build_data_provenance(
+        quant, valuation, consensus_data, buybacks,
+        meta.get("currency", "USD"), now_iso, revisions=revisions
+    )
 
     return {
         "yahoo": ysym,
@@ -6450,6 +6755,9 @@ def fetch_stock_data(mic_ticker, meta, fx_map=None):
         "dividends": dividends,
         "tech_chart": tech_chart,
         "news_flow": news_flow,
+        "relative_strength": relative_strength,
+        "next_earnings": next_earnings,
+        "data_provenance": data_provenance,
         "live_analytics": True,
     }
 
@@ -6472,11 +6780,23 @@ def main():
         except Exception as e:
             print(f"[WARN] Impossible de lire {CUSTOM_TICKERS_FILE}: {e}")
 
-    print("=== 1/2 Mise à jour des taux de change FX ===")
+    existing_hist = {}
+    if os.path.exists(SCORE_HISTORY_FILE):
+        try:
+            with open(SCORE_HISTORY_FILE, "r", encoding="utf-8") as f:
+                existing_hist = json.load(f)
+        except Exception:
+            existing_hist = {}
+
+    print("=== 1/3 Mise à jour des taux de change FX ===")
     fx = fetch_fx_rates(existing.get("fx"))
     print("FX:", fx)
 
-    print(f"=== 2/2 Mise à jour de {len(all_tickers)} valeurs ===")
+    print("=== 2/3 Chargement des benchmarks Marché & Secteurs (Force Relative) ===")
+    benchmarks = fetch_benchmark_series()
+    print(f"Benchmarks chargés : {len(benchmarks)}/{len(BENCHMARK_SYMBOLS)}")
+
+    print(f"=== 3/3 Mise à jour de {len(all_tickers)} valeurs ===")
     stocks_out = dict(existing.get("stocks", {}))
     success, failed = 0, 0
 
@@ -6484,7 +6804,7 @@ def main():
         if not meta.get("yahoo"):
             continue
         try:
-            res = fetch_stock_data(mic, meta, fx_map=fx)
+            res = fetch_stock_data(mic, meta, fx_map=fx, benchmarks=benchmarks, hist_list=existing_hist.get(mic))
             if res:
                 stocks_out[mic] = res
                 success += 1
@@ -6515,6 +6835,14 @@ def main():
 
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+
+    try:
+        updated_hist = update_score_history_file(stocks_out, existing_hist, now_utc)
+        with open(SCORE_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(updated_hist, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"Historique consensus & cours sauvegardé -> {SCORE_HISTORY_FILE}")
+    except Exception as e:
+        print(f"[WARN] Impossible d'écrire {SCORE_HISTORY_FILE}: {e}")
 
     print(f"\nTerminé ! {success} réussies, {failed} ignorées/erreurs -> {OUTPUT_FILE}")
 
