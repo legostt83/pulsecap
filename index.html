@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v5.5 — OmniAnalyst 3.0, Thèse & Cap 100k€</title>
+  <title>PulseCap v5.8 — OmniAnalyst 3.0, Thèse, Journal & Perf.</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -933,7 +933,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.5</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.8</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1038,6 +1038,38 @@
       </div>
     </div>
 
+    <div class="glass-card p-3.5 text-xs space-y-2.5 border border-amber-500/25">
+      <div class="font-bold text-amber-300">1b. Risque, Fiscalité &amp; Stockage local</div>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2">
+        <div>
+          <label class="text-slate-400 text-[10.5px]">Plafond Moteur Macro (%)</label>
+          <input id="cfgMaxMacroPct" type="number" min="15" max="50" step="1" class="w-full p-1.5 mt-0.5 font-bold" />
+        </div>
+        <div>
+          <label class="text-slate-400 text-[10.5px]">Fiscalité PV CTO (%)</label>
+          <input id="cfgCtoTaxPct" type="number" min="0" max="50" step="0.5" class="w-full p-1.5 mt-0.5 font-bold" />
+        </div>
+        <div>
+          <label class="text-slate-400 text-[10.5px]">MV CTO reportables (€)</label>
+          <input id="cfgCarryLoss" type="number" min="0" step="10" class="w-full p-1.5 mt-0.5 font-bold" />
+        </div>
+        <div>
+          <label class="text-slate-400 text-[10.5px]">Frais ordre TR (€)</label>
+          <input id="cfgFeeTr" type="number" min="0" max="20" step="0.5" class="w-full p-1.5 mt-0.5 font-bold" />
+        </div>
+        <div>
+          <label class="text-slate-400 text-[10.5px]">Frais ordre IBKR (%)</label>
+          <input id="cfgFeeIbkrPct" type="number" min="0" max="2" step="0.01" class="w-full p-1.5 mt-0.5 font-bold" />
+        </div>
+      </div>
+      <p class="text-[10px] text-slate-400">Estimations indicatives pour les simulations d'arbitrage CTO (à adapter selon votre situation fiscale effective).</p>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button type="button" onclick="saveRiskTaxConfig()" class="px-3 py-1.5 rounded-lg bg-amber-500/25 text-amber-200 border border-amber-400/35 font-bold">💾 Appliquer risque &amp; fiscalité</button>
+        <button type="button" onclick="purgeOldSnapshots()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[10.5px] font-semibold">🧹 Purger anciens snapshots</button>
+      </div>
+      <div id="storageUsageInfo" class="text-[10px] text-slate-400 pt-1 border-t border-slate-800/80"></div>
+    </div>
+
     <div class="glass-card p-3.5 text-xs space-y-2">
       <div class="font-bold text-emerald-300">1. Données de marché (market_data.json)</div>
       <p id="settingsSyncInfo" class="text-slate-300"></p>
@@ -1062,8 +1094,12 @@
         <input id="cfgFinnhub" type="password" placeholder="finnhub.io (gratuit 60 req/min)" class="w-full p-2 mt-1" />
       </div>
       <div>
-        <label class="text-slate-400">Endpoint sécurisé Recherche IA Thèse (optionnel — Worker/API sans clé côté navigateur)</label>
-        <input id="cfgThesisEndpoint" type="url" placeholder="https://mon-worker.workers.dev/thesis-research" class="w-full p-2 mt-1" />
+        <label class="text-slate-400">Endpoint sécurisé Recherche IA Thèse (Worker Cloudflare)</label>
+        <div class="flex gap-1.5 mt-1">
+          <input id="cfgThesisEndpoint" type="url" placeholder="https://mon-worker.workers.dev/?token=..." class="flex-1 p-2" />
+          <button type="button" onclick="testThesisEndpoint()" class="shrink-0 px-3 py-2 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/40 font-bold text-[11px]">🔌 Tester</button>
+        </div>
+        <div id="endpointTestResult" class="hidden mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg"></div>
       </div>
       <div class="flex flex-wrap gap-2 pt-1">
         <button onclick="saveApiConfig()" class="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold">💾 Enregistrer config</button>
@@ -1309,17 +1345,33 @@ let state = {
   omniSnapshots: {},
   thesisSnapshots: {},
   scoreHistory: { schema: "v5.2", byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } } },
+  riskConfig: { maxMacroEnginePct: 35 },
+  taxConfig: { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05 },
+  transactions: [],
+  portfolioHistory: [],
+  viewDensity: "cards",
   apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "", thesisEndpointUrl: "" }
 };
 
 let marketCache = { updated_label: "Données embarquées", source: "Local", stocks: {} };
 let currentTab = "portefeuille";
+let portSubTab = "positions"; // "positions" | "journal"
 let portFilter = "ALL";
+let portMacroFilter = "ALL";
 let portSearch = "";
 let portSort = "valEur";
 let wlSubTab = "wl1";
+let wlVerdictFilter = "ALL";
+let wlMacroFilter = "ALL";
 let wlSearch = "";
 let wlSort = "conviction";
+let analyseSubTab = "alloc"; // "alloc" | "perf"
+let txFormOpen = false;
+let lastThesisEndpointError = null;
+let _lastSyncError = null;
+let _storageSaveError = null;
+let _cacheEpoch = 0;
+let _scoreCache = new Map();
 
 // Explorer tab state
 let expQuery = "";
@@ -1467,7 +1519,12 @@ function loadLocalState() {
           omniSnapshots: parsed.omniSnapshots || {},
           thesisSnapshots: parsed.thesisSnapshots || {},
           newsOverrides: parsed.newsOverrides || {},
-          customNews: parsed.customNews || {}
+          customNews: parsed.customNews || {},
+          riskConfig: { maxMacroEnginePct: 35, ...(parsed.riskConfig || {}) },
+          taxConfig: { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05, ...(parsed.taxConfig || {}) },
+          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+          portfolioHistory: Array.isArray(parsed.portfolioHistory) ? parsed.portfolioHistory : [],
+          viewDensity: parsed.viewDensity === "compact" ? "compact" : "cards"
         };
       }
     }
@@ -1501,8 +1558,84 @@ function loadLocalState() {
   } catch (e) { console.warn("LocalStorage read error:", e); }
 }
 
+function escHtml(s) {
+  return String(s == null ? "" : s)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function escJsAttr(s) {
+  return String(s == null ? "" : s).replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll('"', "&quot;");
+}
+
+function invalidateScoreCache() {
+  _cacheEpoch++;
+  _scoreCache.clear();
+}
+
+function maxMacroCap() {
+  const pct = Number(state.riskConfig && state.riskConfig.maxMacroEnginePct);
+  return (isFinite(pct) && pct >= 15 && pct <= 50) ? pct / 100 : 0.35;
+}
+
+function getStorageUsageInfo() {
+  let bytes = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || "";
+      bytes += (k.length + v.length) * 2;
+    }
+  } catch (e) {
+    return { kb: 0, limitKb: 5120, pct: 0, error: String(e && e.message || e) };
+  }
+  const kb = Math.round(bytes / 1024);
+  const limitKb = 5120;
+  return { kb, limitKb, pct: Math.min(100, Math.round((kb / limitKb) * 100)), error: null };
+}
+
 function saveLocalState() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  invalidateScoreCache();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    _storageSaveError = null;
+  } catch (e) {
+    _storageSaveError = String(e && e.message || e);
+    console.warn("PulseCap localStorage save error:", e);
+    showToast("⚠️ Mémoire locale pleine — purgez les anciens snapshots dans ⚙️", true);
+  }
+}
+
+function recordPortfolioHistoryPoint(pmObj = null, syncLabel = "", forceToast = false) {
+  const pm = pmObj || computePortfolioMetrics();
+  if (!pm || !(pm.totalVal > 0)) return false;
+  const isoDay = new Date().toISOString().slice(0, 10);
+  state.portfolioHistory = Array.isArray(state.portfolioHistory) ? state.portfolioHistory : [];
+  const netDeposits = (state.transactions || []).reduce((s, tx) => {
+    if (!tx) return s;
+    if (tx.type === "DEPOSIT") return s + (Number(tx.qty || 1) * Number(tx.price || 0));
+    if (tx.type === "BUY") return s + (Number(tx.qty || 0) * Number(tx.price || 0) * fxOf(tx.currency || "EUR"));
+    if (tx.type === "SELL") return s - (Number(tx.qty || 0) * Number(tx.price || 0) * fxOf(tx.currency || "EUR"));
+    return s;
+  }, 0);
+  const pt = {
+    date: isoDay,
+    valEur: +pm.totalVal.toFixed(2),
+    costEur: +pm.totalCost.toFixed(2),
+    pnlEur: +pm.totalPnl.toFixed(2),
+    depositsEur: +Math.max(pm.totalCost, netDeposits > 0 ? netDeposits : pm.totalCost).toFixed(2),
+    portScore: pm.portScore,
+    label: syncLabel || isoDay
+  };
+  const idx = state.portfolioHistory.findIndex(x => x && x.date === isoDay);
+  if (idx >= 0) state.portfolioHistory[idx] = pt;
+  else state.portfolioHistory.push(pt);
+  state.portfolioHistory.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (state.portfolioHistory.length > 180) {
+    state.portfolioHistory = state.portfolioHistory.slice(-180);
+  }
+  saveLocalState();
+  if (forceToast) showToast(`📸 Point enregistré (${fmtEur(pm.totalVal)})`);
+  return true;
 }
 
 function yahooToMicAndPea(ysym, exchangeStr = "") {
@@ -1754,17 +1887,23 @@ async function fetchMarketData(manual = false) {
         if (tJson && typeof tJson === "object") remoteThesisSnapshots = tJson;
       }
     } catch (e) {}
-    try { recordScoreSnapshot(md.updated_label || ""); } catch (e) {}
+    _lastSyncError = null;
+    invalidateScoreCache();
+    try { recordScoreSnapshot(md.updated_label || ""); } catch (e) { console.warn("recordScoreSnapshot:", e); }
+    try { recordPortfolioHistoryPoint(null, md.updated_label || ""); } catch (e) { console.warn("recordPortfolioHistoryPoint:", e); }
     saveLocalState();
     const isLive = Object.values(stocksMap).some(s => s.live_analytics);
     badge.innerHTML = isLive
-      ? `<span class="text-emerald-400">🟢 Auto :</span> ${md.updated_label}`
-      : `<span class="text-amber-300">⚡ Initial :</span> ${md.updated_label}`;
+      ? `<span class="text-emerald-400">🟢 Auto :</span> ${escHtml(md.updated_label)}`
+      : `<span class="text-amber-300">⚡ Initial :</span> ${escHtml(md.updated_label)}`;
     if (manual) showToast("✅ Cours synchronisés !");
     render();
   } catch (err) {
     if (timer) clearTimeout(timer);
+    _lastSyncError = String(err && err.message || "Réseau indisponible");
+    console.warn("fetchMarketData error:", err);
     if (badge) badge.innerHTML = `<span class="text-amber-300">⚡ Hors-ligne</span> • Données embarquées`;
+    if (manual) showToast(`⚠️ Synchro échouée (${_lastSyncError})`, true);
     render();
   }
 }
@@ -1951,8 +2090,9 @@ function computeBalanceFromAgg(item, agg) {
   const nonEurW = agg ? (agg.nonEurW || 0) : 0;
   const activeCycles = agg ? (agg.activeCycles || 0) : 0;
 
-  // 1. Moteur Macro / Cluster (15 pts max — continu 0% -> 15 pts, 35% -> 0 pt)
-  const sMacro = clampR(15 * (1 - engW / 0.35), 0, 15);
+  // 1. Moteur Macro / Cluster (15 pts max — plafond paramétrable)
+  const mCap = maxMacroCap();
+  const sMacro = clampR(15 * (1 - engW / mCap), 0, 15);
 
   // 2. Secteur Macro (10 pts max — continu 0% -> 10 pts, 25% -> 0 pt)
   const sSec = clampR(10 * (1 - secW / 0.25), 0, 10);
@@ -2001,7 +2141,7 @@ function computeBalanceFromAgg(item, agg) {
     macroEngine,
     engW, secW, cycW, prfW, currW, peaW, nonEurW,
     pillars: [
-      { name: "1. Moteur Macro (Cluster)", meas: `${macroEngine} (${fmtPct(engW, false)} / 35%)`, pts: +sMacro.toFixed(1), max: 15 },
+      { name: "1. Moteur Macro (Cluster)", meas: `${macroEngine} (${fmtPct(engW, false)} / ${Math.round(mCap * 100)}%)`, pts: +sMacro.toFixed(1), max: 15 },
       { name: "2. Secteur Macro", meas: `${fmtPct(secW, false)} / 25% max`, pts: +sSec.toFixed(1), max: 10 },
       { name: "3. Cycle Macro", meas: `${fmtPct(cycW, false)} (${activeCycles} régimes)`, pts: +sCyc.toFixed(1), max: 10 },
       { name: "4. Core-Satellite", meas: coreMeas, pts: +sCore.toFixed(1), max: 8 },
@@ -2393,13 +2533,13 @@ function renderFitGraduationHtml(balOrRange, opts = {}) {
           <div class="bg-slate-900/80 rounded-lg px-2.5 py-2 border border-slate-800 space-y-0.5">
             <div class="font-bold text-slate-100">● Si entrée / ajout (+${deployLbl})</div>
             <div class="text-slate-300">Note Portef. : ${fmtPortDelta(balOrRange.scoreBefore, balOrRange.add.scoreAfter, balOrRange.add.deltaScore)}</div>
-            <div class="text-slate-400">Secteur : <b class="text-slate-200">${fmtPct(balOrRange.add.secBefore, false)} → ${fmtPct(balOrRange.add.secAfter, false)}</b> • Moteur : <b class="${balOrRange.add.engAfter > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(balOrRange.add.engAfter, false)}</b></div>
+            <div class="text-slate-400">Secteur : <b class="text-slate-200">${fmtPct(balOrRange.add.secBefore, false)} → ${fmtPct(balOrRange.add.secAfter, false)}</b> • Moteur : <b class="${balOrRange.add.engAfter > maxMacroCap() ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(balOrRange.add.engAfter, false)}</b></div>
           </div>
           ${arb ? `
             <div class="bg-slate-900/80 rounded-lg px-2.5 py-2 border border-sky-500/35 space-y-0.5">
               <div class="font-bold text-sky-300">◆ Si ${arb.isExplicit ? "ce switch" : "arbitrage même secteur"} (${fmtEur(arb.freedEur)}${arb.partialSector ? " max" : ""})</div>
               <div class="text-slate-300">Note Portef. : ${fmtPortDelta(balOrRange.scoreBefore, arb.scoreAfter, arb.deltaScore)}</div>
-              <div class="text-slate-400">Secteur : <b class="text-slate-200">${fmtPct(arb.secBefore, false)} → ${fmtPct(arb.secAfter, false)}</b> • Moteur : <b class="${arb.engAfter > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(arb.engAfter, false)}</b></div>
+              <div class="text-slate-400">Secteur : <b class="text-slate-200">${fmtPct(arb.secBefore, false)} → ${fmtPct(arb.secAfter, false)}</b> • Moteur : <b class="${arb.engAfter > maxMacroCap() ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(arb.engAfter, false)}</b></div>
               ${soldSummary ? `<div class="text-[9.5px] text-slate-400 truncate" title="${soldSummary.replace(/"/g, "&quot;")}">Via : ${soldSummary}</div>` : ""}
               ${arb.peaCrossWarn ? `<div class="text-[9.5px] text-rose-300 font-semibold">⚠️ Ligne PEA cédée pour cible CTO (clôture si &lt; 5 ans)</div>` : ""}
             </div>
@@ -2412,7 +2552,7 @@ function renderFitGraduationHtml(balOrRange, opts = {}) {
       ` : (opts.sim ? `
         <div class="bg-slate-900/75 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex items-center justify-between gap-2 flex-wrap border border-slate-800/80">
           <span>Une fois ajouté (+${fmtEur(opts.sim.deployEur)}) : Note Portef. ${fmtPortDelta(opts.sim.scoreBefore, opts.sim.scoreAfter, opts.sim.deltaScore)}</span>
-          <span>Moteur : <b class="${opts.sim.engAfter > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(opts.sim.engBefore, false)} → ${fmtPct(opts.sim.engAfter, false)}</b></span>
+          <span>Moteur : <b class="${opts.sim.engAfter > maxMacroCap() ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(opts.sim.engBefore, false)} → ${fmtPct(opts.sim.engAfter, false)}</b></span>
         </div>
       ` : "")}
     </div>
@@ -2447,10 +2587,13 @@ function computeWlMetrics(list, pm) {
     const conviction = w.price > 0 ? (sc.conviction ?? 0) : 0;
     const pert = conviction; // Unifié sur la note intrinsèque Omni-100 (Fit affiché séparément en graduation)
     const verdict = status;
+    const o3Target = sc.omni3 && sc.omni3.scenarios && sc.omni3.scenarios.weightedTarget > 0 ? sc.omni3.scenarios.weightedTarget : 0;
+    const omni3Upside = (w.price > 0 && o3Target > 0) ? (o3Target - w.price) / w.price : potFv;
+    const omni3VerdictCode = (sc.omni3 && sc.omni3.decision) ? sc.omni3.decision.verdictCode : null;
     const promoteReady = (status === "🟢 ACHAT PRIORITAIRE" || status === "🟢 ACHAT PROGRESSIF" || w.news === "🔥 Catalyseur fort" || conviction >= 72);
     const macroEngine = getMacroEngine(w);
     return {
-      ...w, p52, potFv, distBuy, status, opp, eq, fitPct, fitArbPct, fitRange, pert, conviction, verdict, promoteReady,
+      ...w, p52, potFv, omni3Upside, omni3VerdictCode, distBuy, status, opp, eq, fitPct, fitArbPct, fitRange, pert, conviction, verdict, promoteReady,
       zScore: sc.zScore, scoreQual: sc.qualScore, scorePot: sc.potScore, scoreTiming: sc.timingScore,
       convictionLegacy: sc.convictionLegacy,
       omni3: sc.omni3,
@@ -2953,6 +3096,10 @@ function computeOrderPlan(item, analytics, tech, reg, wf, budgetEur, splitKey = 
 }
 
 function getUnifiedStockScores(item) {
+  const _lr = liveRegCache[item.ticker];
+  const _ln = liveNewsCache[item.ticker];
+  const _cKey = `${item.ticker}|${item.price}|${item.low52}|${item.high52}|${item.fv||""}|${item.consensus||""}|${item.sector||""}|${item.cycle||""}|${item.profile||""}|${item.env||""}|${state.scoringModel||"omni3"}|${_cacheEpoch}|${_lr&&_lr.done?1:0}|${_ln&&_ln.items?_ln.items.length:0}`;
+  if (_scoreCache.has(_cKey)) return _scoreCache.get(_cKey);
   const analytics = getStockAnalytics(item);
   const md = (marketCache.stocks || {})[item.ticker];
   let reg = null;
@@ -2981,7 +3128,7 @@ function getUnifiedStockScores(item) {
   const omni3 = item.price > 0 ? computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFlags) : null;
   const use3 = (state.scoringModel || "omni3") === "omni3" && !!omni3;
   const zScore = reg && isFinite(reg.zScore) ? reg.zScore : null;
-  return {
+  const _res = {
     qualScore: omni.qualScore,
     potScore: omni.valScore,
     timingScore: omni.timingScore,
@@ -3006,6 +3153,8 @@ function getUnifiedStockScores(item) {
     wf,
     redFlags
   };
+  _scoreCache.set(_cKey, _res);
+  return _res;
 }
 
 function destroyCharts() {
@@ -3414,13 +3563,50 @@ async function confirmAddDiscovered(e) {
 // ============================================================================
 // TAB 1: PORTEFEUILLE
 // ============================================================================
-function renderPortefeuille(el, pm) {
-  const pnlColor = pm.totalPnl >= 0 ? "text-emerald-400" : "text-rose-400";
-  const filters = ["ALL","PEA","CTO (Trade Republic)","CTO (IBKR)","🟢 ACHAT FORT","🟢 RENFORCER","💰 PRISE DE BÉNÉFICE","🔄 ARBITRER","🔴 VENDRE"];
+function shortVerdictLabel(st) {
+  if (!st) return "—";
+  if (st.includes("ACHAT PRIORITAIRE")) return "🟢 Prio.";
+  if (st.includes("ACHAT PROGRESSIF")) return "🟢 Prog.";
+  if (st.includes("ACHAT FORT")) return "🟢 Fort";
+  if (st.includes("RENFORCER")) return "🟢 Renf.";
+  if (st.includes("ATTENTE")) return "⏳ Attente";
+  if (st.includes("BÉNÉFICE")) return "💰 PV";
+  if (st.includes("ALLÉGER")) return "🟠 Alléger";
+  if (st.includes("SURVEILLANCE")) return "🟠 Surv.";
+  if (st.includes("ARBITRER")) return "🔄 Arb.";
+  if (st.includes("REJET")) return "🔴 Rejet";
+  if (st.includes("VENDRE")) return "🔴 Vendre";
+  return "⚪ Conserver";
+}
 
+function getPriorityAlertBadge(item) {
+  if (item.weinstein && item.weinstein.isFomo) {
+    return `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>`;
+  }
+  const hardV = item.omni3 && Array.isArray(item.omni3.hardVetos) ? item.omni3.hardVetos.length : (item.redFlags ? item.redFlags.length : 0);
+  if (hardV > 0) {
+    return `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${hardV}</span>`;
+  }
+  if (item.weinstein && item.weinstein.stage === 4) {
+    return `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${item.weinstein.stageCls}">${item.weinstein.stageLabel}</span>`;
+  }
+  return "";
+}
+
+function onPortSearchInput(val) {
+  portSearch = val;
+  const clr = document.getElementById("portSearchClearBtn");
+  if (clr) clr.classList.toggle("hidden", !val);
+  renderPortefeuilleListOnly(computePortfolioMetrics());
+}
+
+function renderPortefeuilleListOnly(pm) {
+  const container = document.getElementById("portListContainer");
+  if (!container) return;
   let filtered = pm.rows.filter(r => {
     if (portFilter === "PEA" || portFilter.startsWith("CTO")) { if (r.env !== portFilter) return false; }
     else if (portFilter !== "ALL") { if (r.status !== portFilter) return false; }
+    if (portMacroFilter !== "ALL" && r.macroEngine !== portMacroFilter) return false;
     if (portSearch.trim()) {
       const q = portSearch.toLowerCase();
       return r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || r.sector.toLowerCase().includes(q);
@@ -3429,13 +3615,210 @@ function renderPortefeuille(el, pm) {
   });
   if (portSort === "conv") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
   else if (portSort === "convAsc") filtered.sort((a, b) => (a.conviction ?? 0) - (b.conviction ?? 0));
+  else if (portSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
+  else if (portSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
   else if (portSort === "rr") filtered.sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
   else if (portSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? 0) - (a.scoreQual ?? 0));
   else if (portSort === "pot") filtered.sort((a, b) => (b.scorePot ?? 0) - (a.scorePot ?? 0));
   else if (portSort === "pnl") filtered.sort((a, b) => b.pnlPct - a.pnlPct);
   else filtered.sort((a, b) => b.valEur - a.valEur);
 
+  if (!filtered.length) {
+    container.innerHTML = `<div class="glass-card p-5 text-center text-xs text-slate-400">Aucune position ne correspond aux filtres actifs.</div>`;
+    return;
+  }
+
+  if (state.viewDensity === "compact") {
+    container.innerHTML = `<div class="glass-card divide-y divide-slate-800/80 overflow-hidden">` + filtered.map(r => {
+      const pCol = r.pnlEur >= 0 ? "text-emerald-400" : "text-rose-400";
+      const safeTk = escJsAttr(r.ticker);
+      return `
+        <div onclick="openStockModal('portfolio','${safeTk}')" class="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-800/50 cursor-pointer text-xs">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            ${renderLogoBadge(r.ticker, r.name, "w-7 h-7")}
+            <div class="min-w-0">
+              <div class="font-bold text-white truncate leading-tight">${escHtml(r.name)}</div>
+              <div class="text-[9.5px] text-slate-400 truncate">${escHtml(r.env.replace("CTO (Trade Republic)", "TR"))} • ${fmtPct(r.weight, false)}</div>
+            </div>
+          </div>
+          <span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(r.status)}">${shortVerdictLabel(r.status)}</span>
+          <div class="shrink-0 text-right w-14">
+            <div class="font-extrabold text-emerald-300 leading-tight">${r.conviction}${r.omni3Provisional ? '~' : ''}/100</div>
+            <div class="text-[9.5px] text-sky-300">${r.omni3Irr != null ? (r.omni3Irr > 0 ? '+' : '') + r.omni3Irr.toFixed(0) + '%/an' : '—'}</div>
+          </div>
+          <div class="shrink-0 text-right w-[68px]">
+            <div class="font-bold text-white leading-tight">${fmtEur(r.valEur)}</div>
+            <div class="text-[9.5px] font-semibold ${pCol}">${fmtPct(r.pnlPct)}</div>
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.map(r => {
+    const pCol = r.pnlEur >= 0 ? "text-emerald-400" : "text-rose-400";
+    const dotCol = r.p52 <= 0.3 ? "bg-emerald-400" : r.p52 >= 0.75 ? "bg-amber-400" : "bg-sky-400";
+    const safeTk = escJsAttr(r.ticker);
+    const alertBadge = getPriorityAlertBadge(r);
+    const o3Mode = state.scoringModel === "omni3";
+    return `
+      <div onclick="openStockModal('portfolio','${safeTk}')" class="glass-card p-3.5 active:scale-[0.99] transition cursor-pointer space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${renderLogoBadge(r.ticker, r.name, "w-9 h-9")}
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-bold text-sm text-white truncate">${escHtml(r.name)}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${escHtml(r.ticker.split(":").pop())}</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-400">${escHtml(r.env.replace("CTO (Trade Republic)","CTO TR"))}</span>
+              </div>
+              <div class="text-[11px] text-slate-400 truncate mt-0.5">${escHtml(r.sector)}</div>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="font-bold text-sm text-white">${fmtEur(r.valEur)}</div>
+            <div class="text-[11px] font-semibold ${pCol}">${r.pnlEur >= 0 ? "+" : ""}${fmtEur(r.pnlEur)} (${fmtPct(r.pnlPct)})</div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${escHtml(r.autoReason || '')}">${r.status}</span>
+            ${scorePill(o3Mode ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
+            ${o3Mode && r.omni3Irr != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${r.omni3Irr >= 13 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-sky-300'}">TRI ${r.omni3Irr > 0 ? "+" : ""}${r.omni3Irr.toFixed(0)}%</span>` : ""}
+            ${o3Mode && r.omni3Timing10 != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700">⏱️ ${r.omni3Timing10.toFixed(1).replace(".", ",")}</span>` : ""}
+            ${!o3Mode && r.rr != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
+            ${alertBadge}
+          </div>
+          <div class="text-[11px] text-slate-300 shrink-0 font-medium">${fmtNum(r.price)} ${escHtml(r.currency)}</div>
+        </div>
+        <div class="flex items-center gap-2 text-[10px] text-slate-500">
+          <span>52s ${fmtNum(r.low52,0)}</span>
+          <div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(r.p52*100)}%"></div></div>
+          <span>${fmtNum(r.high52,0)}</span>
+          <span class="text-slate-300 font-semibold">${fmtPct(r.weight, false)}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function addManualTransaction(ev) {
+  ev.preventDefault();
+  const type = document.getElementById("txType").value;
+  const date = document.getElementById("txDate").value || new Date().toISOString().slice(0, 10);
+  const env = document.getElementById("txEnv").value;
+  const ticker = (document.getElementById("txTicker").value || "").trim().toUpperCase();
+  const name = (document.getElementById("txName").value || ticker || (type === "DEPOSIT" ? "Apport DCA" : "Opération")).trim();
+  const qty = Math.max(0, parseFloat(document.getElementById("txQty").value) || (type === "DEPOSIT" || type === "DIV" ? 1 : 0));
+  const price = Math.max(0, parseFloat(document.getElementById("txPrice").value) || 0);
+  const currency = document.getElementById("txCurr").value || "EUR";
+  const feeEur = Math.max(0, parseFloat(document.getElementById("txFee").value) || 0);
+  const notes = (document.getElementById("txNotes").value || "").trim();
+  if (price <= 0 || qty <= 0) return showToast("Montant / quantité invalide", true);
+
+  state.transactions = Array.isArray(state.transactions) ? state.transactions : [];
+  state.transactions.unshift({
+    id: "tx_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+    date, type, env, ticker, name, qty, price, currency, feeEur, fxRate: fxOf(currency), pnlEur: 0, notes
+  });
+  txFormOpen = false;
+  saveLocalState();
+  render();
+  showToast("✅ Opération ajoutée au journal");
+}
+
+function deleteTransaction(txId) {
+  if (!confirm("Supprimer cette entrée du journal ?")) return;
+  state.transactions = (state.transactions || []).filter(t => t.id !== txId);
+  saveLocalState();
+  render();
+  showToast("🗑️ Opération supprimée");
+}
+
+function renderJournalSection(pm) {
+  const txs = (state.transactions || []).slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const sumDeposits = txs.filter(t => t.type === "DEPOSIT").reduce((s, t) => s + t.qty * t.price * fxOf(t.currency), 0);
+  const sumDivs = txs.filter(t => t.type === "DIV").reduce((s, t) => s + t.qty * t.price * fxOf(t.currency), 0);
+  const sumFees = txs.reduce((s, t) => s + (Number(t.feeEur) || 0), 0);
+  const sumRealized = txs.filter(t => t.type === "SELL").reduce((s, t) => s + (Number(t.pnlEur) || 0), 0);
+  const carryLoss = Number(state.taxConfig && state.taxConfig.carryforwardLossEur) || 0;
+  const typeBadge = t => t === "BUY" ? "bg-emerald-500/20 text-emerald-300" : t === "SELL" ? "bg-rose-500/20 text-rose-300" : t === "DIV" ? "bg-amber-500/20 text-amber-200" : "bg-sky-500/20 text-sky-300";
+  const typeLbl = t => t === "BUY" ? "Achat" : t === "SELL" ? "Vente" : t === "DIV" ? "Dividende" : "Apport";
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  return `
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+      <div class="glass-card p-2.5"><div class="text-[10px] text-slate-400">Apports DCA</div><div class="font-extrabold text-white mt-0.5">${fmtEur(sumDeposits)}</div></div>
+      <div class="glass-card p-2.5"><div class="text-[10px] text-slate-400">Dividendes encaissés</div><div class="font-extrabold text-amber-300 mt-0.5">${fmtEur(sumDivs)}</div></div>
+      <div class="glass-card p-2.5"><div class="text-[10px] text-slate-400">PV/MV réalisées</div><div class="font-extrabold mt-0.5 ${sumRealized >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${sumRealized >= 0 ? '+' : ''}${fmtEur(sumRealized)}</div></div>
+      <div class="glass-card p-2.5"><div class="text-[10px] text-slate-400">MV CTO reportables</div><div class="font-extrabold text-sky-300 mt-0.5">${fmtEur(carryLoss)}</div></div>
+    </div>
+
+    <div class="glass-card p-3.5 space-y-2.5 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="font-bold text-white text-sm">🧾 Journal des Opérations (${txs.length})</h3>
+          <p class="text-[10.5px] text-slate-400">Les switches exécutés y sont enregistrés automatiquement • Frais cumulés : <b>${fmtEur(sumFees)}</b></p>
+        </div>
+        <button type="button" onclick="txFormOpen=!txFormOpen;render()" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-[11px]">${txFormOpen ? "✕ Fermer" : "+ Ajouter"}</button>
+      </div>
+
+      ${txFormOpen ? `
+        <form onsubmit="addManualTransaction(event)" class="bg-slate-900/80 rounded-xl p-3 space-y-2 border border-slate-700/80">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div><label class="text-[10px] text-slate-400">Type</label><select id="txType" class="w-full p-1.5 mt-0.5"><option value="BUY">Achat</option><option value="SELL">Vente</option><option value="DIV">Dividende</option><option value="DEPOSIT">Apport DCA</option></select></div>
+            <div><label class="text-[10px] text-slate-400">Date</label><input id="txDate" type="date" value="${todayIso}" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10px] text-slate-400">Enveloppe</label><select id="txEnv" class="w-full p-1.5 mt-0.5"><option>PEA</option><option>CTO (Trade Republic)</option><option>CTO (IBKR)</option></select></div>
+            <div><label class="text-[10px] text-slate-400">Nom / Libellé</label><input id="txName" placeholder="Ex: ASML ou Apport mai" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10px] text-slate-400">Ticker (optionnel)</label><input id="txTicker" placeholder="XAMS:ASML" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10px] text-slate-400">Devise</label><select id="txCurr" class="w-full p-1.5 mt-0.5">${Object.keys(state.fx).map(c => `<option>${c}</option>`).join("")}</select></div>
+            <div><label class="text-[10px] text-slate-400">Quantité</label><input id="txQty" type="number" step="0.0001" value="1" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10px] text-slate-400">Prix / Montant unitaire</label><input id="txPrice" type="number" step="0.01" required placeholder="500" class="w-full p-1.5 mt-0.5" /></div>
+            <div><label class="text-[10px] text-slate-400">Frais (€)</label><input id="txFee" type="number" step="0.01" value="${state.taxConfig ? state.taxConfig.feeTrEur : 1}" class="w-full p-1.5 mt-0.5" /></div>
+          </div>
+          <input id="txNotes" placeholder="Note optionnelle (ex. renforcement palier 1)" class="w-full p-1.5" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">Enregistrer dans le journal</button>
+        </form>
+      ` : ""}
+
+      <div class="space-y-1.5">
+        ${txs.length ? txs.map(t => {
+          const gross = (Number(t.qty) || 0) * (Number(t.price) || 0);
+          return `
+            <div class="bg-slate-900/70 rounded-xl p-2.5 flex items-center justify-between gap-2 border border-slate-800/80">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${typeBadge(t.type)}">${typeLbl(t.type)}</span>
+                  <span class="font-bold text-white truncate">${escHtml(t.name)}</span>
+                  <span class="text-[10px] text-slate-400">${escHtml(t.date)} • ${escHtml((t.env || "").replace("CTO (Trade Republic)", "CTO TR"))}</span>
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${t.qty} × ${fmtNum(t.price)} ${escHtml(t.currency || "EUR")}${t.feeEur ? ` • frais ${fmtEur(t.feeEur)}` : ""}${t.pnlEur ? ` • P&L ${t.pnlEur > 0 ? '+' : ''}${fmtEur(t.pnlEur)}` : ""}${t.notes ? ` • ${escHtml(t.notes)}` : ""}</div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="font-bold text-white">${fmtEur(gross * fxOf(t.currency || "EUR"))}</span>
+                <button type="button" onclick="deleteTransaction('${escJsAttr(t.id)}')" class="text-slate-500 hover:text-rose-300 text-xs font-bold" title="Supprimer">✕</button>
+              </div>
+            </div>
+          `;
+        }).join("") : `<p class="text-[11px] text-slate-400 text-center py-4">Aucune opération enregistrée pour l'instant. Ajoutez un apport DCA, un dividende ou exécutez un switch depuis le simulateur.</p>`}
+      </div>
+    </div>
+  `;
+}
+
+function renderPortefeuille(el, pm) {
+  const pnlColor = pm.totalPnl >= 0 ? "text-emerald-400" : "text-rose-400";
+  const filters = ["ALL","PEA","CTO (Trade Republic)","CTO (IBKR)","🟢 ACHAT FORT","🟢 RENFORCER","💰 PRISE DE BÉNÉFICE","🔄 ARBITRER","🔴 VENDRE"];
+
   el.innerHTML = `
+    ${(_lastSyncError || _storageSaveError) ? `
+      <div class="text-[11px] px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 flex items-center justify-between gap-2">
+        <span>⚠️ ${_storageSaveError ? "Stockage local saturé : purgez les snapshots dans ⚙️" : "Dernière synchro réseau échouée (" + escHtml(_lastSyncError) + ")"}</span>
+        <button type="button" onclick="_lastSyncError=null;_storageSaveError=null;render()" class="font-bold text-amber-300">✕</button>
+      </div>
+    ` : ""}
+
     <section class="hero-card p-4 space-y-3 shadow-lg">
       <div class="flex items-start justify-between">
         <div>
@@ -3454,194 +3837,359 @@ function renderPortefeuille(el, pm) {
         <div class="bg-slate-900/50 rounded-xl p-2"><div class="text-slate-400 text-[10px]">CTO Trade Rep.</div><div class="font-bold text-white">${fmtEur(pm.byEnv["CTO (Trade Republic)"] || 0)}</div></div>
         <div class="bg-slate-900/50 rounded-xl p-2"><div class="text-slate-400 text-[10px]">CTO IBKR</div><div class="font-bold text-white">${fmtEur(pm.byEnv["CTO (IBKR)"] || 0)}</div></div>
       </div>
-      <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-700/40">
-        <button onclick="state.autoPortStatus=!state.autoPortStatus;saveLocalState();render();showToast(state.autoPortStatus?'🤖 Statuts dynamiques activés':'✏️ Statuts manuels activés')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.autoPortStatus ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-slate-900/70 text-slate-300 border-slate-700'}">
-          ${state.autoPortStatus ? '🤖 Statuts : Auto' : '✏️ Statuts : Manuel'}
-        </button>
+      <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-700/40 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <button onclick="state.autoPortStatus=!state.autoPortStatus;saveLocalState();render();showToast(state.autoPortStatus?'🤖 Statuts dynamiques activés':'✏️ Statuts manuels activés')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.autoPortStatus ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-slate-900/70 text-slate-300 border-slate-700'}">
+            ${state.autoPortStatus ? '🤖 Auto' : '✏️ Manuel'}
+          </button>
+          <button onclick="state.viewDensity=(state.viewDensity==='compact'?'cards':'compact');saveLocalState();render()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border border-slate-700 bg-slate-900/70 text-slate-200" title="Basculer vue cartes / compacte">
+            ${state.viewDensity === 'compact' ? '▦ Cartes' : '≡ Compact'}
+          </button>
+        </div>
         <button onclick="openSwitchModal()" class="px-3 py-1.5 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/40 text-[11px] font-bold transition">
           🔀 Simuler un arbitrage
         </button>
       </div>
     </section>
 
-    <div class="space-y-2.5">
-      <div class="flex gap-2">
-        <input value="${portSearch}" oninput="portSearch=this.value;render()" placeholder="🔍 Filtrer mes positions..." class="flex-1 px-3.5 py-2.5 text-sm" />
-        <select onchange="portSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
-          <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
-          <option value="conv" ${portSort==='conv'?'selected':''}>Tri: Conviction ↓</option>
-          <option value="convAsc" ${portSort==='convAsc'?'selected':''}>Tri: À arbitrer ↑</option>
-          <option value="rr" ${portSort==='rr'?'selected':''}>Tri: Ratio R/R</option>
-          <option value="qual" ${portSort==='qual'?'selected':''}>Tri: Qualité</option>
-          <option value="pot" ${portSort==='pot'?'selected':''}>Tri: Valo &amp; R/R</option>
-          <option value="pnl" ${portSort==='pnl'?'selected':''}>Tri: P&amp;L %</option>
-        </select>
-      </div>
-      <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-1">
-        ${filters.map(f => `<button onclick="portFilter='${f}';render()" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition ${portFilter===f ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${f === "ALL" ? "Tous (" + pm.rows.length + ")" : f.replace("CTO (Trade Republic)","CTO TR")}</button>`).join("")}
-      </div>
+    <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-900 border border-slate-800 text-xs font-bold">
+      <button onclick="portSubTab='positions';render()" class="py-1.5 rounded-xl transition ${portSubTab==='positions'?'bg-emerald-500 text-slate-950':'text-slate-400'}">📋 Positions (${pm.rows.length})</button>
+      <button onclick="portSubTab='journal';render()" class="py-1.5 rounded-xl transition ${portSubTab==='journal'?'bg-sky-500 text-slate-950':'text-slate-400'}">🧾 Journal &amp; Fiscalité (${(state.transactions||[]).length})</button>
     </div>
 
-    <div class="space-y-2.5">
-      ${filtered.map(r => {
-        const md = (marketCache.stocks || {})[r.ticker];
-        const z = md && md.reg_5y ? md.reg_5y.z_score : null;
-        const pCol = r.pnlEur >= 0 ? "text-emerald-400" : "text-rose-400";
-        const dotCol = r.p52 <= 0.3 ? "bg-emerald-400" : r.p52 >= 0.75 ? "bg-amber-400" : "bg-sky-400";
-        return `
-          <div onclick="openStockModal('portfolio','${r.ticker}')" class="glass-card p-3.5 active:scale-[0.99] transition cursor-pointer space-y-2">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                ${renderLogoBadge(r.ticker, r.name, "w-9 h-9")}
-                <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="font-bold text-sm text-white truncate">${r.name}</span>
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${r.ticker.split(":").pop()}</span>
-                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-400">${r.env.replace("CTO (Trade Republic)","CTO TR")}</span>
-                </div>
-                <div class="text-[11px] text-slate-400 truncate mt-0.5">${r.sector}</div>
-                </div>
-              </div>
-              <div class="text-right shrink-0">
-                <div class="font-bold text-sm text-white">${fmtEur(r.valEur)}</div>
-                <div class="text-[11px] font-semibold ${pCol}">${r.pnlEur >= 0 ? "+" : ""}${fmtEur(r.pnlEur)} (${fmtPct(r.pnlPct)})</div>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 pt-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${r.autoReason || ''}">${r.status}</span>
-                ${scorePill(state.scoringModel === "omni3" ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
-                ${state.scoringModel === "omni3" && r.omni3Confidence != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700" title="Confiance documentaire">🛡️ ${r.omni3Confidence}%</span>` : ""}
-                ${state.scoringModel === "omni3" && r.omni3Timing10 != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.omni3Timing10 >= 7 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : r.omni3Timing10 >= 5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}" title="Indice Timing indépendant">⏱️ ${r.omni3Timing10.toFixed(1).replace(".", ",")}/10</span>` : ""}
-                ${state.scoringModel === "omni3" && r.omni3Irr != null ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.omni3Irr >= 13 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-sky-300'}">TRI ${r.omni3Irr > 0 ? "+" : ""}${r.omni3Irr.toFixed(0)}%</span>` : ""}
-                ${state.scoringModel !== "omni3" && r.rr !== null && r.rr !== undefined ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.rr >= 3 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : r.rr >= 1.5 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-400'}">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
-                ${state.scoringModel !== "omni3" ? scorePill("Qual.", r.scoreQual, r.deltaQual) : ""}
-                ${r.weinstein && r.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${r.weinstein.stageCls}">${r.weinstein.stageLabel}</span>` : ""}
-                ${r.weinstein && r.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
-                ${r.redFlags && r.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${r.redFlags.length}</span>` : ""}
-                ${newsScorePill(r.newsFlow)}
-                ${zScorePill(r.zScore ?? z)}
-              </div>
-              <div class="text-[11px] text-slate-400 shrink-0">${fmtNum(r.price)} ${r.currency} • <b class="text-emerald-300">${fmtPct(r.upside)}</b></div>
-            </div>
-            <div class="flex items-center gap-2 text-[10px] text-slate-500">
-              <span>52s ${fmtNum(r.low52,0)}</span>
-              <div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(r.p52*100)}%"></div></div>
-              <span>${fmtNum(r.high52,0)}</span>
-              <span class="text-slate-400 font-semibold">${fmtPct(r.weight, false)}</span>
-            </div>
+    ${portSubTab === "journal" ? renderJournalSection(pm) : `
+      <div class="space-y-2">
+        <div class="flex gap-2">
+          <div class="relative flex-1">
+            <input id="portSearchInput" value="${escHtml(portSearch)}" oninput="onPortSearchInput(this.value)" placeholder="🔍 Filtrer mes positions..." class="w-full px-3.5 py-2.5 pr-8 text-sm" />
+            <button id="portSearchClearBtn" type="button" onclick="onPortSearchInput('');document.getElementById('portSearchInput').value='';document.getElementById('portSearchInput').focus()" class="${portSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
           </div>
-        `;
-      }).join("")}
-    </div>
+          <select onchange="portSort=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="px-2 py-2 text-xs font-semibold max-w-[130px]">
+            <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
+            <option value="conv" ${portSort==='conv'?'selected':''}>Tri: Fond. ↓</option>
+            <option value="irr" ${portSort==='irr'?'selected':''}>Tri: TRI 2030</option>
+            <option value="timing" ${portSort==='timing'?'selected':''}>Tri: Timing</option>
+            <option value="convAsc" ${portSort==='convAsc'?'selected':''}>Tri: À arbitrer ↑</option>
+            <option value="pnl" ${portSort==='pnl'?'selected':''}>Tri: P&amp;L %</option>
+          </select>
+        </div>
+        <div class="flex gap-1.5 items-center overflow-x-auto pill-scroll pb-0.5">
+          ${filters.map(f => `<button onclick="portFilter='${f}';render()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${portFilter===f ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${f === "ALL" ? "Tous (" + pm.rows.length + ")" : f.replace("CTO (Trade Republic)","CTO TR")}</button>`).join("")}
+        </div>
+        <select onchange="portMacroFilter=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="w-full px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+          <option value="ALL" ${portMacroFilter==='ALL'?'selected':''}>🧭 Tous les moteurs macro</option>
+          ${MACRO_ENGINES.map(e => `<option value="${escHtml(e)}" ${portMacroFilter===e?'selected':''}>${escHtml(e)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div id="portListContainer" class="space-y-2.5"></div>
+    `}
   `;
+  if (portSubTab === "positions") renderPortefeuilleListOnly(pm);
 }
 
 // ============================================================================
 // TAB 2: WATCHLISTS
 // ============================================================================
-function renderWatchlists(el, wl1m, wl2m) {
+function onWlSearchInput(val) {
+  wlSearch = val;
+  const clr = document.getElementById("wlSearchClearBtn");
+  if (clr) clr.classList.toggle("hidden", !val);
+  const pm = computePortfolioMetrics();
+  renderWatchlistListOnly(computeWlMetrics(state.wl1, pm), computeWlMetrics(state.wl2, pm));
+}
+
+function renderWatchlistListOnly(wl1m, wl2m) {
+  const container = document.getElementById("wlListContainer");
+  if (!container) return;
   const activeList = wlSubTab === "wl1" ? wl1m : wl2m;
   let filtered = activeList.filter(w => {
+    if (wlVerdictFilter !== "ALL" && w.omni3VerdictCode !== wlVerdictFilter) return false;
+    if (wlMacroFilter !== "ALL" && w.macroEngine !== wlMacroFilter) return false;
     if (!wlSearch.trim()) return true;
     const q = wlSearch.toLowerCase();
     return w.name.toLowerCase().includes(q) || w.ticker.toLowerCase().includes(q) || w.sector.toLowerCase().includes(q);
   });
   if (wlSort === "conviction" || wlSort === "pertinence") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
-  else if (wlSort === "rr") filtered.sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
+  else if (wlSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
+  else if (wlSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
   else if (wlSort === "eq") filtered.sort((a, b) => (b.fitPct ?? 0) - (a.fitPct ?? 0));
   else if (wlSort === "eqArb") filtered.sort((a, b) => (b.fitArbPct ?? 0) - (a.fitArbPct ?? 0));
-  else if (wlSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? -1) - (a.scoreQual ?? -1));
-  else if (wlSort === "pot") filtered.sort((a, b) => (b.scorePot ?? -1) - (a.scorePot ?? -1));
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
-  else if (wlSort === "upside") filtered.sort((a, b) => b.potFv - a.potFv);
-  else if (wlSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
-  else if (wlSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
+  else if (wlSort === "upside") filtered.sort((a, b) => (b.omni3Upside ?? 0) - (a.omni3Upside ?? 0));
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
 
+  if (!filtered.length) {
+    container.innerHTML = `<div class="glass-card p-5 text-center text-xs text-slate-400">Aucune valeur ne correspond aux filtres actifs.</div>`;
+    return;
+  }
+
+  const o3Mode = state.scoringModel === "omni3";
+  if (state.viewDensity === "compact") {
+    container.innerHTML = `<div class="glass-card divide-y divide-slate-800/80 overflow-hidden">` + filtered.map(w => {
+      const safeTk = escJsAttr(w.ticker);
+      return `
+        <div onclick="openStockModal('${wlSubTab}','${safeTk}')" class="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-800/50 cursor-pointer text-xs">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            ${renderLogoBadge(w.ticker, w.name, "w-7 h-7")}
+            <div class="min-w-0">
+              <div class="font-bold text-white truncate leading-tight">${escHtml(w.name)}</div>
+              <div class="text-[9.5px] text-slate-400 truncate">${escHtml(w.env.replace("CTO (Trade Republic)","TR"))} • Fit ${w.fitPct}${w.fitArbPct !== w.fitPct ? "→" + w.fitArbPct : ""}</div>
+            </div>
+          </div>
+          <span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(w.status)}">${shortVerdictLabel(w.status)}</span>
+          <div class="shrink-0 text-right w-14">
+            <div class="font-extrabold text-emerald-300 leading-tight">${w.conviction}${w.omni3Provisional ? '~' : ''}/100</div>
+            <div class="text-[9.5px] text-sky-300">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%/an' : '—'}</div>
+          </div>
+          <div class="shrink-0 text-right w-[62px]">
+            <div class="font-bold text-white leading-tight">${w.price > 0 ? fmtNum(w.price, 0) + ' ' + escHtml(w.currency) : '—'}</div>
+            <div class="text-[9.5px] ${w.omni3Timing10 >= 7 ? 'text-emerald-300' : 'text-slate-400'}">⏱️ ${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace('.',',') : '—'}</div>
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.map(w => {
+    const pertCls = w.pert >= 75 ? "bg-emerald-500/25 text-emerald-300 border-emerald-400/40" : w.pert >= 60 ? "bg-teal-500/20 text-teal-300 border-teal-400/30" : w.pert >= 45 ? "bg-amber-500/20 text-amber-300 border-amber-400/30" : "bg-slate-800 text-slate-400 border-slate-700";
+    const dotCol = w.p52 <= 0.3 ? "bg-emerald-400" : w.p52 >= 0.75 ? "bg-amber-400" : "bg-sky-400";
+    const safeTk = escJsAttr(w.ticker);
+    const alertBadge = getPriorityAlertBadge(w);
+    const upRef = w.omni3Upside ?? w.potFv ?? 0;
+    return `
+      <div onclick="openStockModal('${wlSubTab}','${safeTk}')" class="glass-card p-3.5 active:scale-[0.99] transition cursor-pointer space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${renderLogoBadge(w.ticker, w.name, "w-9 h-9")}
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-bold text-sm text-white truncate">${escHtml(w.name)}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${escHtml(w.ticker.split(":").pop())}</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-400">${escHtml(w.env.replace("CTO (Trade Republic)","CTO TR"))}</span>
+              </div>
+              <div class="text-[11px] text-slate-400 truncate mt-0.5">${escHtml(w.sector)}</div>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${o3Mode ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${o3Mode
+              ? `TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-slate-200'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
+              : `${w.rr != null ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}`
+            }</div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span>
+            ${alertBadge}
+            <span class="text-[11px] font-medium text-slate-200">${w.price > 0 ? fmtNum(w.price) + " " + escHtml(w.currency) : (w.yahoo ? "En attente MAJ" : "Non coté")}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${w.price > 0 ? `<span class="text-[11px] font-bold ${upRef >= 0.2 ? 'text-emerald-400' : upRef < 0 ? 'text-rose-400' : 'text-slate-300'}" title="Potentiel vers cible pondérée Omni 3.0">${fmtPct(upRef)}</span>` : ""}
+            <button onclick="event.stopPropagation();moveWatchlist('${wlSubTab}','${safeTk}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">${wlSubTab === 'wl1' ? '→ WL2' : '⬆️ WL1'}</button>
+          </div>
+        </div>
+        ${w.price > 0 && w.fitRange ? `<div class="pt-0.5">${renderFitGraduationHtml(w.fitRange, { compact: true })}</div>` : ""}
+        ${w.price > 0 ? `<div class="flex items-center gap-2 text-[10px] text-slate-500"><span>52s ${fmtNum(w.low52,0)}</span><div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(w.p52*100)}%"></div></div><span>${fmtNum(w.high52,0)}</span><span class="text-sky-300 font-semibold">${w.omni3 && w.omni3.decision && w.omni3.decision.attractiveEntry ? "Cible " + fmtNum(w.omni3.decision.attractiveEntry, 0) : ""}</span></div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function renderWatchlists(el, wl1m, wl2m) {
+  const verdictChips = [
+    ["ALL", "Tous"],
+    ["STRONG_BUY", "🟢 Prio."],
+    ["BUY_STEP", "🟢 Prog."],
+    ["WAIT", "⏳ Attente"],
+    ["WATCH", "🟠 Surv."],
+    ["REJECT", "🔴 Rejet"]
+  ];
   el.innerHTML = `
     <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-900 border border-slate-800">
       <button onclick="wlSubTab='wl1';render()" class="py-2 rounded-xl text-xs font-bold transition ${wlSubTab==='wl1' ? 'bg-teal-500 text-slate-950' : 'text-slate-400'}">⭐ Prioritaire (${wl1m.length})</button>
       <button onclick="wlSubTab='wl2';render()" class="py-2 rounded-xl text-xs font-bold transition ${wlSubTab==='wl2' ? 'bg-indigo-500 text-white' : 'text-slate-400'}">📦 Watchlist 2 (${wl2m.length})</button>
     </div>
-    <div class="flex gap-2">
-      <input value="${wlSearch}" oninput="wlSearch=this.value;render()" placeholder="🔍 Filtrer dans cette watchlist..." class="flex-1 px-3 py-2 text-sm" />
-      <select onchange="wlSort=this.value;render()" class="px-2.5 py-2 text-xs font-semibold">
-        <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: ${state.scoringModel==='omni3'?'Fondamental 3.0':'Conviction (/100)'}</option>
-        <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
-        <option value="timing" ${wlSort==='timing'?'selected':''}>Tri: Timing (/10)</option>
-        <option value="rr" ${wlSort==='rr'?'selected':''}>Tri: Ratio R/R</option>
-        <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Fit Ajout (●)</option>
-        <option value="eqArb" ${wlSort==='eqArb'?'selected':''}>Tri: Fit Arbitrage (◆)</option>
-        <option value="qual" ${wlSort==='qual'?'selected':''}>Tri: Qualité &amp; Moat</option>
-        <option value="pot" ${wlSort==='pot'?'selected':''}>Tri: Valo &amp; R/R</option>
-        <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
-        <option value="upside" ${wlSort==='upside'?'selected':''}>Tri: Potentiel FV</option>
-        <option value="zscore" ${wlSort==='zscore'?'selected':''}>Tri: Z-Score</option>
+    <div class="space-y-2">
+      <div class="flex gap-2 items-center">
+        <div class="relative flex-1">
+          <input id="wlSearchInput" value="${escHtml(wlSearch)}" oninput="onWlSearchInput(this.value)" placeholder="🔍 Filtrer dans cette watchlist..." class="w-full px-3 py-2 pr-8 text-sm" />
+          <button id="wlSearchClearBtn" type="button" onclick="onWlSearchInput('');document.getElementById('wlSearchInput').value='';document.getElementById('wlSearchInput').focus()" class="${wlSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
+        </div>
+        <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[130px]">
+          <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Fond. 3.0</option>
+          <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
+          <option value="timing" ${wlSort==='timing'?'selected':''}>Tri: Timing</option>
+          <option value="eq" ${wlSort==='eq'?'selected':''}>Tri: Fit Ajout</option>
+          <option value="eqArb" ${wlSort==='eqArb'?'selected':''}>Tri: Fit Arb.</option>
+          <option value="upside" ${wlSort==='upside'?'selected':''}>Tri: Cible Omni</option>
+          <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
+          <option value="zscore" ${wlSort==='zscore'?'selected':''}>Tri: Z-Score</option>
+        </select>
+        <button onclick="state.viewDensity=(state.viewDensity==='compact'?'cards':'compact');saveLocalState();render()" class="shrink-0 px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/80 text-slate-200 text-xs font-bold" title="Cartes / Compact">
+          ${state.viewDensity === 'compact' ? '▦' : '≡'}
+        </button>
+      </div>
+      <div class="flex gap-1.5 overflow-x-auto pill-scroll pb-0.5">
+        ${verdictChips.map(([code, lbl]) => `<button onclick="wlVerdictFilter='${code}';render()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${wlVerdictFilter===code ? 'bg-teal-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${lbl}</button>`).join("")}
+      </div>
+      <select onchange="wlMacroFilter=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="w-full px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+        <option value="ALL" ${wlMacroFilter==='ALL'?'selected':''}>🧭 Tous les moteurs macro</option>
+        ${MACRO_ENGINES.map(e => `<option value="${escHtml(e)}" ${wlMacroFilter===e?'selected':''}>${escHtml(e)}</option>`).join("")}
       </select>
     </div>
-    <div class="space-y-2.5">
-      ${filtered.map(w => {
-        const pertCls = w.pert >= 75 ? "bg-emerald-500/25 text-emerald-300 border-emerald-400/40" : w.pert >= 60 ? "bg-teal-500/20 text-teal-300 border-teal-400/30" : w.pert >= 45 ? "bg-amber-500/20 text-amber-300 border-amber-400/30" : "bg-slate-800 text-slate-400 border-slate-700";
-        const dotCol = w.p52 <= 0.3 ? "bg-emerald-400" : w.p52 >= 0.75 ? "bg-amber-400" : "bg-sky-400";
-        return `
-          <div onclick="openStockModal('${wlSubTab}','${w.ticker}')" class="glass-card p-3.5 active:scale-[0.99] transition cursor-pointer space-y-2">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                ${renderLogoBadge(w.ticker, w.name, "w-9 h-9")}
-                <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="font-bold text-sm text-white truncate">${w.name}</span>
-                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${w.ticker.split(":").pop()}</span>
-                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-400">${w.env.replace("CTO (Trade Republic)","CTO TR")}</span>
-                </div>
-                <div class="text-[11px] text-slate-400 truncate mt-0.5">${w.sector} • ${w.news}</div>
-                </div>
-              </div>
-              <div class="text-right shrink-0">
-                <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${state.scoringModel === "omni3" ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">${state.scoringModel === "omni3"
-                  ? `🛡️ <b class="text-slate-200">${w.omni3Confidence ?? "—"}%</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
-                  : `${w.rr !== null && w.rr !== undefined ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}${w.pegCheck !== null && w.pegCheck !== undefined ? ` • PEG <b class="${w.pegCheck < 1 ? 'text-emerald-300' : 'text-slate-200'}">${w.pegCheck.toFixed(1).replace(".", ",")}</b>` : ""}`
-                }</div>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span>
-                ${scorePill("Qual.", w.scoreQual, w.deltaQual)}
-                ${scorePill("Pot.", w.scorePot, w.deltaPot)}
-                ${w.weinstein && w.weinstein.stage ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${w.weinstein.stageCls}">${w.weinstein.stageLabel}</span>` : ""}
-                ${w.weinstein && w.weinstein.isFomo ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>` : ""}
-                ${w.redFlags && w.redFlags.length ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">🚩 ${w.redFlags.length}</span>` : ""}
-                ${newsScorePill(w.newsFlow)}
-                ${zScorePill(w.zScore)}
-                <span class="text-[11px] text-slate-300">${w.price > 0 ? fmtNum(w.price) + " " + w.currency : (w.yahoo ? "En attente MAJ" : "Non coté")}</span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <span class="text-[11px] font-semibold ${w.potFv >= 0.2 ? 'text-emerald-400' : 'text-slate-300'}">${w.price > 0 ? fmtPct(w.potFv) + " / FV" : ""}</span>
-                <button onclick="event.stopPropagation();moveWatchlist('${wlSubTab}','${w.ticker}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">${wlSubTab === 'wl1' ? '→ WL2' : '⬆️ WL1'}</button>
-              </div>
-            </div>
-            ${w.price > 0 && w.fitRange ? `<div class="pt-0.5">${renderFitGraduationHtml(w.fitRange, { compact: true })}</div>` : ""}
-            ${w.price > 0 ? `<div class="flex items-center gap-2 text-[10px] text-slate-500"><span>52s ${fmtNum(w.low52,0)}</span><div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(w.p52*100)}%"></div></div><span>${fmtNum(w.high52,0)}</span><span>${w.omni3 && w.omni3.decision && w.omni3.decision.attractiveEntry ? "Cible " + fmtNum(w.omni3.decision.attractiveEntry, 0) : (w.buy > 0 ? "Seuil " + fmtNum(w.buy, 0) : "")}</span></div>` : ""}
-          </div>
-        `;
-      }).join("")}
-    </div>
+    <div id="wlListContainer" class="space-y-2.5"></div>
   `;
+  renderWatchlistListOnly(wl1m, wl2m);
 }
 
 // ============================================================================
 // TAB 4: ANALYSE
 // ============================================================================
+function computeCorrelationMatrix(rows) {
+  const top = [...rows].filter(r => r.valEur > 0).sort((a, b) => b.valEur - a.valEur).slice(0, 6);
+  const seriesMap = [];
+  for (const r of top) {
+    const md = (marketCache.stocks || {})[r.ticker];
+    const rs = md && md.reg_series;
+    if (!rs || !Array.isArray(rs.dates) || !Array.isArray(rs.prices) || rs.dates.length < 20) continue;
+    const ret = {};
+    for (let i = 1; i < rs.dates.length; i++) {
+      const p0 = rs.prices[i - 1], p1 = rs.prices[i];
+      if (p0 > 0 && p1 > 0) ret[rs.dates[i].slice(0, 7)] = (p1 - p0) / p0;
+    }
+    if (Object.keys(ret).length >= 8) seriesMap.push({ name: r.name.split(" ")[0], ticker: r.ticker, ret });
+  }
+  if (seriesMap.length < 3) return null;
+  const matrix = seriesMap.map(a => seriesMap.map(b => {
+    const common = Object.keys(a.ret).filter(k => b.ret[k] !== undefined).slice(-12);
+    if (common.length < 6) return null;
+    const xs = common.map(k => a.ret[k]), ys = common.map(k => b.ret[k]);
+    const mx = xs.reduce((s, v) => s + v, 0) / xs.length;
+    const my = ys.reduce((s, v) => s + v, 0) / ys.length;
+    let num = 0, dx = 0, dy = 0;
+    for (let i = 0; i < xs.length; i++) {
+      num += (xs[i] - mx) * (ys[i] - my);
+      dx += (xs[i] - mx) ** 2;
+      dy += (ys[i] - my) ** 2;
+    }
+    return (dx > 0 && dy > 0) ? +(num / Math.sqrt(dx * dy)).toFixed(2) : null;
+  }));
+  return { labels: seriesMap.map(s => s.name), matrix };
+}
+
+function renderPerfTrackingView(el, pm) {
+  const hist = (state.portfolioHistory || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const txs = state.transactions || [];
+  const divTotal = txs.filter(t => t.type === "DIV").reduce((s, t) => s + t.qty * t.price * fxOf(t.currency || "EUR"), 0);
+  const realizedTotal = txs.filter(t => t.type === "SELL").reduce((s, t) => s + (Number(t.pnlEur) || 0), 0);
+  const corr = computeCorrelationMatrix(pm.rows);
+  const carryLoss = Number(state.taxConfig && state.taxConfig.carryforwardLossEur) || 0;
+  const hasRealHist = hist.length >= 2;
+  const firstPt = hist[0] || { date: new Date().toISOString().slice(0, 10), valEur: pm.totalVal, costEur: pm.totalCost };
+  const lastPt = hist[hist.length - 1] || firstPt;
+  const perfSince = firstPt.valEur > 0 ? (lastPt.valEur - firstPt.valEur) / firstPt.valEur : 0;
+
+  el.innerHTML = `
+    <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-900 border border-slate-800 text-xs font-bold">
+      <button onclick="analyseSubTab='alloc';render()" class="py-1.5 rounded-xl text-slate-400">📊 Allocation &amp; Risque</button>
+      <button onclick="analyseSubTab='perf';render()" class="py-1.5 rounded-xl bg-sky-500 text-slate-950">📈 Suivi &amp; Perf.</button>
+    </div>
+
+    <section class="hero-card p-4 space-y-3">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider text-sky-300 font-bold">Pilotage Historique</p>
+          <p class="text-xl font-extrabold text-white mt-0.5">${fmtEur(pm.totalVal)}</p>
+          <p class="text-[11px] text-slate-300 mt-0.5">${hasRealHist ? `Variation suivie (${hist.length} pts) : <b class="${perfSince>=0?'text-emerald-300':'text-rose-300'}">${fmtPct(perfSince)}</b>` : "Figez votre 1er point pour démarrer le suivi quotidien."}</p>
+        </div>
+        <button type="button" onclick="recordPortfolioHistoryPoint(computePortfolioMetrics(), '', true);render()" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-[11px]">📸 Figer aujourd'hui</button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+        <div class="bg-slate-900/60 rounded-xl p-2"><div class="text-[10px] text-slate-400">P&amp;L Latent</div><div class="font-extrabold mt-0.5 ${pm.totalPnl>=0?'text-emerald-300':'text-rose-300'}">${fmtEur(pm.totalPnl)}</div></div>
+        <div class="bg-slate-900/60 rounded-xl p-2"><div class="text-[10px] text-slate-400">PV/MV Réalisées</div><div class="font-extrabold mt-0.5 ${realizedTotal>=0?'text-emerald-300':'text-rose-300'}">${fmtEur(realizedTotal)}</div></div>
+        <div class="bg-slate-900/60 rounded-xl p-2"><div class="text-[10px] text-slate-400">Dividendes reçus</div><div class="font-extrabold text-amber-300 mt-0.5">${fmtEur(divTotal)}</div></div>
+        <div class="bg-slate-900/60 rounded-xl p-2"><div class="text-[10px] text-slate-400">MV CTO report.</div><div class="font-extrabold text-sky-300 mt-0.5">${fmtEur(carryLoss)}</div></div>
+      </div>
+    </section>
+
+    <section class="glass-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-white">Évolution vs Repère +10 %/an</h2>
+          <p class="text-[10.5px] text-slate-400">Base 100 sur vos snapshots réels enregistrés (aucune courbe fictive).</p>
+        </div>
+        <span class="text-[10px] text-sky-300 font-semibold">${hist.length} point(s)</span>
+      </div>
+      ${hasRealHist ? `<div class="h-56"><canvas id="chartPerfHist"></canvas></div>` : `
+        <div class="bg-slate-900/70 rounded-xl p-4 text-center text-xs text-slate-400 border border-dashed border-slate-700">
+          ${hist.length === 1 ? `1 point enregistré le <b>${escHtml(hist[0].date)}</b> (${fmtEur(hist[0].valEur)}). La courbe s'affichera automatiquement dès la prochaine synchronisation ou le prochain clic sur « Figer aujourd'hui ».` : `Aucun historique enregistré. Cliquez sur « 📸 Figer aujourd'hui » pour initialiser votre suivi.`}
+        </div>
+      `}
+    </section>
+
+    <section class="glass-card p-4 space-y-2.5">
+      <div>
+        <h2 class="text-sm font-bold text-white">Matrice de Corrélation Réelle (Top positions)</h2>
+        <p class="text-[10.5px] text-slate-400">Calculée sur les rendements mensuels récents (si présents dans <code>market_data.json</code>).</p>
+      </div>
+      ${corr ? `
+        <div class="overflow-x-auto">
+          <table class="w-full text-[10px] text-center border-collapse">
+            <thead><tr><th class="p-1.5 text-left text-slate-400"></th>${corr.labels.map(l => `<th class="p-1.5 text-slate-300 font-bold">${escHtml(l)}</th>`).join("")}</tr></thead>
+            <tbody>
+              ${corr.labels.map((rl, i) => `
+                <tr>
+                  <td class="p-1.5 text-left font-bold text-slate-200">${escHtml(rl)}</td>
+                  ${corr.matrix[i].map(v => {
+                    if (v === null) return `<td class="p-1.5 text-slate-600">—</td>`;
+                    const bg = v >= 0.7 ? "bg-rose-500/35 text-rose-100" : v >= 0.4 ? "bg-amber-500/25 text-amber-100" : v <= -0.1 ? "bg-emerald-500/30 text-emerald-100" : "bg-slate-800/80 text-slate-200";
+                    return `<td class="p-1.5 rounded ${bg} font-mono font-bold">${v.toFixed(2).replace(".", ",")}</td>`;
+                  }).join("")}
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : `<div class="bg-slate-900/70 rounded-xl p-3 text-xs text-slate-400">Historiques mensuels insuffisants en cache pour calculer la corrélation réelle (lancer <code>update_data.py</code> pour alimenter <code>reg_series</code>).</div>`}
+    </section>
+  `;
+
+  if (hasRealHist) {
+    const baseV = firstPt.valEur || 1;
+    const t0 = Date.parse(firstPt.date);
+    activeCharts.push(new Chart(document.getElementById("chartPerfHist"), {
+      type: "line",
+      data: {
+        labels: hist.map(h => h.date.slice(5)),
+        datasets: [
+          { label: "Portefeuille (Base 100)", data: hist.map(h => +((h.valEur / baseV) * 100).toFixed(2)), borderColor: "#34D399", backgroundColor: "rgba(52,211,153,0.12)", fill: true, borderWidth: 2.5, tension: 0.25 },
+          { label: "Repère théorique +10%/an", data: hist.map(h => { const yrs = Math.max(0, (Date.parse(h.date) - t0) / (365.25 * 86400000)); return +(100 * Math.pow(1.10, yrs)).toFixed(2); }), borderColor: "#94A3B8", borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: "#CBD5E1", boxWidth: 10, font: { size: 10 } } } }, scales: { x: { ticks: { color: "#94A3B8", font: { size: 9 } }, grid: { display: false } }, y: { ticks: { color: "#94A3B8", font: { size: 9 } }, grid: { color: "rgba(148,163,184,0.1)" } } } }
+    }));
+  }
+}
+
 function renderAnalyse(el, pm) {
+  if (analyseSubTab === "perf") {
+    return renderPerfTrackingView(el, pm);
+  }
+  const mCap = maxMacroCap();
+  const mCapPct = Math.round(mCap * 100);
   const grade = pm.portScore >= 85 ? "A — Excellent" : pm.portScore >= 70 ? "B — Solide" : pm.portScore >= 55 ? "C — À équilibrer" : "D — Déséquilibré";
   const circ = 2 * Math.PI * 44;
   const dashOffset = circ * (1 - pm.portScore / 100);
   const strokeCol = pm.portScore >= 80 ? "#34D399" : pm.portScore >= 60 ? "#FBBF24" : "#FB7185";
 
   el.innerHTML = `
+    <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-900 border border-slate-800 text-xs font-bold">
+      <button onclick="analyseSubTab='alloc';render()" class="py-1.5 rounded-xl bg-emerald-500 text-slate-950">📊 Allocation &amp; Risque</button>
+      <button onclick="analyseSubTab='perf';render()" class="py-1.5 rounded-xl text-slate-400">📈 Suivi &amp; Perf.</button>
+    </div>
     <section class="hero-card p-4 flex items-center gap-4">
       <div class="relative w-24 h-24 shrink-0">
         <svg viewBox="0 0 100 100" class="w-full h-full -rotate-90">
@@ -3678,21 +4226,21 @@ function renderAnalyse(el, pm) {
       <div class="flex items-center justify-between gap-2">
         <div>
           <h2 class="text-sm font-bold text-white">🧭 Clusters « Moteurs Macro » (Corrélations cachées)</h2>
-          <p class="text-[11px] text-slate-400">Regroupe les titres exposés au même facteur (ex. Semis + Optique + Refroidissement + Nucléaire IA). Plafond conseillé : ≤ 35 %.</p>
+          <p class="text-[11px] text-slate-400">Regroupe les titres exposés au même facteur (ex. Semis + Optique + Refroidissement + Nucléaire IA). Plafond actif : ≤ ${mCapPct} % (réglable dans ⚙️).</p>
         </div>
       </div>
       <div class="space-y-2">
         ${MACRO_ENGINES.map(eng => {
           const valE = (pm.byMacro && pm.byMacro[eng]) || 0;
           const pct = pm.totalVal > 0 ? valE / pm.totalVal : 0;
-          const over = pct > 0.35;
-          const barCls = over ? "bg-rose-400" : pct > 0.25 ? "bg-amber-400" : "bg-teal-400";
-          const tickersIn = pm.rows.filter(r => r.macroEngine === eng && r.valEur > 0).sort((a,b) => b.valEur - a.valEur).slice(0, 5).map(r => r.name).join(", ");
+          const over = pct > mCap;
+          const barCls = over ? "bg-rose-400" : pct > mCap * 0.72 ? "bg-amber-400" : "bg-teal-400";
+          const tickersIn = pm.rows.filter(r => r.macroEngine === eng && r.valEur > 0).sort((a,b) => b.valEur - a.valEur).slice(0, 5).map(r => escHtml(r.name)).join(", ");
           return `<div class="bg-slate-900/60 rounded-xl p-2.5 space-y-1">
             <div class="flex items-center justify-between text-xs gap-2">
-              <span class="font-bold text-white truncate">${eng}</span>
+              <span class="font-bold text-white truncate">${escHtml(eng)}</span>
               <div class="shrink-0 flex items-center gap-1.5">
-                ${over ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">⚠️ &gt; 35%</span>` : ""}
+                ${over ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">⚠️ &gt; ${mCapPct}%</span>` : ""}
                 <span class="font-extrabold ${over ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(pct, false)}</span>
                 <span class="text-[10px] text-slate-400">(${fmtEur(valE)})</span>
               </div>
@@ -3805,17 +4353,28 @@ function renderObjectif(el, pm, wl1m, wl2m) {
         <button onclick="openSwitchModal()" class="px-2.5 py-1 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/40 text-[10.5px] font-bold">🔀 Simulateur Switch</button>
       </div>
       ${(() => {
+        const mCapO = maxMacroCap();
+        const o3On = state.scoringModel === "omni3";
         const dcaPool = [
-          ...pm.rows.filter(r => r.price > 0 && (r.status.includes("ACHAT") || r.status.includes("RENFORCER") || (r.scoreQual >= 70 && r.scorePot >= 62))).map(r => ({ ...r, _src: "portfolio", _tag: "💼 Renforcer" })),
-          ...wl1m.filter(w => w.price > 0).map(w => ({ ...w, _src: "wl1", _tag: "⭐ Entrer WL1" }))
+          ...pm.rows.filter(r => r.price > 0 && (r.status.includes("ACHAT") || r.status.includes("RENFORCER") || ((r.omni3Score ?? r.conviction ?? 0) >= 68))).map(r => ({ ...r, _src: "portfolio", _tag: "💼 Renforcer" })),
+          ...wl1m.filter(w => w.price > 0 && w.omni3VerdictCode !== "REJECT").map(w => ({ ...w, _src: "wl1", _tag: "⭐ Entrer WL1" }))
         ];
         const scoredDca = dcaPool.map(c => {
           const engW = pm.totalVal > 0 ? ((pm.byMacro && pm.byMacro[c.macroEngine]) || 0) / pm.totalVal : 0;
           const peaBonus = (isPeaEligible(c) && pm.peaW < 0.45) ? 6 : 0;
-          const engBonus = engW < 0.15 ? 8 : engW < 0.30 ? 3 : -10;
+          const engBonus = engW < mCapO * 0.45 ? 8 : engW < mCapO * 0.85 ? 3 : -12;
           const fomoPen = (c.weinstein && c.weinstein.isFomo) ? -18 : 0;
-          const s4Pen = (c.weinstein && c.weinstein.stage === 4) ? -8 : 0;
-          const dcaScore = Math.round(((c.scoreQual ?? 60) * 0.45) + ((c.scorePot ?? 55) * 0.45) + peaBonus + engBonus + fomoPen + s4Pen);
+          const s4Pen = (c.weinstein && c.weinstein.stage === 4) ? -6 : 0;
+          const hardV = c.omni3 && Array.isArray(c.omni3.hardVetos) ? c.omni3.hardVetos.length : 0;
+          let dcaScore;
+          if (o3On) {
+            const fScore = c.omni3Score ?? c.conviction ?? 50;
+            const irrPts = c.omni3Irr != null ? Math.max(0, Math.min(100, (c.omni3Irr + 2) * 4.5)) : 50;
+            const timPts = c.omni3Timing10 != null ? c.omni3Timing10 * 10 : 50;
+            dcaScore = Math.round(fScore * 0.55 + irrPts * 0.25 + timPts * 0.12 + peaBonus + engBonus + fomoPen + s4Pen - hardV * 7);
+          } else {
+            dcaScore = Math.round(((c.scoreQual ?? 60) * 0.45) + ((c.scorePot ?? 55) * 0.45) + peaBonus + engBonus + fomoPen + s4Pen);
+          }
           return { ...c, dcaScore };
         }).sort((a, b) => b.dcaScore - a.dcaScore).slice(0, 3);
 
@@ -3826,17 +4385,17 @@ function renderObjectif(el, pm, wl1m, wl2m) {
 
         return `
           <div class="space-y-2 text-xs">
-            <div class="text-[11px] font-bold text-emerald-300">Top 3 allocations prioritaires (Qualité + Potentiel + Équilibre − Anti-FOMO)</div>
+            <div class="text-[11px] font-bold text-emerald-300">Top 3 allocations prioritaires (${o3On ? 'Omni 3.0 + TRI + Timing' : 'Legacy'} + Fit − Anti-FOMO)</div>
             ${scoredDca.map((c, idx) => `
-              <div onclick="openStockModal('${c._src}','${c.ticker}','cours');activeOrderPlanOpen=true;activeOrderBudget=${dca};renderStockModal()" class="bg-slate-900/70 hover:bg-slate-900 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer border border-slate-800">
+              <div onclick="openStockModal('${c._src}','${escJsAttr(c.ticker)}','cours');activeOrderPlanOpen=true;activeOrderBudget=${dca};renderStockModal()" class="bg-slate-900/70 hover:bg-slate-900 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer border border-slate-800">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">#${idx+1}</span>
-                    <span class="font-bold text-white truncate">${c.name}</span>
+                    <span class="font-bold text-white truncate">${escHtml(c.name)}</span>
                     <span class="text-[10px] text-slate-400">${c._tag}</span>
                     ${c.weinstein && c.weinstein.isFomo ? '<span class="text-[9px] px-1 rounded bg-amber-500/20 text-amber-300">⚠️ FOMO</span>' : ''}
                   </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">Qual. ${c.scoreQual ?? '-'} • Pot. ${c.scorePot ?? '-'} • ${c.macroEngine}</div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">${o3On ? `Fond. ${c.omni3Score ?? c.conviction}/100 • TRI ${c.omni3Irr != null ? (c.omni3Irr > 0 ? '+' : '') + c.omni3Irr.toFixed(0) + '%' : '—'} • ⏱️ ${c.omni3Timing10 != null ? c.omni3Timing10.toFixed(1).replace('.',',') : '—'}/10` : `Qual. ${c.scoreQual ?? '-'} • Pot. ${c.scorePot ?? '-'}`} • ${escHtml(c.macroEngine)}</div>
                 </div>
                 <span class="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-bold">📐 3 Ordres</span>
               </div>
@@ -3911,7 +4470,54 @@ function renderAlertes(el, pm, wl1m, wl2m) {
   });
   newsAlerts.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (Math.abs(b.score) - Math.abs(a.score)));
 
+  // Détection des dérives Omni 3.0 (|Δ Fondamental| >= 5 pts) & Thèses (|Δ Thèse| >= 5 pts)
+  const driftAlerts = [];
+  const allItemsMap = new Map();
+  [["portfolio", state.portfolio], ["wl1", state.wl1], ["wl2", state.wl2]].forEach(([sk, arr]) => {
+    arr.forEach(it => { if (!allItemsMap.has(it.ticker)) allItemsMap.set(it.ticker, { it, srcKey: sk }); });
+  });
+  const o3Hist = (ensureScoreHistoryV52().byModel.omni3) || { prev: {}, curr: {} };
+  allItemsMap.forEach(({ it, srcKey }, tk) => {
+    const pv = o3Hist.prev && o3Hist.prev[tk] ? o3Hist.prev[tk].conv : null;
+    const cu = o3Hist.curr && o3Hist.curr[tk] ? o3Hist.curr[tk].conv : null;
+    if (pv !== null && cu !== null && Math.abs(cu - pv) >= 5) {
+      driftAlerts.push({ ticker: tk, name: it.name, srcKey, kind: "Omni 3.0", delta: Math.round(cu - pv), prev: pv, curr: cu });
+    }
+    const th = loadThesisHistory(tk);
+    if (th.length >= 2 && th[0].thesis_score != null && th[1].thesis_score != null) {
+      const dt = Math.round(th[0].thesis_score - th[1].thesis_score);
+      if (Math.abs(dt) >= 5) {
+        driftAlerts.push({ ticker: tk, name: it.name, srcKey, kind: "Thèse", delta: dt, prev: th[1].thesis_score, curr: th[0].thesis_score });
+      }
+    }
+  });
+  driftAlerts.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+  // Calendrier dividendes (dernières ex-dates connues en cache)
+  const divRows = [];
+  pm.rows.forEach(r => {
+    const md = (marketCache.stocks || {})[r.ticker];
+    const dv = md && md.dividends;
+    if (dv && dv.last_ex_date && (dv.current_yield_pct || 0) >= 0.5) {
+      divRows.push({ ticker: r.ticker, name: r.name, exDate: dv.last_ex_date, yieldPct: dv.current_yield_pct, dps: dv.ttm_dps, curr: r.currency });
+    }
+  });
+  divRows.sort((a, b) => String(b.exDate).localeCompare(String(a.exDate)));
+
   el.innerHTML = `
+    ${driftAlerts.length ? `
+    <section class="glass-card p-4 space-y-2 border border-violet-500/30">
+      <h2 class="text-sm font-bold text-violet-300">⚠️ Dérives Omni 3.0 &amp; Thèses (${driftAlerts.length})</h2>
+      <div class="space-y-1.5">
+        ${driftAlerts.slice(0, 8).map(d => `
+          <div onclick="openStockModal('${d.srcKey}','${escJsAttr(d.ticker)}','${d.kind==='Thèse'?'thesis':'omni3'}')" class="bg-slate-900/75 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer">
+            <div><span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200">${d.kind}</span> <b class="text-xs text-white">${escHtml(d.name)}</b></div>
+            <div class="text-xs font-extrabold ${d.delta > 0 ? 'text-emerald-300' : 'text-rose-300'}">${d.prev} → ${d.curr} (${d.delta > 0 ? '+' : ''}${d.delta} pts)</div>
+          </div>
+        `).join("")}
+      </div>
+    </section>` : ""}
+
     <section class="glass-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-sm font-bold text-sky-300">📰 Top Catalyseurs &amp; Risques News Flow (${newsAlerts.length})</h2>
@@ -3964,7 +4570,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
               <div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span><span class="text-xs font-bold text-white truncate">${w.name}</span></div>
               <div class="text-[11px] text-slate-400 truncate mt-0.5">${w.sector} • ${w.news}</div>
             </div></div>
-            <div class="text-right shrink-0"><div class="text-xs font-extrabold text-emerald-300">${w.pert}/100</div><div class="text-[10px] text-slate-400">${fmtPct(w.potFv)} / FV</div></div>
+            <div class="text-right shrink-0"><div class="text-xs font-extrabold text-emerald-300">${w.pert}/100</div><div class="text-[10px] text-slate-400">${fmtPct(w.omni3Upside ?? w.potFv)} Omni</div></div>
           </div>
         `).join("")}
       </div>
@@ -3979,6 +4585,18 @@ function renderAlertes(el, pm, wl1m, wl2m) {
             <button onclick="event.stopPropagation();moveWatchlist('wl2','${w.ticker}')" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-indigo-500 text-white text-[11px] font-bold">⬆️ Promouvoir</button>
           </div>
         `).join("") : '<p class="text-xs text-slate-400">Aucune promotion en attente.</p>'}
+      </div>
+    </section>
+
+    <section class="glass-card p-4 space-y-2">
+      <h2 class="text-sm font-bold text-amber-300">📅 Dividendes Portefeuille (${divRows.length} payeurs connus)</h2>
+      <div class="space-y-1.5">
+        ${divRows.length ? divRows.slice(0, 8).map(d => `
+          <div onclick="openStockModal('portfolio','${escJsAttr(d.ticker)}','buybacks')" class="bg-slate-900/70 rounded-xl p-2 flex items-center justify-between gap-2 cursor-pointer text-xs">
+            <div class="min-w-0"><b class="text-white">${escHtml(d.name)}</b> <span class="text-[10px] text-slate-400">• Dern. ex-date ${escHtml(d.exDate)}</span></div>
+            <div class="shrink-0 font-bold text-amber-300">${d.yieldPct.toFixed(1).replace(".", ",")}% (${d.dps != null ? fmtNum(d.dps) + " " + escHtml(d.curr) : "—"})</div>
+          </div>
+        `).join("") : `<p class="text-xs text-slate-400">Aucune ex-date de dividende chargée en cache (lancez la synchro <code>market_data.json</code>).</p>`}
       </div>
     </section>
   `;
@@ -3997,7 +4615,7 @@ function buildPreviewAnalytics(item) {
 
   const mkWeeklySeries = (yrs) => {
     const n = yrs * 52, dates = [], prices = [], raw_prices = [];
-    const now = new Date(2026, 11, 11);
+    const now = new Date();
     const targetZ = (pos52(item) - 0.5) * 2.8;
     const endCenter = pNow / Math.exp(targetZ * sigma);
     const startCenter = endCenter / Math.pow(1 + cagr, yrs);
@@ -5730,6 +6348,7 @@ async function hydrateLiveRegressionSeries(item) {
       has_dividends: outDps.length > 0
     };
 
+    invalidateScoreCache();
     liveRegCache[item.ticker] = {
       loading: false,
       done: true,
@@ -6253,7 +6872,8 @@ function computeRadar6Axes(item, analytics, q, reg, pot) {
   const nd = lastValid(q && q.net_debt_ebitda);
   const balScore = nd === null ? 55 : nd < 0 ? 96 : nd <= 0.8 ? 84 : nd <= 1.8 ? 68 : nd <= 2.8 ? 48 : 22;
 
-  const sbc = lastValid(q && q.sbc_fcf);
+  const fcfH_rd = resolveFcfHealth(item, analytics, q);
+  const sbc = fcfH_rd.isDistorted ? fcfH_rd.sbcOverNiPct : lastValid(q && q.sbc_fcf);
   const shRate = bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null ? bb.annual_rate_pct : (q && q.shares_cagr);
   let disc = 60;
   if (sbc !== null && isFinite(sbc)) disc += sbc <= 5 ? 18 : sbc <= 12 ? 8 : sbc <= 22 ? -6 : -24;
@@ -7610,6 +8230,10 @@ function computeOmniDecision(item, fundScore, provisional, pillars, scenarios, t
     verdictCode = "WATCH";
     verdictCls = "bg-amber-500/20 text-amber-200 border-amber-400/40";
     justification = `Profil intermédiaire ou incertitude élevée (${fundScore}/100 • Conf. ${confidence.score}/100). À surveiller sans précipitation.`;
+  }
+
+  if (provisional && justification && !justification.includes("estimat")) {
+    justification += " (Données partielles ou estimatives : vérifiez la couverture avant action.)";
   }
 
   const invalidationList = (qualDoc && Array.isArray(qualDoc.invalidation_conditions) && qualDoc.invalidation_conditions.length)
@@ -11977,10 +12601,7 @@ const THESIS_CONFIG = {
   ]
 };
 
-function escThesis(s) {
-  return String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+function escThesis(s) { return escHtml(s); }
 
 function loadThesisHistory(ticker) {
   const localArr = (state.thesisSnapshots && Array.isArray(state.thesisSnapshots[ticker])) ? state.thesisSnapshots[ticker] : [];
@@ -12351,15 +12972,31 @@ async function runThesisResearch(source, ticker) {
         body: JSON.stringify(payloadOut)
       });
       if (resp.ok) {
-        const aiJson = await resp.json();
+        const aiJson = await resp.json().catch(() => null);
         if (aiJson && typeof aiJson === "object" && aiJson.pillar_scores) {
           applyImportedThesisObject(draft, aiJson, collectedSources, collectedNews);
           draft.llm_model = aiJson.llm_model || "Endpoint IA sécurisé";
+          lastThesisEndpointError = null;
           usedRemoteAI = true;
+        } else {
+          lastThesisEndpointError = { status: resp.status, detail: "Réponse reçue mais structure JSON sans pillar_scores." };
+          showToast("⚠️ Réponse Worker invalide (sans pillar_scores) — mode local", true);
         }
+      } else {
+        const errBody = await resp.text().catch(() => "");
+        let errMsg = errBody.slice(0, 260);
+        try {
+          const parsedErr = JSON.parse(errBody);
+          errMsg = parsedErr.error || parsedErr.detail || (parsedErr.attempts && parsedErr.attempts[0] && `${parsedErr.attempts[0].model}: HTTP ${parsedErr.attempts[0].status}`) || errMsg;
+        } catch (pe) {}
+        lastThesisEndpointError = { status: resp.status, detail: errMsg || `HTTP ${resp.status}` };
+        console.warn("PulseCap Thesis Worker HTTP error:", resp.status, errBody);
+        showToast(`⚠️ Worker HTTP ${resp.status} — bascule locale`, true);
       }
     } catch (e) {
-      showToast("⚠️ Endpoint IA injoignable — bascule sur synthèse documentaire locale", true);
+      lastThesisEndpointError = { status: 0, detail: String(e && e.message || e) };
+      console.warn("PulseCap Thesis Worker network error:", e);
+      showToast("⚠️ Endpoint IA injoignable — bascule locale", true);
     }
   }
 
@@ -13274,10 +13911,11 @@ function renderThesisTab(source, ticker, item, analytics) {
           <div class="font-extrabold text-white text-sm">🧠 Laboratoire de Recherche de Thèse</div>
           <div class="text-[10.5px] text-slate-400">Histoire stratégique & qualitative sur 8 dimensions (100 pts) — strictement indépendante du cours & d'Omni 3.0.</div>
         </div>
-        <span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full ${hasEndpoint ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
-          ${hasEndpoint ? "🔌 Endpoint IA connecté" : "🔎 Mode Local + Prompt IA (0 €)"}
+        <span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full ${hasEndpoint ? (lastThesisEndpointError ? 'bg-rose-500/20 text-rose-200 border border-rose-400/40' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35') : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+          ${hasEndpoint ? (lastThesisEndpointError ? "⚠️ Erreur HTTP " + lastThesisEndpointError.status : "🔌 Endpoint IA connecté") : "🔎 Mode Local + Prompt IA (0 €)"}
         </span>
       </div>
+      ${lastThesisEndpointError ? `<div class="text-[10.5px] px-2.5 py-2 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 flex items-start justify-between gap-2"><div><b>Échec Worker (${lastThesisEndpointError.status ? 'HTTP ' + lastThesisEndpointError.status : 'Réseau/CORS'}) :</b> ${escHtml(lastThesisEndpointError.detail)}</div><button type="button" onclick="lastThesisEndpointError=null;renderStockModal()" class="shrink-0 text-rose-300 font-bold">✕</button></div>` : ""}
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div class="sm:col-span-2">
@@ -17162,10 +17800,90 @@ function openSettingsModal() {
   if (teEl) teEl.value = state.apiConfig.thesisEndpointUrl || "";
   const cnt = Object.keys(state.customTickers || {}).length;
   document.getElementById("customCountInfo").textContent = `${cnt} nouvelle(s) valeur(s) ajoutée(s) via Explorer`;
+  const rc = state.riskConfig || { maxMacroEnginePct: 35 };
+  const tc = state.taxConfig || { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05 };
+  const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setV("cfgMaxMacroPct", rc.maxMacroEnginePct ?? 35);
+  setV("cfgCtoTaxPct", tc.ctoTaxRatePct ?? 30);
+  setV("cfgCarryLoss", tc.carryforwardLossEur ?? 0);
+  setV("cfgFeeTr", tc.feeTrEur ?? 1);
+  setV("cfgFeeIbkrPct", tc.feeIbkrPct ?? 0.05);
+  const su = getStorageUsageInfo();
+  const suEl = document.getElementById("storageUsageInfo");
+  if (suEl) suEl.innerHTML = `💾 Stockage local : <b class="${su.pct > 75 ? 'text-rose-300' : 'text-emerald-300'}">${su.kb} Ko / ${su.limitKb} Ko (${su.pct}%)</b> • ${Object.keys(state.thesisSnapshots||{}).reduce((s,k)=>s+(state.thesisSnapshots[k]||[]).length,0)} snapshots Thèse`;
+  const trEl = document.getElementById("endpointTestResult");
+  if (trEl) trEl.classList.add("hidden");
   document.getElementById("fxGrid").innerHTML = Object.entries(state.fx).map(([k, v]) => `<div class="bg-slate-900/70 rounded-lg px-2 py-1"><b>${k}</b>: ${v}</div>`).join("");
   document.getElementById("settingsModal").classList.remove("hidden");
 }
 function closeSettingsModal() { document.getElementById("settingsModal").classList.add("hidden"); }
+
+function saveRiskTaxConfig() {
+  const num = (id, def, lo, hi) => {
+    const v = parseFloat((document.getElementById(id) || {}).value);
+    return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def;
+  };
+  state.riskConfig = { maxMacroEnginePct: Math.round(num("cfgMaxMacroPct", 35, 15, 50)) };
+  state.taxConfig = {
+    ctoTaxRatePct: num("cfgCtoTaxPct", 30, 0, 50),
+    carryforwardLossEur: num("cfgCarryLoss", 0, 0, 1000000),
+    feeTrEur: num("cfgFeeTr", 1, 0, 50),
+    feeIbkrPct: num("cfgFeeIbkrPct", 0.05, 0, 2)
+  };
+  saveLocalState();
+  render();
+  if (activeSwitch) renderSwitchModal();
+  showToast("✅ Paramètres risque & fiscalité enregistrés !");
+}
+
+function purgeOldSnapshots() {
+  let removed = 0;
+  ["thesisSnapshots", "omniSnapshots"].forEach(mapKey => {
+    const m = state[mapKey] || {};
+    Object.keys(m).forEach(tk => {
+      const arr = m[tk];
+      if (Array.isArray(arr) && arr.length > 3) {
+        arr.sort((a, b) => String(b.created_at || b.date || "").localeCompare(String(a.created_at || a.date || "")));
+        removed += arr.length - 3;
+        m[tk] = arr.slice(0, 3);
+      }
+    });
+  });
+  saveLocalState();
+  openSettingsModal();
+  showToast(removed > 0 ? `🧹 ${removed} ancien(s) snapshot(s) supprimé(s)` : "Aucun snapshot excédentaire (> 3 par valeur)");
+}
+
+async function testThesisEndpoint() {
+  const inp = document.getElementById("cfgThesisEndpoint");
+  const out = document.getElementById("endpointTestResult");
+  const raw = (inp && inp.value || "").trim();
+  if (!out) return;
+  if (!raw) {
+    out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-200 border border-amber-400/35";
+    out.textContent = "Saisissez d'abord l'URL de votre Worker Cloudflare.";
+    return;
+  }
+  out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-300 border border-slate-700";
+  out.textContent = "⏳ Test de l'endpoint Gemini en cours...";
+  try {
+    const testUrl = raw + (raw.includes("?") ? "&" : "?") + "test=1";
+    const r = await fetch(testUrl, { method: "GET" });
+    const data = await r.json().catch(() => null);
+    if (r.ok && data && data.ok) {
+      lastThesisEndpointError = null;
+      out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-200 border border-emerald-400/35";
+      out.textContent = `✅ Connecté ! Modèle : ${data.model_used || "OK"} • Search : ${data.google_search ? "ON" : "OFF"}`;
+    } else {
+      const det = (data && (data.error || (data.attempts && data.attempts[0] && `${data.attempts[0].model} (${data.attempts[0].status})`))) || `HTTP ${r.status}`;
+      out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-200 border border-rose-400/35";
+      out.textContent = `❌ Erreur HTTP ${r.status} : ${det}`;
+    }
+  } catch (e) {
+    out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-200 border border-rose-400/35";
+    out.textContent = `❌ Injoignable / CORS : ${String(e && e.message || e)}`;
+  }
+}
 
 function saveApiConfig() {
   state.apiConfig.ghRepo = document.getElementById("cfgGhRepo").value.trim();
@@ -17342,8 +18060,22 @@ function executeSwitchInPortfolio() {
   const frac = Math.max(0.05, Math.min(1, (activeSwitch.sellPct || 100) / 100));
   const grossEur = sellRow.valEur * frac;
   const realizedPnl = sellRow.pnlEur * frac;
-  const taxEur = (sellRow.env !== "PEA" && realizedPnl > 0) ? realizedPnl * 0.30 : 0;
-  const netEur = Math.max(0, grossEur - taxEur);
+  const tc = state.taxConfig || { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05 };
+  const taxRate = Math.max(0, Number(tc.ctoTaxRatePct) || 0) / 100;
+  const isSellPea = sellRow.env === "PEA";
+  const sellFee = sellRow.env === "CTO (IBKR)" ? Math.max(0.35, grossEur * ((tc.feeIbkrPct || 0.05) / 100)) : (Number(tc.feeTrEur) || 0);
+  let carryAvail = Math.max(0, Number(tc.carryforwardLossEur) || 0);
+  let taxablePnl = 0, usedCarry = 0, newCarry = carryAvail;
+  if (!isSellPea) {
+    if (realizedPnl < 0) { newCarry = +(carryAvail + Math.abs(realizedPnl)).toFixed(2); }
+    else { usedCarry = Math.min(carryAvail, realizedPnl); taxablePnl = Math.max(0, realizedPnl - usedCarry); newCarry = +(carryAvail - usedCarry).toFixed(2); }
+  }
+  const taxEur = (!isSellPea && taxablePnl > 0) ? +(taxablePnl * taxRate).toFixed(2) : 0;
+  const netAfterSell = Math.max(0, grossEur - taxEur - sellFee);
+  const buyEnvDest = isPeaEligible(buyItem) ? "PEA" : (buyItem.env || "CTO (IBKR)");
+  const buyFee = buyEnvDest === "CTO (IBKR)" ? Math.max(0.35, netAfterSell * ((tc.feeIbkrPct || 0.05) / 100)) : (Number(tc.feeTrEur) || 0);
+  const netEur = Math.max(0, netAfterSell - buyFee);
+  if (!isSellPea) { state.taxConfig = { ...tc, carryforwardLossEur: newCarry }; }
 
   // 1. Reduce or remove sold line
   const sIdx = state.portfolio.findIndex(x => x.ticker === sellRow.ticker);
@@ -17381,11 +18113,27 @@ function executeSwitchInPortfolio() {
     }
   }
 
+  const isoDay = new Date().toISOString().slice(0, 10);
+  state.transactions = Array.isArray(state.transactions) ? state.transactions : [];
+  state.transactions.unshift(
+    {
+      id: "tx_b_" + Date.now(), date: isoDay, type: "BUY", env: buyEnvDest,
+      ticker: buyItem.ticker, name: buyItem.name, qty: addQty, price: buyItem.price,
+      currency: buyItem.currency, feeEur: +buyFee.toFixed(2), fxRate: buyFx, pnlEur: 0,
+      notes: `Switch depuis ${sellRow.name}`
+    },
+    {
+      id: "tx_s_" + (Date.now() + 1), date: isoDay, type: "SELL", env: sellRow.env,
+      ticker: sellRow.ticker, name: sellRow.name, qty: +(sellRow.qty * frac).toFixed(4), price: sellRow.price,
+      currency: sellRow.currency, feeEur: +sellFee.toFixed(2), fxRate: fxOf(sellRow.currency), pnlEur: +realizedPnl.toFixed(2),
+      notes: `Switch vers ${buyItem.name}${taxEur > 0 ? " • impôt " + fmtEur(taxEur) : ""}`
+    }
+  );
   saveLocalState();
   closeSwitchModal();
   if (activeModalStock) closeStockModal();
   render();
-  showToast(`🔀 Switch exécuté : ${sellRow.name} → ${buyItem.name} (${fmtEur(netEur)})`);
+  showToast(`🔀 Switch exécuté & journalisé : ${sellRow.name} → ${buyItem.name} (${fmtEur(netEur)})`);
 }
 
 function renderSwitchModal() {
@@ -17421,9 +18169,18 @@ function renderSwitchModal() {
   const realizedPnl = sellRow.pnlEur * frac;
   const isSellPea = sellRow.env === "PEA";
   const isBuyPea = isPeaEligible(buyItem);
-  const taxEur = (!isSellPea && realizedPnl > 0) ? realizedPnl * 0.30 : 0;
+  const tc = state.taxConfig || { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05 };
+  const taxRatePct = Math.max(0, Number(tc.ctoTaxRatePct) || 0);
+  const carryAvail = Math.max(0, Number(tc.carryforwardLossEur) || 0);
+  const sellFee = sellRow.env === "CTO (IBKR)" ? Math.max(0.35, grossEur * ((tc.feeIbkrPct || 0.05) / 100)) : (Number(tc.feeTrEur) || 0);
+  const usedCarry = (!isSellPea && realizedPnl > 0) ? Math.min(carryAvail, realizedPnl) : 0;
+  const taxablePnl = (!isSellPea && realizedPnl > 0) ? Math.max(0, realizedPnl - usedCarry) : 0;
+  const taxEur = (!isSellPea && taxablePnl > 0) ? +(taxablePnl * (taxRatePct / 100)).toFixed(2) : 0;
   const taxLossCredit = (!isSellPea && realizedPnl < 0) ? Math.abs(realizedPnl) : 0;
-  const netEur = Math.max(0, grossEur - taxEur);
+  const buyEnvEst = isBuyPea ? "PEA" : (buyItem.env || "CTO (IBKR)");
+  const buyFee = buyEnvEst === "CTO (IBKR)" ? Math.max(0.35, Math.max(0, grossEur - taxEur - sellFee) * ((tc.feeIbkrPct || 0.05) / 100)) : (Number(tc.feeTrEur) || 0);
+  const totalFees = +(sellFee + buyFee).toFixed(2);
+  const netEur = Math.max(0, grossEur - taxEur - totalFees);
   const buyFx = fxOf(buyItem.currency);
   const buyShares = buyItem.price > 0 && buyFx > 0 ? netEur / (buyItem.price * buyFx) : 0;
 
@@ -17450,7 +18207,7 @@ function renderSwitchModal() {
   }
   const pmAfter = computePortfolioMetrics(simPort);
 
-  const buyUpside = buyItem._src === "portfolio" ? buyItem.upside : buyItem.potFv;
+  const buyUpside = buyItem._src === "portfolio" ? buyItem.upside : (buyItem.omni3Upside ?? buyItem.potFv);
   const sellConv = sellRow.conviction ?? 50;
   const buyConv = buyItem.conviction ?? 50;
   const dConv = Math.round(buyConv - sellConv);
@@ -17475,10 +18232,10 @@ function renderSwitchModal() {
     verdictCls = "bg-rose-500/20 border-rose-400/40 text-rose-200";
     verdictTitle = "🚫 Déconseillé (Dégradation Conviction / Qualité)";
     verdictSub = `Vous perdez en Conviction (${dConv} pts) : gardez la ligne ou cherchez une cible > ${sellConv}/100.`;
-  } else if (buyEngAfterW > 0.35 && sameMacro) {
+  } else if (buyEngAfterW > maxMacroCap() && sameMacro) {
     verdictCls = "bg-amber-500/20 border-amber-400/40 text-amber-200";
     verdictTitle = "⚠️ Rotation interne même Moteur Macro";
-    verdictSub = `Même moteur (${buyItem.macroEngine}, ${fmtPct(buyEngAfterW, false)} > 35%) : améliore la ligne (+${dConv} pts Conv.) mais ne diversifie pas.`;
+    verdictSub = `Même moteur (${buyItem.macroEngine}, ${fmtPct(buyEngAfterW, false)} > ${Math.round(maxMacroCap()*100)}%) : améliore la ligne (+${dConv} pts) mais ne diversifie pas.`;
   } else if (dConv >= 12 && dQual >= 5) {
     verdictTitle = "🚀 Excellent arbitrage asymétrique";
     verdictSub = `Gain net de Conviction (+${dConv} pts) et de Qualité (+${dQual} pts).`;
@@ -17557,8 +18314,8 @@ function renderSwitchModal() {
         <div class="font-extrabold text-sm mt-0.5 ${realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${realizedPnl >= 0 ? '+' : ''}${fmtEur(realizedPnl)}</div>
       </div>
       <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
-        <div class="text-[10px] text-slate-400">${isSellPea ? 'Fiscalité PEA' : (taxLossCredit > 0 ? 'MV reportable 10a' : 'PFU 30% estimé')}</div>
-        <div class="font-extrabold text-sm mt-0.5 ${taxEur > 0 ? 'text-amber-300' : 'text-emerald-300'}">${isSellPea ? '0 € (Exo.)' : (taxLossCredit > 0 ? '+' + fmtEur(taxLossCredit) : '-' + fmtEur(taxEur))}</div>
+        <div class="text-[10px] text-slate-400">${isSellPea ? 'Fiscalité PEA' : (taxLossCredit > 0 ? 'MV reportable (+frais)' : `Impôt ${taxRatePct}%${usedCarry > 0 ? ' (MV déd.)' : ''}`)}</div>
+        <div class="font-extrabold text-sm mt-0.5 ${taxEur > 0 ? 'text-amber-300' : 'text-emerald-300'}">${isSellPea ? '0 € • f.' + fmtEur(totalFees) : (taxLossCredit > 0 ? '+' + fmtEur(taxLossCredit) : '-' + fmtEur(taxEur + totalFees))}</div>
       </div>
       <div class="bg-slate-900/80 rounded-xl p-2.5 border border-emerald-500/30">
         <div class="text-[10px] text-emerald-300">Net à réinvestir</div>
@@ -17579,7 +18336,7 @@ function renderSwitchModal() {
         ${renderFitGraduationHtml(buyFitRange)}
         <div class="flex items-center justify-between text-[10.5px] text-slate-300">
           <span>Poids <b>${buyItem.macroEngine}</b> après switch :</span>
-          <span class="font-extrabold ${buyEngAfterW > 0.35 ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(buyEngAfterW, false)} ${buyEngAfterW > 0.35 ? '⚠️ (>35%)' : '✅'}</span>
+          <span class="font-extrabold ${buyEngAfterW > maxMacroCap() ? 'text-rose-300' : 'text-emerald-300'}">${fmtPct(buyEngAfterW, false)} ${buyEngAfterW > maxMacroCap() ? '⚠️ (>' + Math.round(maxMacroCap()*100) + '%)' : '✅'}</span>
         </div>
       </div>
     </div>
