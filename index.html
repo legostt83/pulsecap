@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v6.0 — OmniAnalyst 3.0, Invalidation de Thèse & Quorum Vente</title>
+  <title>PulseCap v6.1 — OmniAnalyst 3.0, Prise de Bénéfice Intelligente & Invalidation</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -933,7 +933,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v6.0</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v6.1</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -2024,6 +2024,7 @@ function computePortfolioMetrics(customList = null) {
     r.autoReason = autoEval.reason;
     r.suggestedSellPct = autoEval.suggestedSellPct || null;
     r.sellAudit = autoEval.sellAudit || null;
+    r.profitAudit = autoEval.profitAudit || null;
     r.newsGuardAlert = autoEval.newsGuardAlert || "";
     r.status = (state.autoPortStatus && !r.lockStatus) ? r.autoStatus : r.manualStatus;
   });
@@ -3356,6 +3357,151 @@ function evaluateSellSignals(row, wf, nf, o3, tb, fundScore, hardVetos) {
   };
 }
 
+function evaluateProfitTaking(row, wf, o3, fundScore, irr, z) {
+  const o3Code = o3 && o3.decision ? o3.decision.verdictCode : null;
+  const pillars = (o3 && Array.isArray(o3.pillars)) ? o3.pillars : [];
+  const pA = pillars.find(p => p.id === "A");
+  const pB = pillars.find(p => p.id === "B");
+  const pD = pillars.find(p => p.id === "D");
+  const priceRatio = (pA && pA.scorePts !== null && pA.weight > 0) ? (pA.scorePts / pA.weight) : null;
+  const qualRatio = (pB && pB.scorePts !== null && pB.weight > 0) ? (pB.scorePts / pB.weight) : 0.5;
+  const moatRatio = (pD && pD.scorePts !== null && pD.weight > 0) ? (pD.scorePts / pD.weight) : 0.5;
+
+  const prof = String(row.profile || "");
+  const lynch = String((o3 && o3.lynchType) || row.lynch || "");
+  const cyc = String(row.cycle || "");
+  const isCyclicalSat = prof.includes("Spéculatif") || lynch.includes("Cyclical") || lynch.includes("Turnaround") || cyc.includes("Cyclique");
+  const isCompounder = !isCyclicalSat && (
+    (fundScore >= 72 && qualRatio >= 0.65 && moatRatio >= 0.60) ||
+    (cyc.includes("Séculaire") && fundScore >= 70) ||
+    (prof.includes("Cœur") && fundScore >= 68)
+  );
+  const tier = isCyclicalSat ? "CYCLICAL_SAT" : (isCompounder ? "COMPOUNDER" : "STANDARD");
+  const tierLabel = tier === "COMPOUNDER" ? "Compounder" : tier === "CYCLICAL_SAT" ? "Cyclique / Satellite" : "Croissance / Standard";
+
+  // Friction fiscale CTO (PEA = 0%, CTO avec moins-values reportables = couvert)
+  const isPea = row.env === "PEA";
+  const rawTax = Number(state.taxConfig && state.taxConfig.ctoTaxRatePct);
+  const taxRate = isFinite(rawTax) ? rawTax : 30;
+  const carryLoss = Number(state.taxConfig && state.taxConfig.carryforwardLossEur) || 0;
+  const hasTaxFriction = !isPea && taxRate > 0 && (Number(row.pnlEur) || 0) > carryLoss + 50;
+  const taxTag = isPea ? "PEA 0%" : (hasTaxFriction ? `CTO ~${taxRate}%` : "CTO couvert MV");
+
+  // Seuils différenciés par profil (+ exigence supplémentaire si friction fiscale CTO)
+  let minPnl, irrMax, zMax, mmMax;
+  if (tier === "COMPOUNDER") {
+    minPnl = hasTaxFriction ? 0.55 : 0.45;
+    irrMax = hasTaxFriction ? 6.5 : 7.5;
+    zMax = 2.0;
+    mmMax = 0.42;
+  } else if (tier === "CYCLICAL_SAT") {
+    minPnl = hasTaxFriction ? 0.30 : 0.25;
+    irrMax = hasTaxFriction ? 8.0 : 9.0;
+    zMax = 1.6;
+    mmMax = 0.30;
+  } else {
+    minPnl = hasTaxFriction ? 0.40 : 0.35;
+    irrMax = hasTaxFriction ? 7.0 : 8.0;
+    zMax = 1.8;
+    mmMax = 0.35;
+  }
+
+  // 4 signaux objectifs de Prise de Bénéfice (un simple ATH 52s ne déclenche JAMAIS une vente)
+  const hasIrr = (irr !== null && irr !== undefined && isFinite(irr));
+  const p1 = hasIrr && Number(irr) < irrMax;
+
+  const vs = (o3 && o3.valSnapshot) || {};
+  const peRatio = (vs.peCurrent > 0 && vs.peMed > 0) ? (vs.peCurrent / vs.peMed) : null;
+  const pfcfRatio = (!vs.isFcfDistorted && vs.pfcfCurrent > 0 && vs.pfcfMed > 0) ? (vs.pfcfCurrent / vs.pfcfMed) : null;
+  const bestMultRatio = (peRatio !== null && pfcfRatio !== null) ? Math.max(peRatio, pfcfRatio) : (peRatio ?? pfcfRatio);
+  const multLbl = (pfcfRatio !== null && (peRatio === null || pfcfRatio >= peRatio)) ? "P/FCF" : "P/E";
+  const p2 = (bestMultRatio !== null && bestMultRatio >= 1.30) || (bestMultRatio === null && priceRatio !== null && priceRatio < 0.42);
+  const p2Detail = bestMultRatio !== null
+    ? `${multLbl} ${bestMultRatio >= 1 ? "+" : ""}${Math.round((bestMultRatio - 1) * 100)}% vs méd. (${p2 ? "expansion multiple" : "porté par résultats"})`
+    : (priceRatio !== null ? `Pilier Prix ${Math.round(priceRatio * 100)}%` : "Multiples N/D");
+
+  const hasZ = (z !== null && z !== undefined && isFinite(z));
+  const p3 = hasZ && Number(z) >= zMax;
+
+  const mmDist = (wf && wf.mm200DistPct !== null && wf.mm200DistPct !== undefined && isFinite(wf.mm200DistPct)) ? Number(wf.mm200DistPct) : null;
+  const isS3 = !!(wf && wf.stage === 3);
+  const p4 = (mmDist !== null && mmDist >= mmMax) || (isS3 && (!hasIrr || Number(irr) < 9.5));
+  const p4Detail = mmDist !== null
+    ? `${mmDist >= 0 ? "+" : ""}${Math.round(mmDist * 100)}% vs MM200${isS3 ? " • Stade 3" : ""}`
+    : (isS3 ? "Stade 3 Sommet" : "Tendance Stade 2 saine");
+
+  const signals = [
+    { id: "P1", short: `TRI <${irrMax.toFixed(1).replace(".", ",")}%`, active: p1, detail: hasIrr ? `TRI ${Number(irr) >= 0 ? "+" : ""}${Number(irr).toFixed(1).replace(".", ",")}%/an (seuil < ${irrMax.toFixed(1).replace(".", ",")}%)` : "TRI N/D" },
+    { id: "P2", short: "Multiple +30%", active: p2, detail: p2Detail },
+    { id: "P3", short: `Z ≥+${zMax.toFixed(1).replace(".", ",")}σ`, active: p3, detail: hasZ ? `Z ${Number(z) >= 0 ? "+" : ""}${Number(z).toFixed(1).replace(".", ",")}σ (seuil ≥ +${zMax.toFixed(1).replace(".", ",")}σ)` : "Z-score N/D" },
+    { id: "P4", short: "Excès tech.", active: p4, detail: p4Detail }
+  ];
+  const activeSignals = signals.filter(s => s.active);
+  const activeCount = activeSignals.length;
+  const activeLabels = activeSignals.map(s => s.short);
+  const hasValoSignal = p1 || p2;
+
+  const pnl = Number(row.pnlPct) || 0;
+  const pnlOk = pnl >= minPnl;
+  let shouldTake = false;
+  if (pnlOk) {
+    if (tier === "COMPOUNDER") {
+      shouldTake = (activeCount >= 2 && hasValoSignal) || (hasIrr && Number(irr) < 5.0 && o3Code === "WAIT");
+    } else if (tier === "STANDARD") {
+      shouldTake = (activeCount >= 2 && hasValoSignal) || (p1 && Number(irr) < 6.0 && o3Code === "WAIT");
+    } else {
+      shouldTake = (hasValoSignal && (activeCount >= 2 || o3Code === "WAIT")) || (activeCount >= 2);
+    }
+  }
+
+  let trimPct = null;
+  if (shouldTake) {
+    if (tier === "COMPOUNDER") trimPct = (pnl >= 1.00 && activeCount >= 3) ? 50 : 25;
+    else if (tier === "STANDARD") trimPct = (pnl >= 0.75 && activeCount >= 3) ? 50 : 25;
+    else trimPct = (pnl >= 0.60 || activeCount >= 3) ? 50 : 25;
+  }
+
+  const irrTxt = hasIrr ? ` • TRI ${Number(irr) >= 0 ? "+" : ""}${Number(irr).toFixed(1).replace(".", ",")}%/an` : "";
+  const takeReason = shouldTake
+    ? `PV ${fmtPct(pnl)} (${tierLabel} • ${taxTag}) — ${activeCount}/4 signaux (${activeLabels.join(", ")})${irrTxt} → sécuriser ~${trimPct}%`
+    : "";
+
+  const isLetWinnerRun = !shouldTake && pnl >= 0.25;
+  let letRunReason = "";
+  if (isLetWinnerRun) {
+    let whyRun = "";
+    if (!pnlOk) {
+      whyRun = `PV ${fmtPct(pnl)} < seuil ${Math.round(minPnl * 100)}% (${tierLabel}${hasTaxFriction ? ", friction CTO" : ""})`;
+    } else if (!hasValoSignal) {
+      whyRun = `hausse portée par les résultats (multiple & TRI encore sains${irrTxt})`;
+    } else {
+      whyRun = `seulement ${activeCount}/4 signal (${activeLabels.join(", ") || "tension modérée"})${irrTxt} — pas d'excès confirmé`;
+    }
+    letRunReason = `Laisser courir (${tierLabel} • ${taxTag}) : ${whyRun}`;
+  }
+
+  return {
+    tier,
+    tierLabel,
+    isPea,
+    hasTaxFriction,
+    taxTag,
+    minPnl,
+    irrMax,
+    zMax,
+    mmMax,
+    signals,
+    activeCount,
+    activeLabels,
+    hasValoSignal,
+    shouldTake,
+    trimPct,
+    isLetWinnerRun,
+    takeReason,
+    letRunReason
+  };
+}
+
 function computeStockRedFlags(item, analytics, wf, nf) {
   const flags = [];
   if (!item || !analytics) return flags;
@@ -3408,16 +3554,17 @@ function computeAutoPortfolioStatus(row, wf, nf, flags) {
   const tbScore = tb ? tb.score : 0;
   const ns = (nf && nf.stats) || { recentCount45: 0, recentAvg45: null, structuralCritical60: 0 };
   const sellAudit = evaluateSellSignals(row, wf, nf, o3, tb, fundScore, hardVetos);
+  const profitAudit = evaluateProfitTaking(row, wf, o3, fundScore, irr, z);
   const recentNewsOk = !(ns.recentCount45 >= 2 && ns.recentAvg45 !== null && ns.recentAvg45 <= -2.5);
   const irrTxt = (irr !== null && irr !== undefined && isFinite(irr)) ? ` • TRI ${irr >= 0 ? "+" : ""}${Number(irr).toFixed(1).replace(".", ",")}%/an` : "";
   const zTxt = (z !== null && z !== undefined && isFinite(z)) ? ` • Z ${z >= 0 ? "+" : ""}${Number(z).toFixed(1).replace(".", ",")}σ` : "";
   const fomoFlag = !!(wf && wf.isFomo);
-  const isStretched = o3Code === "WAIT" || (z !== null && z >= 1.5) || fomoFlag;
   const mk = (status, suggestedSellPct, reason) => ({
     status,
     suggestedSellPct,
     reason,
     sellAudit,
+    profitAudit,
     newsGuardAlert: sellAudit.newsGuardAlert || ""
   });
 
@@ -3476,12 +3623,10 @@ function computeAutoPortfolioStatus(row, wf, nf, flags) {
   }
 
   // =========================================================================
-  // 4. PRISE DE BÉNÉFICE (sécurisation partielle en zone tendue)
+  // 4. PRISE DE BÉNÉFICE (calibrée Compounder vs Cyclique + Valo + Fiscalité)
   // =========================================================================
-  if (isStretched && row.pnlPct >= 0.25) {
-    const trimPct = row.pnlPct >= 0.60 ? 50 : 25;
-    const tagZone = fomoFlag ? "zone FOMO/ATH" : (o3Code === "WAIT" ? "zone tendue Omni 3.0" : "sur-extension canal");
-    return mk("💰 PRISE DE BÉNÉFICE", trimPct, `PV ${fmtPct(row.pnlPct)} en ${tagZone} (Fond. ${fundScore}${irrTxt}${zTxt}) — sécuriser ~${trimPct}%`);
+  if (profitAudit.shouldTake) {
+    return mk("💰 PRISE DE BÉNÉFICE", profitAudit.trimPct, profitAudit.takeReason);
   }
 
   // =========================================================================
@@ -3519,8 +3664,11 @@ function computeAutoPortfolioStatus(row, wf, nf, flags) {
   if (tbScore >= 25) {
     return mk("⚪ CONSERVER", null, `Vigilance thèse (${tbScore}/100) : ${tb.verdictSummary}`);
   }
+  if (profitAudit.isLetWinnerRun) {
+    return mk("⚪ CONSERVER", null, profitAudit.letRunReason);
+  }
   if (o3Code === "WAIT") {
-    return mk("⚪ CONSERVER", null, `Qualité en attente (Fond. ${fundScore}${irrTxt}) • PV ${fmtPct(row.pnlPct)} (< +25%) & poids ${fmtPct(row.weight, false)} (< 12%)`);
+    return mk("⚪ CONSERVER", null, `Qualité en attente (Fond. ${fundScore}${irrTxt}) • PV ${fmtPct(row.pnlPct)} & poids ${fmtPct(row.weight, false)} (< 12%)`);
   }
   if (fomoFlag) {
     return mk("⚪ CONSERVER", null, `Maintenir sans renforcer : zone FOMO/ATH (Fond. ${fundScore}${irrTxt})`);
@@ -4233,7 +4381,7 @@ function renderPortefeuilleListOnly(pm) {
           <div class="text-[11px] text-slate-300 shrink-0 font-medium">${fmtNum(r.price)} ${escHtml(r.currency)}</div>
         </div>
         ${(r.thesisBreak && r.thesisBreak.score >= 25 && r.thesisBreak.score < 50) ? `<div class="flex items-center gap-1.5"><span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.thesisBreak.pillCls}">${r.thesisBreak.badgeShort} ${r.thesisBreak.score}/100</span><span class="text-[10px] text-slate-400 truncate">${escHtml(r.thesisBreak.verdictSummary)}</span></div>` : ""}
-        ${(r.status === "💰 PRISE DE BÉNÉFICE" || r.status === "🟠 ALLÉGER" || r.status === "🔴 VENDRE" || r.status === "🔄 ARBITRER" || r.newsGuardAlert || (r.thesisBreak && r.thesisBreak.isQuantitativeDipOnly)) ? `<div class="text-[10px] ${r.newsGuardAlert && r.status === '⚪ CONSERVER' ? 'text-amber-200 bg-amber-500/10 border-amber-500/35' : 'text-slate-300/90 bg-slate-900/65 border-slate-800/80'} rounded-lg px-2 py-1 border leading-snug">↳ ${escHtml(r.lockStatus ? ("Statut manuel verrouillé" + (r.notes ? " • " + r.notes : "")) : (r.autoReason || r.newsGuardAlert || ""))}</div>` : ""}
+        ${(r.status === "💰 PRISE DE BÉNÉFICE" || r.status === "🟠 ALLÉGER" || r.status === "🔴 VENDRE" || r.status === "🔄 ARBITRER" || r.newsGuardAlert || (r.thesisBreak && r.thesisBreak.isQuantitativeDipOnly) || (r.status === "⚪ CONSERVER" && r.profitAudit && r.profitAudit.isLetWinnerRun)) ? `<div class="text-[10px] ${r.newsGuardAlert && r.status === '⚪ CONSERVER' ? 'text-amber-200 bg-amber-500/10 border-amber-500/35' : (r.status === '⚪ CONSERVER' && r.profitAudit && r.profitAudit.isLetWinnerRun) ? 'text-teal-200 bg-teal-500/10 border-teal-500/30' : 'text-slate-300/90 bg-slate-900/65 border-slate-800/80'} rounded-lg px-2 py-1 border leading-snug">${(r.status === '⚪ CONSERVER' && r.profitAudit && r.profitAudit.isLetWinnerRun && !r.lockStatus && !r.newsGuardAlert) ? '🏃 ' : '↳ '}${escHtml(r.lockStatus ? ("Statut manuel verrouillé" + (r.notes ? " • " + r.notes : "")) : (r.autoReason || r.newsGuardAlert || ""))}</div>` : ""}
         <div class="flex items-center gap-2 text-[10px] text-slate-500">
           <span>52s ${fmtNum(r.low52,0)}</span>
           <div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(r.p52*100)}%"></div></div>
@@ -8785,6 +8933,14 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     lynchType: qualDoc.lynch_type || item.lynch || "Stalwart",
     earningsCashDivergence,
     fcfConvPct,
+    fcfHealth,
+    valSnapshot: {
+      peCurrent: (val.pe_current > 0 && isFinite(val.pe_current)) ? Number(val.pe_current) : null,
+      peMed: (val.pe_median_10y || val.pe_median) > 0 ? Number(val.pe_median_10y || val.pe_median) : null,
+      pfcfCurrent: (cleanPfcf && cleanPfcf.pfcf > 0 && isFinite(cleanPfcf.pfcf)) ? Number(cleanPfcf.pfcf) : null,
+      pfcfMed: (val.pfcf_median_10y || val.pfcf_median) > 0 ? Number(val.pfcf_median_10y || val.pfcf_median) : null,
+      isFcfDistorted: !!(fcfHealth && fcfHealth.isDistorted)
+    },
     downsidePct,
     supLbl,
     revisions: prov.revisions || {},
@@ -9219,6 +9375,17 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
                   </div>
                   <div class="flex flex-wrap gap-1">
                     ${portRow.sellAudit.signals.map(sg => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sg.active ? 'bg-rose-500/20 text-rose-200 border-rose-500/45' : 'bg-slate-900/80 text-slate-500 border-slate-800'}" title="${escHtml(sg.detail)}">${sg.active ? '●' : '○'} ${sg.short}</span>`).join("")}
+                  </div>
+                </div>
+              ` : ""}
+              ${portRow.profitAudit && portRow.pnlPct >= 0.25 ? `
+                <div class="pt-1.5 border-t border-white/10 space-y-1">
+                  <div class="flex items-center justify-between gap-2 text-[9.5px] flex-wrap">
+                    <span class="font-bold text-slate-300">Arbitrage PV (${portRow.profitAudit.tierLabel} • ${portRow.profitAudit.taxTag} • seuil ≥ +${Math.round(portRow.profitAudit.minPnl * 100)}%)</span>
+                    <span class="font-extrabold ${portRow.profitAudit.shouldTake ? 'text-yellow-300' : 'text-teal-300'}">${portRow.profitAudit.shouldTake ? `💰 Sécuriser -${portRow.profitAudit.trimPct}%` : '🏃 Laisser courir'} (${portRow.profitAudit.activeCount}/4)</span>
+                  </div>
+                  <div class="flex flex-wrap gap-1">
+                    ${portRow.profitAudit.signals.map(sg => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sg.active ? 'bg-yellow-400/20 text-yellow-200 border-yellow-400/45' : 'bg-slate-900/80 text-slate-500 border-slate-800'}" title="${escHtml(sg.detail)}">${sg.active ? '●' : '○'} ${sg.short}</span>`).join("")}
                   </div>
                 </div>
               ` : ""}
