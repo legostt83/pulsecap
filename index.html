@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-hd.png?v=4" />
   <link rel="apple-touch-icon" href="./icon-hd.png?v=4" />
   <link rel="preload" as="image" href="./icon-hd.png?v=4" />
-  <title>PulseCap v5.8 — OmniAnalyst 3.0, Thèse, Journal & Perf.</title>
+  <title>PulseCap v6.0 — OmniAnalyst 3.0, Invalidation de Thèse & Quorum Vente</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -933,7 +933,7 @@
       <div>
         <div class="flex items-center gap-1.5">
           <h1 class="text-base font-bold tracking-tight text-white leading-none">PulseCap</h1>
-          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v5.8</span>
+          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">v6.0</span>
         </div>
         <p id="syncBadge" class="text-[11px] text-slate-400 mt-0.5 leading-none">Chargement...</p>
       </div>
@@ -1344,6 +1344,7 @@ let state = {
   omniQualitative: {},
   omniSnapshots: {},
   thesisSnapshots: {},
+  thesisInvalidations: {},
   scoreHistory: { schema: "v5.2", byModel: { omni3: { lastLabel: "", prev: {}, curr: {} }, v417: { lastLabel: "", prev: {}, curr: {} } } },
   riskConfig: { maxMacroEnginePct: 35 },
   taxConfig: { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05 },
@@ -1518,6 +1519,7 @@ function loadLocalState() {
           omniQualitative: parsed.omniQualitative || {},
           omniSnapshots: parsed.omniSnapshots || {},
           thesisSnapshots: parsed.thesisSnapshots || {},
+          thesisInvalidations: (parsed.thesisInvalidations && typeof parsed.thesisInvalidations === 'object') ? parsed.thesisInvalidations : {},
           newsOverrides: parsed.newsOverrides || {},
           customNews: parsed.customNews || {},
           riskConfig: { maxMacroEnginePct: 35, ...(parsed.riskConfig || {}) },
@@ -2011,6 +2013,7 @@ function computePortfolioMetrics(customList = null) {
       weinstein: wf,
       redFlags,
       newsFlow: nf,
+      thesisBreak: sc.thesisBreak,
       macroEngine
     };
   });
@@ -2019,6 +2022,9 @@ function computePortfolioMetrics(customList = null) {
     const autoEval = computeAutoPortfolioStatus(r, r.weinstein, r.newsFlow, r.redFlags);
     r.autoStatus = autoEval.status;
     r.autoReason = autoEval.reason;
+    r.suggestedSellPct = autoEval.suggestedSellPct || null;
+    r.sellAudit = autoEval.sellAudit || null;
+    r.newsGuardAlert = autoEval.newsGuardAlert || "";
     r.status = (state.autoPortStatus && !r.lockStatus) ? r.autoStatus : r.manualStatus;
   });
 
@@ -2564,7 +2570,7 @@ function computeWlMetrics(list, pm) {
     const p52 = pos52(w);
     const potFv = w.price > 0 && w.fv > 0 ? (w.fv - w.price) / w.price : 0;
     const distBuy = w.price > 0 && w.buy > 0 ? (w.price - w.buy) / w.buy : 0;
-    const sc = w.price > 0 ? getUnifiedStockScores(w) : { conviction: 0, qualScore: null, potScore: null, timingScore: null, rr: null, pegCheck: null, zScore: null, omni: null, omni3: null, omni3Verdict: null, wf: null, nf: null, redFlags: [] };
+    const sc = w.price > 0 ? getUnifiedStockScores(w) : { conviction: 0, qualScore: null, potScore: null, timingScore: null, rr: null, pegCheck: null, zScore: null, omni: null, omni3: null, omni3Verdict: null, wf: null, nf: null, redFlags: [], thesisBreak: null };
     // Recommandation unifiée 100 % moteur OmniAnalyst 3.0 (plus basée sur les seuils manuels d'origine)
     const status = w.price > 0
       ? (sc.omni3Verdict || (sc.omni ? sc.omni.verdictWl : "⚪ NEUTRE"))
@@ -2590,7 +2596,8 @@ function computeWlMetrics(list, pm) {
     const o3Target = sc.omni3 && sc.omni3.scenarios && sc.omni3.scenarios.weightedTarget > 0 ? sc.omni3.scenarios.weightedTarget : 0;
     const omni3Upside = (w.price > 0 && o3Target > 0) ? (o3Target - w.price) / w.price : potFv;
     const omni3VerdictCode = (sc.omni3 && sc.omni3.decision) ? sc.omni3.decision.verdictCode : null;
-    const promoteReady = (status === "🟢 ACHAT PRIORITAIRE" || status === "🟢 ACHAT PROGRESSIF" || w.news === "🔥 Catalyseur fort" || conviction >= 72);
+    const tbScoreW = sc.thesisBreak ? sc.thesisBreak.score : 0;
+    const promoteReady = tbScoreW < 60 && (status === "🟢 ACHAT PRIORITAIRE" || status === "🟢 ACHAT PROGRESSIF" || w.news === "🔥 Catalyseur fort" || conviction >= 72);
     const macroEngine = getMacroEngine(w);
     return {
       ...w, p52, potFv, omni3Upside, omni3VerdictCode, distBuy, status, opp, eq, fitPct, fitArbPct, fitRange, pert, conviction, verdict, promoteReady,
@@ -2607,7 +2614,7 @@ function computeWlMetrics(list, pm) {
       deltaConv: getScoreDelta(w.ticker, "conv"),
       deltaQual: getScoreDelta(w.ticker, "qual"),
       deltaPot: getScoreDelta(w.ticker, "pot"),
-      weinstein: sc.wf, redFlags: sc.redFlags || [], newsFlow: sc.nf, macroEngine, balObj
+      weinstein: sc.wf, redFlags: sc.redFlags || [], newsFlow: sc.nf, thesisBreak: sc.thesisBreak, macroEngine, balObj
     };
   });
 }
@@ -2631,7 +2638,8 @@ function statusPillClass(st) {
   if (st.includes("ACHAT PROGRESSIF") || st.includes("RENFORCER") || st.includes("🟢 ACHAT")) return "bg-teal-500/20 text-teal-200 border border-teal-400/40";
   if (st.includes("ATTENTE")) return "bg-sky-500/20 text-sky-200 border border-sky-400/40";
   if (st.includes("BÉNÉFICE")) return "bg-yellow-400/20 text-yellow-200 border border-yellow-400/40";
-  if (st.includes("SURVEILLANCE") || st.includes("PROCHE") || st.includes("ALLÉGER")) return "bg-amber-500/20 text-amber-300 border border-amber-500/30";
+  if (st.includes("ALLÉGER")) return "bg-orange-500/20 text-orange-300 border border-orange-400/40";
+  if (st.includes("SURVEILLANCE") || st.includes("PROCHE")) return "bg-amber-500/20 text-amber-300 border border-amber-500/30";
   if (st.includes("ARBITRER")) return "bg-violet-500/25 text-violet-200 border border-violet-400/40";
   if (st.includes("REJET") || st.includes("VENDRE") || st.includes("VENTE")) return "bg-rose-500/25 text-rose-300 border border-rose-500/40";
   return "bg-slate-700/60 text-slate-300 border border-slate-600/40";
@@ -2920,6 +2928,434 @@ function resolveFcfHealth(item, analytics, qIn = null) {
   };
 }
 
+function getThesisInvalidationState(ticker) {
+  const map = state.thesisInvalidations || {};
+  const entry = map[ticker];
+  if (!entry || typeof entry !== "object") {
+    return { manualBroken: false, manualReason: "", triggeredConditions: [], updatedAt: "" };
+  }
+  return {
+    manualBroken: !!entry.manualBroken,
+    manualReason: String(entry.manualReason || ""),
+    triggeredConditions: Array.isArray(entry.triggeredConditions) ? entry.triggeredConditions.map(String).filter(Boolean) : [],
+    updatedAt: String(entry.updatedAt || "")
+  };
+}
+
+function getAllInvalidationConditions(item, omni3 = null) {
+  const out = [];
+  const seen = new Set();
+  const pushU = (txt) => {
+    const clean = String(txt || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  if (omni3 && omni3.decision && Array.isArray(omni3.decision.invalidationList)) {
+    omni3.decision.invalidationList.forEach(pushU);
+  }
+  const hist = item ? loadThesisHistory(item.ticker) : [];
+  if (hist.length && Array.isArray(hist[0].invalidation_conditions)) {
+    hist[0].invalidation_conditions.forEach(pushU);
+  }
+  if (item && item.thesisExit) pushU(item.thesisExit);
+  return out;
+}
+
+function toggleThesisCondition(ticker, encodedCond) {
+  const cond = decodeURIComponent(encodedCond || "");
+  if (!ticker || !cond) return;
+  state.thesisInvalidations = state.thesisInvalidations || {};
+  const cur = getThesisInvalidationState(ticker);
+  const idx = cur.triggeredConditions.indexOf(cond);
+  if (idx >= 0) cur.triggeredConditions.splice(idx, 1);
+  else cur.triggeredConditions.push(cond);
+  cur.updatedAt = new Date().toISOString().slice(0, 10);
+  state.thesisInvalidations[ticker] = cur;
+  saveLocalState();
+  if (activeModalStock && activeModalStock.ticker === ticker) renderStockModal();
+  render();
+  showToast(idx >= 0 ? "Condition d'invalidation décochée" : `⚠️ Condition déclenchée (${cur.triggeredConditions.length})`, idx < 0);
+}
+
+function toggleManualThesisBreak(ticker, forceState = null) {
+  if (!ticker) return;
+  state.thesisInvalidations = state.thesisInvalidations || {};
+  const cur = getThesisInvalidationState(ticker);
+  const next = (forceState === null || forceState === undefined) ? !cur.manualBroken : !!forceState;
+  const rEl = document.getElementById("edManualBreakReason");
+  if (rEl) cur.manualReason = rEl.value.trim();
+  cur.manualBroken = next;
+  cur.updatedAt = new Date().toISOString().slice(0, 10);
+  state.thesisInvalidations[ticker] = cur;
+  saveLocalState();
+  if (activeModalStock && activeModalStock.ticker === ticker) renderStockModal();
+  render();
+  showToast(next ? "🔴 Thèse déclarée INVALIDÉE — action Portefeuille : VENDRE" : "✅ Rupture manuelle levée", next);
+}
+
+function saveManualThesisBreakReason(ticker, val) {
+  if (!ticker) return;
+  state.thesisInvalidations = state.thesisInvalidations || {};
+  const cur = getThesisInvalidationState(ticker);
+  cur.manualReason = String(val || "").trim();
+  cur.updatedAt = new Date().toISOString().slice(0, 10);
+  state.thesisInvalidations[ticker] = cur;
+  saveLocalState();
+}
+
+function computeThesisInvalidation(item, analytics, qIn, reg, wf, nf, ctx = {}) {
+  const q = qIn || normalizeQuantForDisplay(item, analytics);
+  const bb = (analytics && analytics.buybacks) || {};
+  const prov = (analytics && analytics.data_provenance) || {};
+  const fcfHealth = ctx.fcfHealth || resolveFcfHealth(item, analytics, q);
+  const sectorModel = ctx.sectorModel || { id: "generic", ignoreDebtEbitda: false };
+  const timingScore = (ctx.timingScore !== undefined && ctx.timingScore !== null && isFinite(ctx.timingScore)) ? Number(ctx.timingScore) : null;
+  const earningsCashDivergence = !!ctx.earningsCashDivergence;
+  const invState = getThesisInvalidationState(item.ticker);
+  const isBiotech = sectorModel.id === "biotech" || String(item.sector || "").toLowerCase().includes("biotech");
+
+  // --- AXE 1 : MOTEUR BUSINESS & ÉROSION STRUCTURELLE (0-35 pts) ---
+  let businessPts = 0;
+  const bizTriggers = [];
+
+  const spreadAvg = avgValid(q.roic_minus_wacc);
+  if (spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
+    const p = spreadAvg < -3 ? 14 : 10;
+    businessPts += p;
+    bizTriggers.push(`ROIC < WACC (${spreadAvg.toFixed(1).replace(".", ",")}%)`);
+  }
+
+  const ndLast = lastValid(q.net_debt_ebitda);
+  if (!sectorModel.ignoreDebtEbitda && ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
+    const p = ndLast > 4.5 ? 10 : 7;
+    businessPts += p;
+    bizTriggers.push(`Dette ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`);
+  }
+
+  const shRate = (bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null && isFinite(bb.annual_rate_pct)) ? Number(bb.annual_rate_pct) : q.shares_cagr;
+  if (shRate !== null && shRate !== undefined && isFinite(shRate) && shRate > 1.5) {
+    const p = shRate > 3.5 ? 10 : 6;
+    businessPts += p;
+    bizTriggers.push(`Dilution +${Number(shRate).toFixed(1).replace(".", ",")}%/an`);
+  }
+
+  const sbcLast = lastValid(q.sbc_fcf);
+  const sbcRef = fcfHealth.isDistorted ? fcfHealth.sbcOverNiPct : sbcLast;
+  const sbcLbl = fcfHealth.isDistorted ? "SBC/RN" : "SBC/FCF";
+  if (sbcRef !== null && sbcRef !== undefined && isFinite(sbcRef) && sbcRef > 20) {
+    const p = sbcRef > 35 ? 8 : 5;
+    businessPts += p;
+    bizTriggers.push(`${sbcLbl} ${Math.round(sbcRef)}%`);
+  }
+
+  const km = q.key_metrics || {};
+  const revCagrRef = (km.ca_5y !== null && km.ca_5y !== undefined && isFinite(km.ca_5y)) ? Number(km.ca_5y) : q.rev_cagr;
+  const ca1yRef = (km.ca_1y !== null && km.ca_1y !== undefined && isFinite(km.ca_1y)) ? Number(km.ca_1y) : null;
+  if (revCagrRef !== null && revCagrRef !== undefined && isFinite(revCagrRef) && revCagrRef < 0 && ca1yRef !== null && ca1yRef < 0) {
+    const p = ca1yRef < -5 ? 8 : 5;
+    businessPts += p;
+    bizTriggers.push(`CA en contraction (${ca1yRef.toFixed(1).replace(".", ",")}% / CAGR ${revCagrRef.toFixed(1).replace(".", ",")}%)`);
+  }
+
+  const validNi = (q.net_income_m || []).filter(v => v !== null && v !== undefined && isFinite(v));
+  const opMArr = Array.isArray(q.op_margin) ? q.op_margin : [];
+  const opMLast = lastValid(opMArr);
+  const opMPrevMed = opMArr.length >= 3 ? calcMedianValid(opMArr.slice(0, opMArr.length - 2)) : null;
+  if (validNi.length >= 2 && validNi[validNi.length - 1] < 0 && validNi[validNi.length - 2] < 0) {
+    businessPts += isBiotech ? 4 : 10;
+    bizTriggers.push(isBiotech ? "Burn R&D biotech (2 ex. négatifs)" : "Pertes nettes chroniques (2 derniers ex.)");
+  } else if (opMLast !== null && opMPrevMed !== null && (opMLast - opMPrevMed) <= -6) {
+    businessPts += 7;
+    bizTriggers.push(`Érosion marge opé. (${opMPrevMed.toFixed(1).replace(".", ",")}% → ${opMLast.toFixed(1).replace(".", ",")}%)`);
+  }
+
+  if (earningsCashDivergence) {
+    businessPts += 5;
+    bizTriggers.push(`Faible conv. RN → FCF (${fcfHealth.fcfConvPct ?? "—"}%)`);
+  }
+
+  const revObj = prov.revisions || {};
+  if (revObj.eps_rev_90d_pct !== null && revObj.eps_rev_90d_pct !== undefined && isFinite(revObj.eps_rev_90d_pct) && revObj.eps_rev_90d_pct <= -10) {
+    const p = revObj.eps_rev_90d_pct <= -20 ? 10 : 6;
+    businessPts += p;
+    bizTriggers.push(`Rév. BNPA 90j ${Number(revObj.eps_rev_90d_pct).toFixed(1).replace(".", ",")}%`);
+  }
+  businessPts = Math.min(35, businessPts);
+
+  // --- AXE 2 : CHOC BAD NEWS & ÉVÉNEMENTS TRANSFORMANTS (0-30 pts) ---
+  let newsPts = 0;
+  const newsTriggers = [];
+  const ns = (nf && nf.stats) || { recentCount45: 0, recentAvg45: null, recentBadCount45: 0, recentBadSources45: 0, newestBadAgeDays: null, structuralCritical60: 0, structuralWarn120: 0, structuralEvents: [] };
+
+  if (ns.structuralCritical60 >= 2) {
+    newsPts += 22;
+    newsTriggers.push(`${ns.structuralCritical60} chocs majeurs ≤ 60j`);
+  } else if (ns.structuralCritical60 === 1) {
+    newsPts += 14;
+    const lbl0 = (ns.structuralEvents && ns.structuralEvents[0]) ? ns.structuralEvents[0].slice(0, 42) : "événement critique";
+    newsTriggers.push(`Choc majeur ≤ 60j (${lbl0})`);
+  } else if (ns.structuralWarn120 >= 2) {
+    newsPts += 12;
+    newsTriggers.push(`${ns.structuralWarn120} alertes structurelles ≤ 120j`);
+  } else if (ns.structuralWarn120 === 1) {
+    newsPts += 8;
+    newsTriggers.push("1 alerte structurelle (61–120j ou modérée)");
+  }
+
+  if (ns.recentCount45 >= 3 && ns.recentAvg45 !== null && ns.recentAvg45 <= -5.0) {
+    newsPts += 12;
+    newsTriggers.push(`Vague bad news : ${ns.recentCount45} art. ≤ 45j (moy. ${ns.recentAvg45.toFixed(1).replace(".", ",")})`);
+  } else if (ns.recentCount45 >= 3 && ns.recentAvg45 !== null && ns.recentAvg45 <= -3.5) {
+    newsPts += 8;
+    newsTriggers.push(`Flux tendu : ${ns.recentCount45} art. ≤ 45j (moy. ${ns.recentAvg45.toFixed(1).replace(".", ",")})`);
+  } else if (ns.recentCount45 === 2 && ns.recentAvg45 !== null && ns.recentAvg45 <= -4.0) {
+    newsPts += 6;
+    newsTriggers.push(`2 mauvaises news ≤ 45j (moy. ${ns.recentAvg45.toFixed(1).replace(".", ",")})`);
+  } else if (ns.recentCount45 === 1 && ns.recentAvg45 !== null && ns.recentAvg45 <= -4.5 && ns.structuralCritical60 === 0) {
+    newsPts += 3;
+    newsTriggers.push("1 news négative isolée (bruit à confirmer)");
+  }
+  newsPts = Math.min(30, newsPts);
+
+  // --- AXE 3 : CONFIRMATION MOMENTUM & RÉGIME TECHNIQUE (0-20 pts) ---
+  // Invariant : un dip technique seul ne peut JAMAIS dépasser 20/100 (Intacte) !
+  let momentumPts = 0;
+  const momTriggers = [];
+  if (wf && wf.stage === 4) {
+    momentumPts += 8;
+    momTriggers.push("Weinstein S4 (MM200 descendante)");
+  }
+  if (wf && wf.mm200DistPct !== null && wf.mm200DistPct !== undefined && isFinite(wf.mm200DistPct)) {
+    if (wf.mm200DistPct <= -0.25) {
+      momentumPts += 6;
+      momTriggers.push(`${Math.round(wf.mm200DistPct * 100)}% sous MM200`);
+    } else if (wf.mm200DistPct <= -0.15) {
+      momentumPts += 4;
+      momTriggers.push(`${Math.round(wf.mm200DistPct * 100)}% sous MM200`);
+    } else if (wf.mm200DistPct <= -0.08) {
+      momentumPts += 2;
+      momTriggers.push(`${Math.round(wf.mm200DistPct * 100)}% sous MM200`);
+    }
+  }
+  if (timingScore !== null) {
+    if (timingScore <= 3.0) {
+      momentumPts += 4;
+      momTriggers.push(`Timing dégradé (${timingScore.toFixed(1).replace(".", ",")}/10)`);
+    } else if (timingScore <= 4.2) {
+      momentumPts += 2;
+      momTriggers.push(`Timing prudent (${timingScore.toFixed(1).replace(".", ",")}/10)`);
+    }
+  }
+  const p52Now = pos52(item);
+  const zNow = reg && isFinite(reg.zScore) ? Number(reg.zScore) : null;
+  if (p52Now <= 0.10 && zNow !== null && zNow <= -1.2 && wf && wf.aboveMM200 === false) {
+    momentumPts += 2;
+    momTriggers.push(`Bas range 52s (${Math.round(p52Now * 100)}%) & Z ${zNow.toFixed(1).replace(".", ",")}σ`);
+  }
+  momentumPts = Math.min(20, momentumPts);
+
+  // --- AXE 4 : THÈSE QUALITATIVE & CONDITIONS DÉCLENCHÉES (0-15 pts + planchers) ---
+  let thesisPts = 0;
+  const thTriggers = [];
+  const thHist = loadThesisHistory(item.ticker);
+  let thesisSnap = null;
+  if (thHist.length) {
+    const latest = thHist[0];
+    const ts = latest.thesis_score != null ? Number(latest.thesis_score) : null;
+    const dyn = latest.dynamics_score != null ? Number(latest.dynamics_score) : null;
+    const prev = thHist.length >= 2 && thHist[1].thesis_score != null ? Number(thHist[1].thesis_score) : null;
+    const delta = (ts !== null && prev !== null) ? Math.round(ts - prev) : null;
+    thesisSnap = { score: ts, status: latest.status || "", dynamics: dyn, delta, date: (latest.created_at || "").slice(0, 10) };
+
+    if (String(latest.status || "").toLowerCase().includes("invalid") || (ts !== null && ts < 48)) {
+      thesisPts += 15;
+      thTriggers.push(`Thèse snapshot ${ts !== null ? ts + "/100" : "Invalidée"}`);
+    } else if ((ts !== null && ts < 62) || (dyn !== null && dyn <= 3.5)) {
+      thesisPts += 8;
+      thTriggers.push(`Thèse fragilisée (${ts ?? "—"}/100${dyn !== null && dyn <= 3.5 ? ` • dyn. ${dyn.toFixed(1).replace(".", ",")}/10` : ""})`);
+    }
+    if (delta !== null && delta <= -12) {
+      thesisPts += 7;
+      thTriggers.push(`Chute Thèse ${delta} pts`);
+    } else if (delta !== null && delta <= -8) {
+      thesisPts += 4;
+      thTriggers.push(`Recul Thèse ${delta} pts`);
+    }
+  }
+
+  const triggeredCount = invState.triggeredConditions.length;
+  if (triggeredCount === 1) {
+    thesisPts += 12;
+    thTriggers.push("1 condition cochée");
+  } else if (triggeredCount >= 2) {
+    thesisPts += 15;
+    thTriggers.push(`${triggeredCount} conditions cochées`);
+  }
+  if (invState.manualBroken) {
+    thesisPts = 15;
+    thTriggers.unshift(invState.manualReason ? `Rupture déclarée : ${invState.manualReason}` : "Rupture déclarée manuellement");
+  }
+  thesisPts = Math.min(15, thesisPts);
+
+  // Bonus de convergence 3-axes si Moteur cassé + Choc news + Momentum brisé simultanément
+  const synergyBonus = (businessPts >= 20 && newsPts >= 18 && momentumPts >= 10) ? 15 : 0;
+  const rawScore = Math.max(0, Math.min(100, Math.round(businessPts + newsPts + momentumPts + thesisPts + synergyBonus)));
+
+  // Planchers de sécurité pour ruptures explicites
+  let score = rawScore;
+  if (invState.manualBroken) score = Math.max(score, 85);
+  else if (triggeredCount >= 2) score = Math.max(score, 75);
+  else if (triggeredCount === 1) score = Math.max(score, 50);
+
+  let level = "INTACT", label = "Intacte", badge = "🟢 Intacte", badgeShort = "🟢 OK";
+  let pillCls = "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35";
+  let boxCls = "bg-emerald-950/20 border-emerald-500/30";
+  if (score >= 70) {
+    level = "BROKEN"; label = "Invalidée"; badge = "🔴 Invalidée"; badgeShort = "🔴 Inv.";
+    pillCls = "bg-rose-500/25 text-rose-200 border border-rose-500/50";
+    boxCls = "bg-rose-950/35 border-rose-500/45";
+  } else if (score >= 50) {
+    level = "FRAGILE"; label = "Fragilisée"; badge = "🟠 Fragilisée"; badgeShort = "🟠 Frag.";
+    pillCls = "bg-orange-500/20 text-orange-200 border border-orange-400/45";
+    boxCls = "bg-orange-950/30 border-orange-500/40";
+  } else if (score >= 25) {
+    level = "WATCH"; label = "Vigilance"; badge = "🟡 Vigilance"; badgeShort = "🟡 Vig.";
+    pillCls = "bg-amber-500/20 text-amber-200 border border-amber-400/40";
+    boxCls = "bg-amber-950/25 border-amber-500/35";
+  }
+
+  const isQuantitativeDipOnly = (momentumPts >= 8 && (businessPts + newsPts) < 14 && thesisPts === 0 && !invState.manualBroken && triggeredCount === 0);
+  const allTriggers = [
+    ...thTriggers,
+    ...newsTriggers,
+    ...bizTriggers,
+    ...(synergyBonus ? ["Convergence 3 axes (Moteur + News + Momentum)"] : []),
+    ...momTriggers
+  ];
+  let verdictSummary = "";
+  if (invState.manualBroken) verdictSummary = invState.manualReason ? `Rupture déclarée : ${invState.manualReason}` : "Rupture de thèse confirmée manuellement";
+  else if (score >= 70) verdictSummary = allTriggers.slice(0, 3).join(" • ") || "Rupture structurelle confirmée";
+  else if (isQuantitativeDipOnly) verdictSummary = "Dip quantitatif / technique — moteur business sain";
+  else if (score >= 50) verdictSummary = allTriggers.slice(0, 2).join(" • ") || "Plusieurs signaux de fragilité";
+  else if (score >= 25) verdictSummary = allTriggers.slice(0, 2).join(" • ") || "Points de vigilance à surveiller";
+  else verdictSummary = "Moteur business intact — aucun signe de rupture";
+
+  return {
+    score,
+    rawScore,
+    synergyBonus,
+    businessPts,
+    newsPts,
+    momentumPts,
+    thesisPts,
+    level,
+    label,
+    badge,
+    badgeShort,
+    pillCls,
+    boxCls,
+    verdictSummary,
+    isQuantitativeDipOnly,
+    manualBroken: invState.manualBroken,
+    manualReason: invState.manualReason,
+    triggeredConditions: invState.triggeredConditions,
+    triggeredCount,
+    thesisSnap,
+    topTriggers: allTriggers.slice(0, 4),
+    axes: [
+      { id: "business", name: "Moteur Business & Érosion", pts: businessPts, max: 35, color: businessPts >= 20 ? "bg-rose-400" : businessPts >= 10 ? "bg-amber-400" : "bg-emerald-400", triggers: bizTriggers, detail: bizTriggers.length ? bizTriggers.join(" • ") : (fcfHealth.isDistorted ? "Moteur sain (relais anti-CapEx actif)" : "Rentabilité, croissance et bilan sains") },
+      { id: "news",     name: "Choc Bad News Transformantes", pts: newsPts, max: 30, color: newsPts >= 18 ? "bg-rose-400" : newsPts >= 8 ? "bg-amber-400" : "bg-emerald-400", triggers: newsTriggers, detail: newsTriggers.length ? newsTriggers.join(" • ") : "Aucun choc structurel ni vague récente (≤ 45j)" },
+      { id: "momentum", name: "Momentum & Régime Technique", pts: momentumPts, max: 20, color: momentumPts >= 14 ? "bg-rose-400" : momentumPts >= 8 ? "bg-amber-400" : "bg-emerald-400", triggers: momTriggers, detail: momTriggers.length ? momTriggers.join(" • ") : "Structure technique neutre ou haussière" },
+      { id: "thesis",   name: "Thèse Qualitative & Conditions", pts: thesisPts, max: 15, color: thesisPts >= 12 ? "bg-rose-400" : thesisPts >= 6 ? "bg-amber-400" : "bg-emerald-400", triggers: thTriggers, detail: thTriggers.length ? thTriggers.join(" • ") : "Aucune condition cochée ni rupture déclarée" }
+    ]
+  };
+}
+
+function evaluateSellSignals(row, wf, nf, o3, tb, fundScore, hardVetos) {
+  const o3Code = o3 && o3.decision ? o3.decision.verdictCode : null;
+  const timingScore = (o3 && o3.timing && isFinite(o3.timing.score)) ? Number(o3.timing.score) : null;
+  const ns = (nf && nf.stats) || {
+    recentCount45: 0, recentAvg45: null, recentBadCount45: 0, recentBadSources45: 0,
+    newestBadAgeDays: null, structuralCritical60: 0, structuralWarn120: 0, structuralEvents: []
+  };
+  const globalNewsSc = (nf && nf.counts && nf.counts.total > 0) ? Number(nf.avgScore) : 0;
+  const totalNewsCnt = (nf && nf.counts) ? Number(nf.counts.total || 0) : 0;
+  const bizPts = tb ? tb.businessPts : 0;
+  const thSnap = tb ? tb.thesisSnap : null;
+  const underMM200 = !!(wf && wf.aboveMM200 === false);
+
+  // 6 signaux indépendants composant le Quorum de Vente (Portefeuille uniquement)
+  const s1Biz = (bizPts >= 16) || (hardVetos >= 2);
+  const s2Omni = (o3Code === "REJECT") || (fundScore < 50);
+  const s3NewsMassive = (ns.recentCount45 >= 3 && ns.recentAvg45 !== null && ns.recentAvg45 <= -5.0)
+    || (ns.structuralCritical60 >= 2)
+    || (ns.structuralCritical60 >= 1 && ns.recentCount45 >= 2 && ns.recentAvg45 !== null && ns.recentAvg45 <= -4.0);
+  const s4Tech = underMM200 && ((wf && wf.stage === 4) || (wf && wf.mm200DistPct !== null && wf.mm200DistPct <= -0.10) || (timingScore !== null && timingScore <= 3.5));
+  const s5Thesis = !!(tb && (
+    tb.manualBroken ||
+    tb.triggeredCount >= 1 ||
+    (thSnap && (
+      String(thSnap.status || "").toLowerCase().includes("invalid") ||
+      (thSnap.score !== null && thSnap.score < 55) ||
+      (thSnap.dynamics !== null && thSnap.dynamics <= 3.5) ||
+      (thSnap.delta !== null && thSnap.delta <= -10)
+    ))
+  ));
+  const s6Drawdown = (row.pnlPct <= -0.35) && (fundScore < 58 || bizPts >= 12 || hardVetos >= 1);
+
+  const signals = [
+    { id: "S1", short: "Business", active: s1Biz, detail: s1Biz ? `Moteur ${bizPts}/35${hardVetos ? ` • ${hardVetos} veto(s)` : ""}` : `Moteur sain (${bizPts}/35)` },
+    { id: "S2", short: "Omni 3.0", active: s2Omni, detail: s2Omni ? `Fond. ${fundScore}/100${o3Code === "REJECT" ? " (REJET)" : ""}` : `Fond. ${fundScore}/100` },
+    { id: "S3", short: "News choc", active: s3NewsMassive, detail: s3NewsMassive ? `${ns.recentCount45} art. ≤45j (${ns.recentAvg45 != null ? ns.recentAvg45.toFixed(1).replace(".", ",") : "—"})` : (ns.recentCount45 > 0 ? `${ns.recentCount45} art. ≤45j` : "Pas de choc récent") },
+    { id: "S4", short: "MM200/S4", active: s4Tech, detail: s4Tech ? `${wf && wf.stageLabel ? wf.stageLabel : "Sous MM200"}` : "Technique non brisé" },
+    { id: "S5", short: "Thèse", active: s5Thesis, detail: s5Thesis ? (tb && tb.manualBroken ? "Rupture manuelle" : tb && tb.triggeredCount ? `${tb.triggeredCount} cond. cochée(s)` : "Thèse dégradée") : "Thèse non invalidée" },
+    { id: "S6", short: "Drawdown", active: s6Drawdown, detail: s6Drawdown ? `PV ${fmtPct(row.pnlPct)} + fragilité` : `PV ${fmtPct(row.pnlPct)}` }
+  ];
+  const activeSignals = signals.filter(s => s.active);
+  const activeCount = activeSignals.length;
+  const hasFundamentalSignal = s1Biz || s2Omni || s5Thesis;
+
+  // Garde-fou News à 2 niveaux (évite de vendre une pépite sur bruit médiatique)
+  // Niveau 1 (VENDRE 100%) : newsSc <= -5,0 sur >= 3 art. <= 45j + sous MM200 + (Fond. < 65 OU >= 1 veto OU moteur >= 12)
+  const newsLevel1Sell = (ns.recentCount45 >= 3 && ns.recentAvg45 !== null && ns.recentAvg45 <= -5.0 && underMM200 && (fundScore < 65 || hardVetos >= 1 || bizPts >= 12));
+
+  // Niveau 2 : moyenne globale ou 45j <= -3,5 sous MM200 SANS réunir le Niveau 1
+  const badNewsUnderMM200 = underMM200 && ((ns.recentAvg45 !== null && ns.recentAvg45 <= -3.5) || (totalNewsCnt > 0 && globalNewsSc <= -3.5));
+  let newsLevel2Mode = "NONE"; // "NONE" | "ALERT_HOLD" | "TRIM_25"
+  let newsGuardAlert = "";
+  if (badNewsUnderMM200 && !newsLevel1Sell) {
+    const shownSc = (ns.recentAvg45 !== null && ns.recentAvg45 <= -3.5) ? ns.recentAvg45 : globalNewsSc;
+    const shownCnt = (ns.recentAvg45 !== null && ns.recentAvg45 <= -3.5) ? ns.recentCount45 : totalNewsCnt;
+    const ageTxt = ns.newestBadAgeDays !== null ? `, ${ns.newestBadAgeDays}j` : "";
+    const hasQualityShield = (fundScore >= 65 && hardVetos === 0 && bizPts < 12);
+    const isSparseOrOld = (ns.recentCount45 < 2);
+    if (!hasQualityShield && !isSparseOrOld && ((tb && tb.score >= 30) || fundScore < 65 || hardVetos >= 1 || ns.structuralCritical60 >= 1)) {
+      newsLevel2Mode = "TRIM_25";
+      newsGuardAlert = `News ${shownSc.toFixed(1).replace(".", ",")} (${shownCnt} art.${ageTxt}) sous MM200 • Fond. ${fundScore} — allègement prudent -25%`;
+    } else {
+      newsLevel2Mode = "ALERT_HOLD";
+      const shieldWhy = isSparseOrOld
+        ? `seulement ${ns.recentCount45} art. ≤45j`
+        : `qualité Fond. ${fundScore} intacte`;
+      newsGuardAlert = `⚠️ News ${shownSc.toFixed(1).replace(".", ",")} (${shownCnt} art.${ageTxt}) sous MM200 (${shieldWhy}) — thèse à vérifier`;
+    }
+  }
+
+  return {
+    signals,
+    activeSignals,
+    activeCount,
+    activeLabels: activeSignals.map(s => s.short),
+    hasFundamentalSignal,
+    newsLevel1Sell,
+    newsLevel2Mode,
+    newsGuardAlert
+  };
+}
+
 function computeStockRedFlags(item, analytics, wf, nf) {
   const flags = [];
   if (!item || !analytics) return flags;
@@ -2950,8 +3386,10 @@ function computeStockRedFlags(item, analytics, wf, nf) {
   if (wf && wf.stage === 4) {
     flags.push({ tag: "Weinstein S4 (Baissier)", detail: "Cours sous une MM200 descendante — attendre stabilisation S1/S2." });
   }
-  if (nf && nf.counts && nf.counts.total > 0 && nf.avgScore <= -3.0) {
-    flags.push({ tag: `News ${nf.avgScore.toFixed(1).replace(".", ",")}`, detail: "Flux d'actualités nettement dégradé." });
+  const _nsRf = nf && nf.stats;
+  if (_nsRf && (_nsRf.structuralCritical60 >= 1 || (_nsRf.recentCount45 >= 2 && _nsRf.recentAvg45 !== null && _nsRf.recentAvg45 <= -3.0))) {
+    const _lbl = _nsRf.structuralCritical60 >= 1 ? `Choc news (${_nsRf.structuralCritical60})` : `News 45j ${_nsRf.recentAvg45.toFixed(1).replace(".", ",")}`;
+    flags.push({ tag: _lbl, detail: "Flux d'actualités récent ou structurel nettement dégradé." });
   }
   if (isPeaEligible(item) && item.env && item.env !== "PEA") {
     flags.push({ tag: "Éligible PEA en CTO", detail: "Cette valeur européenne est éligible PEA (fiscalité optimisable)." });
@@ -2966,46 +3404,131 @@ function computeAutoPortfolioStatus(row, wf, nf, flags) {
   const irr = row.omni3Irr;
   const hardVetos = o3 && Array.isArray(o3.hardVetos) ? o3.hardVetos.length : (row.omni ? row.omni.vetoCount : 0);
   const z = row.zScore;
-  const newsSc = nf && nf.counts && nf.counts.total > 0 ? nf.avgScore : 0;
-  const irrTxt = irr !== null && irr !== undefined ? ` • TRI ${irr >= 0 ? "+" : ""}${irr}%/an` : "";
+  const tb = row.thesisBreak || (o3 && o3.thesisBreak) || null;
+  const tbScore = tb ? tb.score : 0;
+  const ns = (nf && nf.stats) || { recentCount45: 0, recentAvg45: null, structuralCritical60: 0 };
+  const sellAudit = evaluateSellSignals(row, wf, nf, o3, tb, fundScore, hardVetos);
+  const recentNewsOk = !(ns.recentCount45 >= 2 && ns.recentAvg45 !== null && ns.recentAvg45 <= -2.5);
+  const irrTxt = (irr !== null && irr !== undefined && isFinite(irr)) ? ` • TRI ${irr >= 0 ? "+" : ""}${Number(irr).toFixed(1).replace(".", ",")}%/an` : "";
+  const zTxt = (z !== null && z !== undefined && isFinite(z)) ? ` • Z ${z >= 0 ? "+" : ""}${Number(z).toFixed(1).replace(".", ",")}σ` : "";
+  const fomoFlag = !!(wf && wf.isFomo);
+  const isStretched = o3Code === "WAIT" || (z !== null && z >= 1.5) || fomoFlag;
+  const mk = (status, suggestedSellPct, reason) => ({
+    status,
+    suggestedSellPct,
+    reason,
+    sellAudit,
+    newsGuardAlert: sellAudit.newsGuardAlert || ""
+  });
 
-  // 1. Alerte Thèse / Vendre (aligné sur OmniAnalyst 3.0 REJECT)
-  if (o3Code === "REJECT" || fundScore < 50) {
-    return { status: "🔴 VENDRE", reason: `Omni 3.0 REJET (Fond. ${fundScore}/100${hardVetos ? ` • ${hardVetos} veto(s)` : ""})` };
+  // =========================================================================
+  // 1. VENDRE (100%) — Exige une rupture explicite OU un faisceau multi-signaux
+  // =========================================================================
+  // Voie A : Rupture explicite (déclaration manuelle ou >= 2 conditions cochées)
+  if (tb && (tb.manualBroken || tb.triggeredCount >= 2)) {
+    return mk("🔴 VENDRE", 100, `Thèse invalidée (${tbScore}/100) : ${tb.verdictSummary}`);
   }
-  if (newsSc <= -3.5 && wf && wf.aboveMM200 === false) {
-    return { status: "🔴 VENDRE", reason: `News ${newsSc.toFixed(1)} + cassure MM200` };
+  // Voie B : Indice d'invalidation >= 70/100 confirmé par >= 2 signaux dont fondamental
+  if (tbScore >= 70 && sellAudit.activeCount >= 2 && sellAudit.hasFundamentalSignal) {
+    return mk("🔴 VENDRE", 100, `Thèse invalidée (${tbScore}/100 • ${sellAudit.activeCount}/6 signaux : ${sellAudit.activeLabels.join(", ")})`);
   }
-  if (fundScore < 58 && row.pnlPct <= -0.35 && hardVetos >= 2) {
-    return { status: "🔴 VENDRE", reason: `Thèse fragilisée (Fond. ${fundScore}/100, ${hardVetos} vetos)` };
+  // Voie C : Quorum Multi-Signaux (>= 3 signaux indépendants sur 6, incluant au moins un signal fondamental)
+  if (sellAudit.activeCount >= 3 && sellAudit.hasFundamentalSignal) {
+    return mk("🔴 VENDRE", 100, `Quorum vente (${sellAudit.activeCount}/6 signaux : ${sellAudit.activeLabels.join(", ")}) • Inv. ${tbScore}/100`);
+  }
+  // Voie D : Garde-fou News Niveau 1 (massif <= -5,0 sur >= 3 art. <= 45j + sous MM200 + confirmation fondamentale)
+  if (sellAudit.newsLevel1Sell) {
+    return mk("🔴 VENDRE", 100, `Choc news massif (${ns.recentCount45} art. ≤45j, moy. ${ns.recentAvg45.toFixed(1).replace(".", ",")}) + MM200 cassée + Fond. ${fundScore}`);
+  }
+  // Voie E : Effondrement fondamental extrême
+  if (fundScore < 40 && (hardVetos >= 2 || (tb && tb.businessPts >= 14))) {
+    return mk("🔴 VENDRE", 100, `Effondrement fondamental (${fundScore}/100 • ${hardVetos} vetos • Moteur ${tb ? tb.businessPts : 0}/35)`);
   }
 
-  // 2. Prise de bénéfice / Alléger (gestion de position si valorisation tendue Omni 3.0 WAIT ou Z élevé)
-  const isStretched = o3Code === "WAIT" || (z !== null && z >= 1.5);
+  // =========================================================================
+  // 2. THÈSE FRAGILISÉE OU QUORUM PARTIEL (2/6 signaux dont fondamental)
+  // =========================================================================
+  if (tbScore >= 50 || (sellAudit.activeCount >= 2 && sellAudit.hasFundamentalSignal && (o3Code === "REJECT" || (tb && tb.businessPts >= 16)))) {
+    const whyFrag = tbScore >= 50
+      ? `Thèse fragilisée (${tbScore}/100 • ${sellAudit.activeCount}/6 signaux) : ${tb ? tb.verdictSummary : ""}`
+      : `Alerte multi-signaux (${sellAudit.activeCount}/6 : ${sellAudit.activeLabels.join(", ")}) • Inv. ${tbScore}/100`;
+    if (row.weight >= 0.04 || row.valEur >= 150) {
+      return mk("🟠 ALLÉGER", 50, `${whyFrag} — sugg. -50%`);
+    }
+    return mk("🔄 ARBITRER", 100, `${whyFrag} (petite ligne à réallouer)`);
+  }
+
+  // =========================================================================
+  // 3. ALLÉGER (Concentration OU Garde-fou News Niveau 2b prudent)
+  // =========================================================================
+  if (row.weight >= 0.18) {
+    const trimPct = row.weight >= 0.25 ? 50 : 25;
+    return mk("🟠 ALLÉGER", trimPct, `Surpondération (${fmtPct(row.weight, false)} > 18%) • PV ${fmtPct(row.pnlPct)} — sugg. -${trimPct}%`);
+  }
+  if ((o3Code === "WAIT" || (z !== null && z >= 1.2) || fomoFlag) && row.weight >= 0.12) {
+    return mk("🟠 ALLÉGER", 25, `Ligne lourde (${fmtPct(row.weight, false)} ≥ 12%) en zone tendue${zTxt} • PV ${fmtPct(row.pnlPct)} — sugg. -25%`);
+  }
+  if (o3Code === "WATCH" && row.weight >= 0.10) {
+    return mk("🟠 ALLÉGER", 25, `Ligne lourde (${fmtPct(row.weight, false)} ≥ 10%) sur profil Surveillance (Fond. ${fundScore}) — sugg. -25%`);
+  }
+  if (sellAudit.newsLevel2Mode === "TRIM_25") {
+    return mk("🟠 ALLÉGER", 25, sellAudit.newsGuardAlert);
+  }
+
+  // =========================================================================
+  // 4. PRISE DE BÉNÉFICE (sécurisation partielle en zone tendue)
+  // =========================================================================
   if (isStretched && row.pnlPct >= 0.25) {
-    return { status: "💰 PRISE DE BÉNÉFICE", reason: `Zone tendue Omni 3.0 (Fond. ${fundScore}${irrTxt}) & PV ${fmtPct(row.pnlPct)}` };
-  }
-  if ((o3Code === "WAIT" || (z !== null && z >= 1.2)) && row.weight >= 0.12) {
-    return { status: "🟠 ALLÉGER", reason: `Ligne lourde (${fmtPct(row.weight, false)}) en zone tendue` };
-  }
-
-  // 3. Achat Fort / Renforcer (aligné sur OmniAnalyst 3.0 STRONG_BUY / BUY_STEP)
-  if (o3Code === "STRONG_BUY" && !(wf && wf.isFomo)) {
-    return { status: "🟢 ACHAT FORT", reason: `Omni 3.0 ACHAT PRIORITAIRE (Fond. ${fundScore}/100${irrTxt})` };
-  }
-  if (o3Code === "BUY_STEP" && !(wf && wf.isFomo) && newsSc >= -1.5) {
-    return { status: "🟢 RENFORCER", reason: `Omni 3.0 ACHAT PROGRESSIF (Fond. ${fundScore}/100${irrTxt})` };
+    const trimPct = row.pnlPct >= 0.60 ? 50 : 25;
+    const tagZone = fomoFlag ? "zone FOMO/ATH" : (o3Code === "WAIT" ? "zone tendue Omni 3.0" : "sur-extension canal");
+    return mk("💰 PRISE DE BÉNÉFICE", trimPct, `PV ${fmtPct(row.pnlPct)} en ${tagZone} (Fond. ${fundScore}${irrTxt}${zTxt}) — sécuriser ~${trimPct}%`);
   }
 
-  // 4. Arbitrer (micro-ligne dispersée ou score fondamental insuffisant)
+  // =========================================================================
+  // 5. ACHAT FORT / RENFORCER (protégé contre thèses fragiles & alertes news)
+  // =========================================================================
+  if (o3Code === "STRONG_BUY" && !fomoFlag && tbScore < 30 && sellAudit.newsLevel2Mode === "NONE") {
+    return mk("🟢 ACHAT FORT", null, `Omni 3.0 ACHAT PRIORITAIRE (Fond. ${fundScore}/100 • Inv. ${tbScore}/100${irrTxt})`);
+  }
+  if (o3Code === "BUY_STEP" && !fomoFlag && recentNewsOk && tbScore < 50 && sellAudit.newsLevel2Mode === "NONE") {
+    return mk("🟢 RENFORCER", null, `Omni 3.0 ACHAT PROGRESSIF (Fond. ${fundScore}/100 • Inv. ${tbScore}/100${irrTxt})`);
+  }
+
+  // =========================================================================
+  // 6. ARBITRER (micro-ligne dispersée ou REJET isolé sans quorum vente)
+  // =========================================================================
+  if (o3Code === "REJECT") {
+    return mk("🔄 ARBITRER", 100, `Omni 3.0 REJET isolé (${sellAudit.activeCount}/6 signaux • Inv. ${tbScore}/100 : pas de quorum vente)`);
+  }
   if (row.valEur > 0 && row.valEur < 110 && row.weight < 0.015 && fundScore < 72) {
-    return { status: "🔄 ARBITRER", reason: `Micro-ligne (${fmtEur(row.valEur)}) à consolider` };
+    return mk("🔄 ARBITRER", 100, `Micro-ligne (${fmtEur(row.valEur)}) à consolider (Fond. ${fundScore})`);
   }
   if (fundScore < 55) {
-    return { status: "🔄 ARBITRER", reason: `Score Fond. ${fundScore}/100 inférieur aux cibles prioritaires` };
+    return mk("🔄 ARBITRER", 100, `Score Fond. ${fundScore}/100 inférieur aux cibles prioritaires`);
   }
 
-  return { status: "⚪ CONSERVER", reason: `Omni 3.0 : Fond. ${fundScore}/100${irrTxt}` };
+  // =========================================================================
+  // 7. CONSERVER (avec Garde-fou News Niveau 2a ou Dip Quantitatif Sain)
+  // =========================================================================
+  if (sellAudit.newsLevel2Mode === "ALERT_HOLD") {
+    return mk("⚪ CONSERVER", null, sellAudit.newsGuardAlert);
+  }
+  if (tb && tb.isQuantitativeDipOnly) {
+    return mk("⚪ CONSERVER", null, `Dip quantitatif / technique — moteur sain (Fond. ${fundScore} • Inv. ${tbScore}/100${irrTxt})`);
+  }
+  if (tbScore >= 25) {
+    return mk("⚪ CONSERVER", null, `Vigilance thèse (${tbScore}/100) : ${tb.verdictSummary}`);
+  }
+  if (o3Code === "WAIT") {
+    return mk("⚪ CONSERVER", null, `Qualité en attente (Fond. ${fundScore}${irrTxt}) • PV ${fmtPct(row.pnlPct)} (< +25%) & poids ${fmtPct(row.weight, false)} (< 12%)`);
+  }
+  if (fomoFlag) {
+    return mk("⚪ CONSERVER", null, `Maintenir sans renforcer : zone FOMO/ATH (Fond. ${fundScore}${irrTxt})`);
+  }
+  if (o3Code === "WATCH") {
+    return mk("⚪ CONSERVER", null, `Omni 3.0 SURVEILLANCE (Fond. ${fundScore}/100${irrTxt}) • maintien sans renfort`);
+  }
+  return mk("⚪ CONSERVER", null, `Maintien Omni 3.0 : Fond. ${fundScore}/100 • Inv. ${tbScore}/100${irrTxt}`);
 }
 
 function computeOrderPlan(item, analytics, tech, reg, wf, budgetEur, splitKey = "30-35-35") {
@@ -3098,7 +3621,11 @@ function computeOrderPlan(item, analytics, tech, reg, wf, budgetEur, splitKey = 
 function getUnifiedStockScores(item) {
   const _lr = liveRegCache[item.ticker];
   const _ln = liveNewsCache[item.ticker];
-  const _cKey = `${item.ticker}|${item.price}|${item.low52}|${item.high52}|${item.fv||""}|${item.consensus||""}|${item.sector||""}|${item.cycle||""}|${item.profile||""}|${item.env||""}|${state.scoringModel||"omni3"}|${_cacheEpoch}|${_lr&&_lr.done?1:0}|${_ln&&_ln.items?_ln.items.length:0}`;
+  const _thArr = loadThesisHistory(item.ticker);
+  const _thKey = _thArr.length ? (_thArr[0].id || _thArr[0].created_at || "1") : "0";
+  const _invObj = getThesisInvalidationState(item.ticker);
+  const _invKey = `${_invObj.manualBroken?1:0}:${(_invObj.triggeredConditions||[]).length}`;
+  const _cKey = `${item.ticker}|${item.price}|${item.low52}|${item.high52}|${item.fv||""}|${item.consensus||""}|${item.sector||""}|${item.cycle||""}|${item.profile||""}|${item.env||""}|${state.scoringModel||"omni3"}|${_cacheEpoch}|${_lr&&_lr.done?1:0}|${_ln&&_ln.items?_ln.items.length:0}|${_thKey}|${_invKey}`;
   if (_scoreCache.has(_cKey)) return _scoreCache.get(_cKey);
   const analytics = getStockAnalytics(item);
   const md = (marketCache.stocks || {})[item.ticker];
@@ -3126,6 +3653,7 @@ function getUnifiedStockScores(item) {
   const redFlags = item.price > 0 ? computeStockRedFlags(item, analytics, wf, nf) : [];
   const omni = computeOmniScorecard(item, analytics, reg, cons, tech, nf, wf, redFlags);
   const omni3 = item.price > 0 ? computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFlags) : null;
+  const thesisBreak = omni3 ? omni3.thesisBreak : null;
   const use3 = (state.scoringModel || "omni3") === "omni3" && !!omni3;
   const zScore = reg && isFinite(reg.zScore) ? reg.zScore : null;
   const _res = {
@@ -3151,7 +3679,8 @@ function getUnifiedStockScores(item) {
     tech,
     nf,
     wf,
-    redFlags
+    redFlags,
+    thesisBreak
   };
   _scoreCache.set(_cKey, _res);
   return _res;
@@ -3580,6 +4109,12 @@ function shortVerdictLabel(st) {
 }
 
 function getPriorityAlertBadge(item) {
+  if (item.thesisBreak && item.thesisBreak.score >= 70) {
+    return `<span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded ${item.thesisBreak.pillCls}" title="${escHtml(item.thesisBreak.verdictSummary)}">${item.thesisBreak.badgeShort} ${item.thesisBreak.score}</span>`;
+  }
+  if (item.thesisBreak && item.thesisBreak.score >= 50) {
+    return `<span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded ${item.thesisBreak.pillCls}" title="${escHtml(item.thesisBreak.verdictSummary)}">${item.thesisBreak.badgeShort} ${item.thesisBreak.score}</span>`;
+  }
   if (item.weinstein && item.weinstein.isFomo) {
     return `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ FOMO</span>`;
   }
@@ -3620,6 +4155,11 @@ function renderPortefeuilleListOnly(pm) {
   else if (portSort === "rr") filtered.sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
   else if (portSort === "qual") filtered.sort((a, b) => (b.scoreQual ?? 0) - (a.scoreQual ?? 0));
   else if (portSort === "pot") filtered.sort((a, b) => (b.scorePot ?? 0) - (a.scorePot ?? 0));
+  else if (portSort === "inval") filtered.sort((a, b) => ((b.thesisBreak ? b.thesisBreak.score : -1) - (a.thesisBreak ? a.thesisBreak.score : -1)) || (b.valEur - a.valEur));
+  else if (portSort === "action") {
+    const _actOrd = { "🔴 VENDRE": 0, "🔄 ARBITRER": 1, "🟠 ALLÉGER": 2, "💰 PRISE DE BÉNÉFICE": 3, "🟢 ACHAT FORT": 4, "🟢 RENFORCER": 5, "⚪ CONSERVER": 6 };
+    filtered.sort((a, b) => ((_actOrd[a.status] ?? 9) - (_actOrd[b.status] ?? 9)) || (b.valEur - a.valEur));
+  }
   else if (portSort === "pnl") filtered.sort((a, b) => b.pnlPct - a.pnlPct);
   else filtered.sort((a, b) => b.valEur - a.valEur);
 
@@ -3683,7 +4223,7 @@ function renderPortefeuilleListOnly(pm) {
         </div>
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${escHtml(r.autoReason || '')}">${r.status}</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${escHtml(r.autoReason || '')}">${r.status}${r.lockStatus ? ' 🔒' : ''}</span>
             ${scorePill(o3Mode ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
             ${o3Mode && r.omni3Irr != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${r.omni3Irr >= 13 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-sky-300'}">TRI ${r.omni3Irr > 0 ? "+" : ""}${r.omni3Irr.toFixed(0)}%</span>` : ""}
             ${o3Mode && r.omni3Timing10 != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700">⏱️ ${r.omni3Timing10.toFixed(1).replace(".", ",")}</span>` : ""}
@@ -3692,6 +4232,8 @@ function renderPortefeuilleListOnly(pm) {
           </div>
           <div class="text-[11px] text-slate-300 shrink-0 font-medium">${fmtNum(r.price)} ${escHtml(r.currency)}</div>
         </div>
+        ${(r.thesisBreak && r.thesisBreak.score >= 25 && r.thesisBreak.score < 50) ? `<div class="flex items-center gap-1.5"><span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${r.thesisBreak.pillCls}">${r.thesisBreak.badgeShort} ${r.thesisBreak.score}/100</span><span class="text-[10px] text-slate-400 truncate">${escHtml(r.thesisBreak.verdictSummary)}</span></div>` : ""}
+        ${(r.status === "💰 PRISE DE BÉNÉFICE" || r.status === "🟠 ALLÉGER" || r.status === "🔴 VENDRE" || r.status === "🔄 ARBITRER" || r.newsGuardAlert || (r.thesisBreak && r.thesisBreak.isQuantitativeDipOnly)) ? `<div class="text-[10px] ${r.newsGuardAlert && r.status === '⚪ CONSERVER' ? 'text-amber-200 bg-amber-500/10 border-amber-500/35' : 'text-slate-300/90 bg-slate-900/65 border-slate-800/80'} rounded-lg px-2 py-1 border leading-snug">↳ ${escHtml(r.lockStatus ? ("Statut manuel verrouillé" + (r.notes ? " • " + r.notes : "")) : (r.autoReason || r.newsGuardAlert || ""))}</div>` : ""}
         <div class="flex items-center gap-2 text-[10px] text-slate-500">
           <span>52s ${fmtNum(r.low52,0)}</span>
           <div class="range-track flex-1"><div class="range-dot ${dotCol}" style="left:${Math.round(r.p52*100)}%"></div></div>
@@ -3809,7 +4351,9 @@ function renderJournalSection(pm) {
 
 function renderPortefeuille(el, pm) {
   const pnlColor = pm.totalPnl >= 0 ? "text-emerald-400" : "text-rose-400";
-  const filters = ["ALL","PEA","CTO (Trade Republic)","CTO (IBKR)","🟢 ACHAT FORT","🟢 RENFORCER","💰 PRISE DE BÉNÉFICE","🔄 ARBITRER","🔴 VENDRE"];
+  const statusCounts = {};
+  pm.rows.forEach(r => { statusCounts[r.status] = (statusCounts[r.status] || 0) + 1; });
+  const filters = ["ALL","PEA","CTO (Trade Republic)","CTO (IBKR)","🟢 ACHAT FORT","🟢 RENFORCER","⚪ CONSERVER","💰 PRISE DE BÉNÉFICE","🟠 ALLÉGER","🔄 ARBITRER","🔴 VENDRE"];
 
   el.innerHTML = `
     ${(_lastSyncError || _storageSaveError) ? `
@@ -3866,6 +4410,8 @@ function renderPortefeuille(el, pm) {
           </div>
           <select onchange="portSort=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="px-2 py-2 text-xs font-semibold max-w-[130px]">
             <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
+            <option value="action" ${portSort==='action'?'selected':''}>Tri: Action</option>
+            <option value="inval" ${portSort==='inval'?'selected':''}>Tri: Inval. ↓</option>
             <option value="conv" ${portSort==='conv'?'selected':''}>Tri: Fond. ↓</option>
             <option value="irr" ${portSort==='irr'?'selected':''}>Tri: TRI 2030</option>
             <option value="timing" ${portSort==='timing'?'selected':''}>Tri: Timing</option>
@@ -3874,7 +4420,12 @@ function renderPortefeuille(el, pm) {
           </select>
         </div>
         <div class="flex gap-1.5 items-center overflow-x-auto pill-scroll pb-0.5">
-          ${filters.map(f => `<button onclick="portFilter='${f}';render()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${portFilter===f ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${f === "ALL" ? "Tous (" + pm.rows.length + ")" : f.replace("CTO (Trade Republic)","CTO TR")}</button>`).join("")}
+          ${filters.map(f => {
+            const isEnv = f === "PEA" || f.startsWith("CTO");
+            const cnt = f === "ALL" ? pm.rows.length : (isEnv ? pm.rows.filter(r => r.env === f).length : (statusCounts[f] || 0));
+            const lbl = f === "ALL" ? `Tous (${cnt})` : `${f.replace("CTO (Trade Republic)","CTO TR")} (${cnt})`;
+            return `<button onclick="portFilter='${f}';render()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${portFilter===f ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800/80 text-slate-300'}">${lbl}</button>`;
+          }).join("")}
         </div>
         <select onchange="portMacroFilter=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="w-full px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
           <option value="ALL" ${portMacroFilter==='ALL'?'selected':''}>🧭 Tous les moteurs macro</option>
@@ -3918,6 +4469,7 @@ function renderWatchlistListOnly(wl1m, wl2m) {
   else if (wlSort === "pos52") filtered.sort((a, b) => a.p52 - b.p52);
   else if (wlSort === "upside") filtered.sort((a, b) => (b.omni3Upside ?? 0) - (a.omni3Upside ?? 0));
   else if (wlSort === "zscore") filtered.sort((a, b) => (a.zScore ?? 99) - (b.zScore ?? 99));
+  else if (wlSort === "inval") filtered.sort((a, b) => (b.thesisBreak ? b.thesisBreak.score : -1) - (a.thesisBreak ? a.thesisBreak.score : -1));
 
   if (!filtered.length) {
     container.innerHTML = `<div class="glass-card p-5 text-center text-xs text-slate-400">Aucune valeur ne correspond aux filtres actifs.</div>`;
@@ -4027,6 +4579,7 @@ function renderWatchlists(el, wl1m, wl2m) {
           <option value="upside" ${wlSort==='upside'?'selected':''}>Tri: Cible Omni</option>
           <option value="pos52" ${wlSort==='pos52'?'selected':''}>Tri: Bas 52s</option>
           <option value="zscore" ${wlSort==='zscore'?'selected':''}>Tri: Z-Score</option>
+          <option value="inval" ${wlSort==='inval'?'selected':''}>Tri: Inval. ↓</option>
         </select>
         <button onclick="state.viewDensity=(state.viewDensity==='compact'?'cards':'compact');saveLocalState();render()" class="shrink-0 px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/80 text-slate-200 text-xs font-bold" title="Cartes / Compact">
           ${state.viewDensity === 'compact' ? '▦' : '≡'}
@@ -4356,8 +4909,8 @@ function renderObjectif(el, pm, wl1m, wl2m) {
         const mCapO = maxMacroCap();
         const o3On = state.scoringModel === "omni3";
         const dcaPool = [
-          ...pm.rows.filter(r => r.price > 0 && (r.status.includes("ACHAT") || r.status.includes("RENFORCER") || ((r.omni3Score ?? r.conviction ?? 0) >= 68))).map(r => ({ ...r, _src: "portfolio", _tag: "💼 Renforcer" })),
-          ...wl1m.filter(w => w.price > 0 && w.omni3VerdictCode !== "REJECT").map(w => ({ ...w, _src: "wl1", _tag: "⭐ Entrer WL1" }))
+          ...pm.rows.filter(r => r.price > 0 && (!r.thesisBreak || r.thesisBreak.score < 60) && (r.status.includes("ACHAT") || r.status.includes("RENFORCER") || ((r.omni3Score ?? r.conviction ?? 0) >= 68))).map(r => ({ ...r, _src: "portfolio", _tag: "💼 Renforcer" })),
+          ...wl1m.filter(w => w.price > 0 && w.omni3VerdictCode !== "REJECT" && (!w.thesisBreak || w.thesisBreak.score < 60)).map(w => ({ ...w, _src: "wl1", _tag: "⭐ Entrer WL1" }))
         ];
         const scoredDca = dcaPool.map(c => {
           const engW = pm.totalVal > 0 ? ((pm.byMacro && pm.byMacro[c.macroEngine]) || 0) / pm.totalVal : 0;
@@ -4377,6 +4930,11 @@ function renderObjectif(el, pm, wl1m, wl2m) {
           }
           return { ...c, dcaScore };
         }).sort((a, b) => b.dcaScore - a.dcaScore).slice(0, 3);
+
+        const trimRows = pm.rows
+          .filter(r => r.status === "💰 PRISE DE BÉNÉFICE" || r.status === "🟠 ALLÉGER")
+          .sort((a, b) => b.pnlPct - a.pnlPct);
+        const trimTotal = trimRows.reduce((s, r) => s + r.valEur * ((r.suggestedSellPct || 25) / 100), 0);
 
         const cleanupRows = pm.rows
           .filter(r => r.status === "🔴 VENDRE" || r.status === "🔄 ARBITRER" || (r.valEur > 0 && r.valEur < 110 && r.weight < 0.015))
@@ -4400,6 +4958,25 @@ function renderObjectif(el, pm, wl1m, wl2m) {
                 <span class="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-bold">📐 3 Ordres</span>
               </div>
             `).join("")}
+
+            ${trimRows.length ? `
+            <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-amber-300">✂️ Allègements &amp; Prises de bénéfices (${trimRows.length} lignes)</span>
+                <span class="font-extrabold text-white">~${fmtEur(trimTotal)} mobilisables</span>
+              </div>
+              ${trimRows.slice(0, 6).map(r => {
+                const pctS = r.suggestedSellPct || 25;
+                return `
+                <div class="bg-slate-900/60 rounded-xl p-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap"><span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(r.status)}">${r.status}</span><span class="font-bold text-white truncate">${escHtml(r.name)}</span></div>
+                    <div class="text-[10px] text-slate-400 truncate">${fmtEur(r.valEur)} (${fmtPct(r.weight, false)}) • PV ${fmtPct(r.pnlPct)} • sugg. -${pctS}% (~${fmtEur(r.valEur * pctS / 100)})</div>
+                  </div>
+                  <button onclick="openSwitchModal('${escJsAttr(r.ticker)}', null, null, ${pctS})" class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-400/40 text-[10px] font-bold">✂️ -${pctS}%</button>
+                </div>`;
+              }).join("")}
+            </div>` : ""}
 
             <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
               <div class="flex items-center justify-between text-[11px]">
@@ -4449,7 +5026,20 @@ function renderObjectif(el, pm, wl1m, wl2m) {
 // ALERTES VIEW (ACCESSIBLE VIA HEADER BELL 🔔)
 // ============================================================================
 function renderAlertes(el, pm, wl1m, wl2m) {
-  const portAct = pm.rows.filter(r => r.status !== "⚪ CONSERVER").sort((a, b) => PORT_STATUSES.indexOf(a.status) - PORT_STATUSES.indexOf(b.status));
+  const _actPriority = { "🔴 VENDRE": 0, "🔄 ARBITRER": 1, "🟠 ALLÉGER": 2, "💰 PRISE DE BÉNÉFICE": 3, "🟢 ACHAT FORT": 4, "🟢 RENFORCER": 5 };
+  const portAct = pm.rows.filter(r => r.status !== "⚪ CONSERVER").sort((a, b) => ((_actPriority[a.status] ?? 9) - (_actPriority[b.status] ?? 9)) || (b.valEur - a.valEur));
+  const brokenAlerts = [];
+  const _seenTb = new Set();
+  [["portfolio", pm.rows, "💼"], ["wl1", wl1m, "⭐"], ["wl2", wl2m, "📦"]].forEach(([srcKey, list, icon]) => {
+    list.forEach(it => {
+      if (_seenTb.has(it.ticker)) return;
+      if (it.thesisBreak && (it.thesisBreak.score >= 50 || it.thesisBreak.manualBroken)) {
+        _seenTb.add(it.ticker);
+        brokenAlerts.push({ ...it, srcKey, listIcon: icon });
+      }
+    });
+  });
+  brokenAlerts.sort((a, b) => b.thesisBreak.score - a.thesisBreak.score);
   const wl1Top = wl1m.filter(w => w.status === "🟢 ACHAT PRIORITAIRE" || w.status === "🟢 ACHAT PROGRESSIF" || w.pert >= 70).sort((a, b) => b.pert - a.pert);
   const wl2Prom = wl2m.filter(w => w.promoteReady).sort((a, b) => b.pert - a.pert);
 
@@ -4505,6 +5095,24 @@ function renderAlertes(el, pm, wl1m, wl2m) {
   divRows.sort((a, b) => String(b.exDate).localeCompare(String(a.exDate)));
 
   el.innerHTML = `
+    ${brokenAlerts.length ? `
+    <section class="glass-card p-4 space-y-2 border border-rose-500/40">
+      <h2 class="text-sm font-bold text-rose-300">💔 Thèses Fragilisées / Invalidées (${brokenAlerts.length})</h2>
+      <div class="space-y-1.5">
+        ${brokenAlerts.slice(0, 10).map(b => `
+          <div onclick="openStockModal('${b.srcKey}','${escJsAttr(b.ticker)}','omni3');activeOmniSubTab='peers';renderStockModal()" class="bg-slate-900/80 rounded-xl p-2.5 flex items-start justify-between gap-2 cursor-pointer border ${b.thesisBreak.score >= 70 ? 'border-rose-500/40' : 'border-orange-500/35'}">
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full ${b.thesisBreak.pillCls}">${b.thesisBreak.badge} ${b.thesisBreak.score}/100</span>
+                <b class="text-xs text-white truncate">${b.listIcon} ${escHtml(b.name)}</b>
+              </div>
+              <div class="text-[10.5px] text-slate-300 truncate">${escHtml(b.thesisBreak.verdictSummary)}</div>
+            </div>
+            <span class="shrink-0 text-[10px] text-rose-300 font-bold">Voir →</span>
+          </div>
+        `).join("")}
+      </div>
+    </section>` : ""}
     ${driftAlerts.length ? `
     <section class="glass-card p-4 space-y-2 border border-violet-500/30">
       <h2 class="text-sm font-bold text-violet-300">⚠️ Dérives Omni 3.0 &amp; Thèses (${driftAlerts.length})</h2>
@@ -4553,7 +5161,7 @@ function renderAlertes(el, pm, wl1m, wl2m) {
           <div onclick="openStockModal('portfolio','${r.ticker}')" class="bg-slate-900/70 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer">
             <div class="flex items-center gap-2.5 min-w-0">${renderLogoBadge(r.ticker, r.name, "w-8 h-8")}<div class="min-w-0">
               <div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}">${r.status}</span><span class="text-xs font-bold text-white truncate">${r.name}</span></div>
-              <div class="text-[11px] text-slate-400 truncate mt-0.5">${r.notes}</div>
+              <div class="text-[11px] text-slate-300 truncate mt-0.5">${escHtml((state.autoPortStatus && !r.lockStatus && r.autoReason) ? r.autoReason : (r.notes || ""))}</div>
             </div></div>
             <div class="text-right shrink-0 text-xs"><div class="font-bold text-white">${fmtEur(r.valEur)}</div><div class="text-[10px] text-sky-300">Qual. ${r.scoreQual} • <span class="text-emerald-300">Pot. ${r.scorePot}</span></div></div>
           </div>
@@ -8153,6 +8761,12 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
 
   const confidence = computeOmniConfidence100(item, analytics, coveragePct, qualDoc, earningsCashDivergence);
   const decision = computeOmniDecision(item, fundamentalScore, provisional, pillarsOut, scenarios, timing, confidence, downsidePct, supLbl, wf, nf, redFlags, qualDoc);
+  const thesisBreak = computeThesisInvalidation(item, analytics, q, reg, wf, nf, {
+    fcfHealth,
+    sectorModel,
+    timingScore: timing.score,
+    earningsCashDivergence
+  });
 
   return {
     version: OMNI3_CONFIG.version,
@@ -8162,6 +8776,8 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     confidence,
     timing,
     decision,
+    hardVetos: decision.hardVetos || [],
+    thesisBreak,
     pillars: pillarsOut,
     scenarios,
     revDcf,
@@ -8252,6 +8868,7 @@ function computeOmniDecision(item, fundScore, provisional, pillars, scenarios, t
     expectedIrr,
     downsidePct,
     supLbl,
+    hardVetos,
     invalidationList
   };
 }
@@ -8476,7 +9093,7 @@ function saveOmniSnapshotNow(ticker, omni3, fitPct, price) {
   saveLocalState();
 }
 
-function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, omniLegacy = null) {
+function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, omniLegacy = null, portRow = null) {
   const isLegacy = state.scoringModel === "v417";
   if (isLegacy && omniLegacy) {
     const legVerdict = source === "portfolio" ? omniLegacy.verdictPort : omniLegacy.verdictWl;
@@ -8540,8 +9157,8 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
         </button>
       </div>
 
-      <!-- 3 INDICATEURS OMNIANALYST 3.0 STRICTEMENT SÉPARÉS -->
-      <div class="grid grid-cols-3 gap-2 text-center">
+      <!-- 4 INDICATEURS OMNIANALYST 3.0 STRICTEMENT SÉPARÉS -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
         <div class="bg-slate-950/85 rounded-xl p-2.5 border ${o3.decision.gradeCls}">
           <div class="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">Fondamental</div>
           <div class="text-xl font-extrabold text-white mt-0.5">${o3.fundamentalScore}<span class="text-xs text-slate-400">/100</span></div>
@@ -8557,6 +9174,12 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
           <div class="text-xl font-extrabold ${o3.timing.score >= 7 ? 'text-emerald-300' : o3.timing.score >= 5 ? 'text-sky-300' : 'text-amber-300'} mt-0.5">${o3.timing.score.toFixed(1).replace(".", ",")}<span class="text-xs text-slate-400">/10</span></div>
           <div class="text-[10px] text-slate-300 font-semibold mt-0.5">${o3.timing.label}</div>
         </div>
+        ${o3.thesisBreak ? `
+        <button type="button" onclick="activeOmniSubTab='peers';renderStockModal()" class="bg-slate-950/85 rounded-xl p-2.5 border ${o3.thesisBreak.boxCls} hover:brightness-110 transition text-center" title="Cliquez pour voir le détail des 4 axes et cocher les conditions">
+          <div class="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">💔 Invalidation</div>
+          <div class="text-xl font-extrabold ${o3.thesisBreak.score >= 70 ? 'text-rose-300' : o3.thesisBreak.score >= 50 ? 'text-orange-300' : o3.thesisBreak.score >= 25 ? 'text-amber-300' : 'text-emerald-300'} mt-0.5">${o3.thesisBreak.score}<span class="text-xs text-slate-400">/100</span></div>
+          <div class="text-[10px] font-bold mt-0.5">${o3.thesisBreak.badge}</div>
+        </button>` : ""}
       </div>
 
       <!-- CARTE DÉCISION OPÉRATIONNELLE -->
@@ -8571,6 +9194,37 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
           <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Zone idéale</div><div class="font-extrabold text-emerald-300">${o3.decision.idealEntry ? fmtNum(o3.decision.idealEntry) + " " + item.currency : "—"}</div></div>
           <div class="bg-slate-950/45 rounded-lg p-1.5"><div class="text-slate-300/80">Downside (${o3.supLbl})</div><div class="font-extrabold text-rose-300">-${o3.downsidePct.toFixed(1).replace(".", ",")}%</div></div>
         </div>
+        ${(source === "portfolio" && portRow) ? (() => {
+          const isTrim = portRow.status === "💰 PRISE DE BÉNÉFICE" || portRow.status === "🟠 ALLÉGER";
+          const isExit = portRow.status === "🔴 VENDRE" || portRow.status === "🔄 ARBITRER";
+          const sellPct = portRow.suggestedSellPct || (isExit ? 100 : 25);
+          return `
+            <div class="mt-1 pt-2 border-t border-white/15 bg-slate-950/55 rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[9.5px] uppercase tracking-wider font-bold text-slate-400">Action Portefeuille</span>
+                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${statusPillClass(portRow.status)}">${portRow.status}${portRow.lockStatus ? ' 🔒' : ''}</span>
+                    <span class="text-[10px] text-slate-300 font-semibold">Poids ${fmtPct(portRow.weight, false)} • PV ${fmtPct(portRow.pnlPct)}</span>
+                  </div>
+                  <div class="text-[10.5px] text-slate-200 leading-snug">${escHtml(portRow.lockStatus ? ("Statut manuel verrouillé" + (portRow.notes ? " • " + portRow.notes : "")) : (portRow.autoReason || ""))}</div>
+                </div>
+                ${(isTrim || isExit) ? `<button type="button" onclick="openSwitchModal('${escJsAttr(ticker)}', null, null, ${sellPct})" class="shrink-0 px-2.5 py-1.5 rounded-lg ${isTrim ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'bg-rose-500/25 text-rose-200 border border-rose-400/40'} text-[10px] font-extrabold">${isTrim ? `✂️ Simuler -${sellPct}%` : '🔀 Arbitrer'}</button>` : ""}
+              </div>
+              ${portRow.sellAudit && (portRow.sellAudit.activeCount > 0 || portRow.newsGuardAlert) ? `
+                <div class="pt-1.5 border-t border-white/10 space-y-1">
+                  <div class="flex items-center justify-between text-[9.5px] text-slate-400">
+                    <span class="font-bold">Quorum Vente Multi-Signaux (≥ 3/6 requis pour VENDRE auto)</span>
+                    <span class="font-extrabold ${portRow.sellAudit.activeCount >= 3 ? 'text-rose-300' : portRow.sellAudit.activeCount >= 2 ? 'text-orange-300' : 'text-amber-300'}">${portRow.sellAudit.activeCount}/6 actifs</span>
+                  </div>
+                  <div class="flex flex-wrap gap-1">
+                    ${portRow.sellAudit.signals.map(sg => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sg.active ? 'bg-rose-500/20 text-rose-200 border-rose-500/45' : 'bg-slate-900/80 text-slate-500 border-slate-800'}" title="${escHtml(sg.detail)}">${sg.active ? '●' : '○'} ${sg.short}</span>`).join("")}
+                  </div>
+                </div>
+              ` : ""}
+            </div>
+          `;
+        })() : ""}
       </div>
 
       ${o3.fcfHealth && o3.fcfHealth.isDistorted ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200">ℹ️ <b>Relais BNPA actif :</b> ${o3.fcfHealth.reason}. Les scénarios 2030, le Reverse DCF et la croissance utilisent le BNPA pour éviter un faux décrochage.</div>` : ""}
@@ -8838,18 +9492,73 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
           </div>
         </div>
 
-        <!-- RISQUES & INVALIDATION -->
+        <!-- INDICE D'INVALIDATION DE THÈSE (4 AXES + CHECKLIST + DÉCLARATION MANUELLE) -->
+        ${o3.thesisBreak ? (() => {
+          const tbP = o3.thesisBreak;
+          const allConds = getAllInvalidationConditions(item, o3);
+          const safeTkP = escJsAttr(ticker);
+          return `
+        <div class="glass-card p-3.5 space-y-2.5 border ${tbP.boxCls}">
+          <div class="flex items-start justify-between gap-2 flex-wrap">
+            <div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-extrabold text-white">💔 Risque d'Invalidation de Thèse</span>
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${tbP.pillCls}">${tbP.badge} • ${tbP.score}/100</span>
+              </div>
+              <div class="text-[10.5px] text-slate-300 mt-0.5">${escHtml(tbP.verdictSummary)}</div>
+            </div>
+            <span class="text-[9.5px] text-slate-400">0 = Intacte • 70+ = Invalidée</span>
+          </div>
+
+          <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+            <div class="h-full rounded-full ${tbP.score >= 70 ? 'bg-rose-500' : tbP.score >= 50 ? 'bg-orange-400' : tbP.score >= 25 ? 'bg-amber-400' : 'bg-emerald-400'}" style="width:${Math.max(2, tbP.score)}%"></div>
+          </div>
+
+          ${tbP.isQuantitativeDipOnly ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">ℹ️ <b>Dip quantitatif / technique uniquement :</b> le moteur business et le flux news récent restent sains (un dip seul ne dépasse jamais 20/100).</div>` : ""}
+
+          <div class="space-y-1.5">
+            ${tbP.axes.map(ax => `
+              <div class="space-y-0.5">
+                <div class="flex justify-between text-[10.5px]"><span class="font-semibold text-slate-200">${ax.name}</span><span class="font-extrabold text-white">${ax.pts} / ${ax.max}</span></div>
+                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="${ax.color} h-full rounded-full" style="width:${Math.round((ax.pts / ax.max) * 100)}%"></div></div>
+                <div class="text-[9.5px] text-slate-400">${escHtml(ax.detail)}</div>
+              </div>
+            `).join("")}
+            ${tbP.synergyBonus > 0 ? `<div class="text-[10px] px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 font-semibold">⚠️ Convergence 3 axes (+${tbP.synergyBonus} pts) : Moteur business cassé + Choc news + Momentum brisé simultanément.</div>` : ""}
+          </div>
+
+          <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold text-slate-300">🚪 Conditions d'invalidation (cochez si réalisée — 1 = Fragilisée, 2+ = Invalidée)</span>
+              <span class="text-[10px] font-bold text-rose-300">${tbP.triggeredCount} cochée(s)</span>
+            </div>
+            ${allConds.length ? allConds.map(cond => {
+              const checked = tbP.triggeredConditions.includes(cond);
+              return `<label class="flex items-start gap-2 text-[10.5px] rounded-lg px-2 py-1.5 cursor-pointer border ${checked ? 'bg-rose-500/20 border-rose-500/45 text-rose-100' : 'bg-slate-900/65 border-slate-800 text-slate-200'}">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleThesisCondition('${safeTkP}','${encodeURIComponent(cond)}')" class="mt-0.5 accent-rose-500 shrink-0" />
+                <span class="${checked ? 'line-through decoration-rose-300/70' : ''}">${escHtml(cond)}</span>
+              </label>`;
+            }).join("") : `<div class="text-[10px] text-slate-400">Aucune condition renseignée (ajoutez-en dans Modifier → Condition d'invalidation ou via l'onglet Thèse).</div>`}
+          </div>
+
+          <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+            <label class="flex items-center justify-between gap-2 text-[10.5px] rounded-xl px-2.5 py-2 cursor-pointer border ${tbP.manualBroken ? 'bg-rose-500/25 border-rose-500/60 text-rose-100 font-bold' : 'bg-slate-900/70 border-slate-800 text-slate-300'}">
+              <span>🔴 Déclarer la thèse invalidée manuellement (force 85+/100 &amp; VENDRE en Portef.)</span>
+              <input type="checkbox" ${tbP.manualBroken ? 'checked' : ''} onchange="toggleManualThesisBreak('${safeTkP}', this.checked)" class="accent-rose-500 shrink-0" />
+            </label>
+            <input id="edManualBreakReason" value="${escHtml(tbP.manualReason || '')}" onchange="saveManualThesisBreakReason('${safeTkP}', this.value)" placeholder="Motif rupture (ex. Perte client clé BESS, changement de moat...)" class="w-full p-2 text-[10.5px]" />
+          </div>
+        </div>`;
+        })() : ""}
+
+        <!-- RISQUES QUALITATIFS -->
         <div class="glass-card p-3.5 space-y-2">
-          <div class="font-bold text-rose-300">⚠️ Matrice des Risques &amp; Conditions d'invalidation</div>
+          <div class="font-bold text-rose-300">⚠️ Matrice des Risques Qualitatifs</div>
           ${(o3.qualDoc && Array.isArray(o3.qualDoc.risks_matrix) && o3.qualDoc.risks_matrix.length) ? `
             <div class="space-y-1">
-              ${o3.qualDoc.risks_matrix.map(rm => `<div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"><span class="text-slate-200">${rm.label}</span><span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200">P: ${rm.prob || "?"} • I: ${rm.impact || "?"}</span></div>`).join("")}
+              ${o3.qualDoc.risks_matrix.map(rm => `<div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"><span class="text-slate-200">${escHtml(rm.label)}</span><span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200">P: ${escHtml(rm.prob || "?")} • I: ${escHtml(rm.impact || "?")}</span></div>`).join("")}
             </div>
           ` : `<div class="text-[10.5px] text-slate-400">Risques qualitatifs détaillés non encore importés (onglet Import Omni JSON).</div>`}
-          <div class="pt-1 border-t border-slate-800 space-y-1">
-            <div class="text-[10px] font-bold text-slate-300">🚪 Conditions d'invalidation de la thèse :</div>
-            ${o3.decision.invalidationList.map(inv => `<div class="text-[10.5px] text-rose-200">• ${inv}</div>`).join("")}
-          </div>
         </div>
 
         <!-- HISTORIQUE FIGÉ DES ANALYSES -->
@@ -11277,17 +11986,42 @@ function getStockNewsFlow(item, analytics) {
   }
 
   const nowMs = Date.now();
+  const STRUCTURAL_BAD_RE = new RegExp("(profit warning|avertissement sur r[ée]sultats|cuts? guidance|slashes? guidance|lowers? guidance|abaisse ses objectifs|abaisse sa guidance|lost major customer|perte d[\\x27’ ]un client cl[ée]|client cl[ée]|fda rejects?|complete response letter|clinical failure|[ée]chec clinique|halted trial|fraud|fraude|sec probe|enqu[êe]te sec|bankruptcy|faillite|export ban|interdiction d[\\x27’ ]export|antitrust lawsuit|poursuite antitrust|lourde amende|major fine|downgraded to sell|d[ée]grad[ée] [àa] vendre|ceo resigns|d[ée]mission du pdg|dilutive offering|augmentation de capital|guerre des prix|pricing pressure|margin squeeze)", "i");
   let wSum = 0, wTot = 0, pos = 0, neg = 0, rec = 0, earnings = 0, comm = 0, highlights = 0, catalysts = 0, bad = 0, macro = 0;
+  let recentCount45 = 0, recentWSum45 = 0, recentWTot45 = 0, recentBadCount45 = 0, newestBadAgeDays = null;
+  let structuralCritical60 = 0, structuralWarn120 = 0;
+  const recentBadSourcesSet = new Set();
+  const structuralEvents = [];
   const sourcesSet = new Set();
   combined.forEach(it => {
     const sc = Number(it.score || 0);
     const catW = NEWS_CAT_WEIGHTS_JS[it.category] || 0.8;
     const ms = it.date ? Date.parse(it.date) : nowMs;
     const ageDays = isNaN(ms) ? 15 : Math.max(0, (nowMs - ms) / 86400000);
+    it.age_days = Math.round(ageDays);
     const freshW = ageDays <= 10 ? 1.0 : ageDays <= 30 ? 0.75 : ageDays <= 60 ? 0.50 : ageDays <= 120 ? 0.25 : 0.15;
     const w = catW * freshW;
     wSum += sc * w;
     wTot += w;
+    if (ageDays <= 45) {
+      recentCount45++;
+      recentWSum45 += sc * catW;
+      recentWTot45 += catW;
+      if (sc <= -2.5) {
+        recentBadCount45++;
+        if (it.source) recentBadSourcesSet.add(String(it.source).toLowerCase());
+      }
+    }
+    if (sc <= -2.5 && (newestBadAgeDays === null || ageDays < newestBadAgeDays)) {
+      newestBadAgeDays = Math.round(ageDays);
+    }
+    const isStructBad = sc <= -3.5 && ageDays <= 120 && STRUCTURAL_BAD_RE.test(`${it.title || ""} ${it.summary || ""}`);
+    it.is_structural_bad = isStructBad;
+    if (isStructBad) {
+      if (ageDays <= 60 && sc <= -4.5) structuralCritical60++;
+      else structuralWarn120++;
+      if (structuralEvents.length < 4) structuralEvents.push(String(it.title || ""));
+    }
     if (sc > 0) pos++;
     else if (sc < 0) neg++;
     if (it.is_highlight) highlights++;
@@ -11301,11 +12035,22 @@ function getStockNewsFlow(item, analytics) {
   });
 
   const avgScore = wTot > 0 ? +(wSum / wTot).toFixed(2) : 0;
+  const recentAvg45 = recentWTot45 > 0 ? +(recentWSum45 / recentWTot45).toFixed(2) : null;
   const score10 = +Math.max(0, Math.min(10, 5.0 + avgScore / 2.0)).toFixed(1);
   return {
     items: combined,
     avgScore,
     score10,
+    stats: {
+      recentCount45,
+      recentAvg45,
+      recentBadCount45,
+      recentBadSources45: recentBadSourcesSet.size,
+      newestBadAgeDays,
+      structuralCritical60,
+      structuralWarn120,
+      structuralEvents
+    },
     counts: { pos, neg, rec, earnings, comm, highlights, catalysts, bad, macro, total: combined.length },
     sources: Array.from(sourcesSet).slice(0, 6),
     aiMode: !!(mdNews && mdNews.ai_mode),
@@ -13640,6 +14385,7 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
             </div>
           </div>
 
+          ${scU && scU.thesisBreak ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl border ${scU.thesisBreak.boxCls} flex items-center justify-between gap-2 flex-wrap"><span><b>💔 Risque d'invalidation (${scU.thesisBreak.score}/100 • ${scU.thesisBreak.badge}) :</b> ${escHtml(scU.thesisBreak.verdictSummary)}</span><button type="button" onclick="activeThesisSubTab='risks';renderStockModal()" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-200 border border-slate-700">Gérer conditions</button></div>` : ""}
           ${diagCross ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 flex items-center justify-between gap-2 flex-wrap"><span><b>Lecture croisée Omni (${o3Score}/100) × Thèse (${scored.thesisScore}/100) :</b> ${diagCross}</span><button type="button" onclick="transferThesisToOmni3('${ticker}')" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35">↗️ Transférer vers Omni 3.0</button></div>` : ""}
 
           <div class="bg-slate-900/70 rounded-xl p-2.5 space-y-1">
@@ -13793,9 +14539,31 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
   } else if (activeThesisSubTab === "risks") {
     body = `
       <div class="space-y-2.5 text-xs">
-        <div class="glass-card p-3.5 border-rose-500/30 space-y-1.5">
-          <div class="font-bold text-rose-300">🚫 Conditions mesurables d'invalidation</div>
-          <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-200">${(draft.invalidation_conditions||[]).map(x => `<li>${escThesis(x)}</li>`).join("") || "<li class='text-slate-500'>Aucune condition définie</li>"}</ul>
+        <div class="glass-card p-3.5 border-rose-500/30 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-bold text-rose-300">🚫 Conditions mesurables d'invalidation</div>
+            ${scU && scU.thesisBreak ? `<span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full ${scU.thesisBreak.pillCls}">${scU.thesisBreak.badge} ${scU.thesisBreak.score}/100</span>` : ""}
+          </div>
+          ${(() => {
+            const invStT = getThesisInvalidationState(ticker);
+            const listT = (draft.invalidation_conditions || []).filter(Boolean);
+            const safeTkT = escJsAttr(ticker);
+            return `
+              <div class="space-y-1.5">
+                ${listT.length ? listT.map(x => {
+                  const chk = invStT.triggeredConditions.includes(x);
+                  return `<label class="flex items-start gap-2 text-[11px] rounded-lg px-2 py-1.5 cursor-pointer border ${chk ? 'bg-rose-500/20 border-rose-500/45 text-rose-100' : 'bg-slate-900/65 border-slate-800 text-slate-200'}">
+                    <input type="checkbox" ${chk ? 'checked' : ''} onchange="toggleThesisCondition('${safeTkT}','${encodeURIComponent(x)}')" class="mt-0.5 accent-rose-500 shrink-0" />
+                    <span class="${chk ? 'line-through decoration-rose-300/70' : ''}">${escThesis(x)}</span>
+                  </label>`;
+                }).join("") : "<div class='text-[11px] text-slate-500'>Aucune condition définie</div>"}
+                <label class="flex items-center justify-between gap-2 text-[10.5px] rounded-xl px-2.5 py-2 cursor-pointer border mt-1 ${invStT.manualBroken ? 'bg-rose-500/25 border-rose-500/60 text-rose-100 font-bold' : 'bg-slate-900/70 border-slate-800 text-slate-300'}">
+                  <span>🔴 Déclarer la thèse invalidée manuellement</span>
+                  <input type="checkbox" ${invStT.manualBroken ? 'checked' : ''} onchange="toggleManualThesisBreak('${safeTkT}', this.checked)" class="accent-rose-500 shrink-0" />
+                </label>
+              </div>
+            `;
+          })()}
         </div>
         <div class="glass-card p-3.5 border-amber-500/30 space-y-1.5">
           <div class="font-bold text-amber-300">⚠️ Principaux risques & menaces</div>
@@ -14079,8 +14847,9 @@ function renderStockModal() {
     const pmO = computePortfolioMetrics();
     const balO = computeBalanceScore(item, pmO);
     const simFitO = simulatePostAddFit(item, pmO);
+    const portRowO = source === "portfolio" ? (pmO.rows.find(x => x.ticker === ticker) || null) : null;
     bodyHtml = (scO && scO.omni3)
-      ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO, scO.omni)
+      ? renderOmni3TabBody(source, ticker, item, analytics, scO.omni3, balO, simFitO, scO.omni, portRowO)
       : `<div class="glass-card p-5 text-center text-xs text-slate-400">Scorecard OmniAnalyst 3.0 indisponible sans cours actif.</div>`;
   } else if (activeModalTab === "thesis") {
     bodyHtml = renderThesisTab(source, ticker, item, analytics);
@@ -15993,6 +16762,14 @@ function renderStockModal() {
             <input id="edLockStatus" type="checkbox" ${item.lockStatus ? 'checked' : ''} class="accent-emerald-400" />
             <span>🔒 Verrouiller ce statut manuel (ignorer le statut automatique sur cette ligne)</span>
           </label>
+          ${(() => {
+            const pmE = computePortfolioMetrics();
+            const rE = pmE.rows.find(x => x.ticker === item.ticker);
+            return rE ? `<div class="space-y-1">
+              <div class="text-[10px] text-slate-400 px-2.5 py-1.5 rounded-lg bg-slate-900/50 border border-slate-800/80">🤖 Auto actuel : <span class="font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(rE.autoStatus)}">${rE.autoStatus}</span> — ${escHtml(rE.autoReason || "")}</div>
+              ${rE.thesisBreak ? `<div class="text-[10px] px-2.5 py-1.5 rounded-lg border ${rE.thesisBreak.boxCls} flex items-center justify-between gap-2"><span>💔 Invalidation : <b>${rE.thesisBreak.score}/100 (${rE.thesisBreak.badge})</b>${rE.sellAudit ? ` • Quorum ${rE.sellAudit.activeCount}/6` : ""}</span><button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='peers';renderStockModal()" class="underline text-sky-300 font-semibold">Ouvrir checklist</button></div>` : ""}
+            </div>` : "";
+          })()}
         ` : `
           <div class="grid grid-cols-2 gap-2.5">
             <div><label class="text-slate-400">Seuil Achat</label><input id="edBuy" type="number" step="0.01" value="${item.buy}" class="w-full p-2 mt-1" /></div>
@@ -16140,7 +16917,10 @@ function renderStockModal() {
               <button type="button" onclick="activeModalTab='omni3';renderStockModal()" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border transition ${o3M.decision.gradeCls}">🎯 Fond. ${o3M.fundamentalScore}/100${o3M.provisional ? " ~" : ""}</button>
               <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-slate-800/90 text-slate-200 border-slate-700">🛡️ Conf. ${o3M.confidence.score}%</button>
               <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='timing';renderStockModal()" class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${o3M.timing.score >= 7 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35' : o3M.timing.score >= 5 ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'}">⏱️ Tim. ${o3M.timing.score.toFixed(1).replace(".", ",")}/10</button>
-              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls}">${o3M.decision.verdict}</span>
+              ${source === "portfolio" ? (() => {
+                const prH = pmM.rows.find(x => x.ticker === item.ticker);
+                return prH ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${statusPillClass(prH.status)}" title="${escHtml(prH.autoReason || '')}">${prH.status}${prH.lockStatus ? ' 🔒' : ''}</span><span class="text-[9.5px] font-semibold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls} opacity-85" title="Verdict titre OmniAnalyst 3.0">Titre : ${o3M.decision.verdict}</span>` : `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls}">${o3M.decision.verdict}</span>`;
+              })() : `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls}">${o3M.decision.verdict}</span>`}
               ${(() => {
                 const thHist = loadThesisHistory(item.ticker);
                 const latestTh = thHist.length ? thHist[0] : null;
@@ -16155,6 +16935,7 @@ function renderStockModal() {
               ${scorePill("Qual.", scM.qualScore, getScoreDelta(item.ticker, "qual"))}
               ${scorePill("Valo", scM.potScore, getScoreDelta(item.ticker, "pot"))}
             `}
+            ${o3M && o3M.thesisBreak ? `<button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='peers';renderStockModal()" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${o3M.thesisBreak.pillCls}" title="${escHtml(o3M.thesisBreak.verdictSummary)}">💔 Inv. ${o3M.thesisBreak.score}</button>` : ""}
             ${wfM && wfM.stage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded border ${wfM.stageCls}">${wfM.stageLabel}${wfM.mm200Now ? " • MM200 " + fmtNum(wfM.mm200Now) : ""}</span>` : ""}
             ${wfM && wfM.isFomo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/45">⚠️ Anti-FOMO : ${wfM.fomoReasons.join(", ")}</span>` : ""}
           </div>`;
@@ -17971,14 +18752,15 @@ document.addEventListener("fullscreenchange", () => {
 // ============================================================================
 // SIMULATEUR D'ARBITRAGE "SWITCH 1-VS-1" (AVEC FISCALITÉ PEA/CTO & SIMULATION NOTE)
 // ============================================================================
-function openSwitchModal(sellTicker = null, buySource = null, buyTicker = null) {
+function openSwitchModal(sellTicker = null, buySource = null, buyTicker = null, defaultPct = null) {
   const pm = computePortfolioMetrics();
-  const sortedSell = [...pm.rows].sort((a, b) => {
-    const pA = (a.status === "🔴 VENDRE" ? 0 : a.status === "🔄 ARBITRER" ? 1 : a.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3);
-    const pB = (b.status === "🔴 VENDRE" ? 0 : b.status === "🔄 ARBITRER" ? 1 : b.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3);
-    return pA - pB || (a.scoreQual ?? 50) - (b.scoreQual ?? 50);
-  });
+  const _sellRank = st => (st === "🔴 VENDRE" ? 0 : st === "🔄 ARBITRER" ? 1 : (st === "🟠 ALLÉGER" || st === "💰 PRISE DE BÉNÉFICE") ? 2 : st === "⚪ CONSERVER" ? 3 : 4);
+  const sortedSell = [...pm.rows].sort((a, b) => (_sellRank(a.status) - _sellRank(b.status)) || (a.conviction ?? 50) - (b.conviction ?? 50));
   const defSell = sellTicker || (sortedSell[0] ? sortedSell[0].ticker : "");
+  const defRow = pm.rows.find(r => r.ticker === defSell);
+  const defPct = (defaultPct && isFinite(defaultPct))
+    ? Math.max(25, Math.min(100, Math.round(defaultPct)))
+    : (defRow && defRow.suggestedSellPct ? defRow.suggestedSellPct : 100);
 
   const wl1m = computeWlMetrics(state.wl1, pm).filter(w => w.price > 0).sort((a, b) => b.pert - a.pert);
   let defBuySrc = buySource, defBuyTk = buyTicker;
@@ -17988,7 +18770,7 @@ function openSwitchModal(sellTicker = null, buySource = null, buyTicker = null) 
   }
   activeSwitch = {
     sellTicker: defSell,
-    sellPct: 100,
+    sellPct: defPct,
     buySource: defBuySrc || "wl1",
     buyTicker: defBuyTk || ""
   };
@@ -18006,11 +18788,8 @@ function closeSwitchModal() {
 function pickBestSwitchSuggestion() {
   const pm = computePortfolioMetrics();
   if (!pm.rows.length) return;
-  const sellCands = [...pm.rows].sort((a, b) => {
-    const pA = a.status === "🔴 VENDRE" ? 0 : a.status === "🔄 ARBITRER" ? 1 : a.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3;
-    const pB = b.status === "🔴 VENDRE" ? 0 : b.status === "🔄 ARBITRER" ? 1 : b.status === "💰 PRISE DE BÉNÉFICE" ? 2 : 3;
-    return pA - pB || (a.conviction ?? 50) - (b.conviction ?? 50);
-  });
+  const _sellRankB = st => (st === "🔴 VENDRE" ? 0 : st === "🔄 ARBITRER" ? 1 : (st === "🟠 ALLÉGER" || st === "💰 PRISE DE BÉNÉFICE") ? 2 : st === "⚪ CONSERVER" ? 3 : 4);
+  const sellCands = [...pm.rows].sort((a, b) => (_sellRankB(a.status) - _sellRankB(b.status)) || (a.conviction ?? 50) - (b.conviction ?? 50));
   const bestSell = sellCands[0];
   if (!bestSell) return;
   const isSellPea = bestSell.env === "PEA";
@@ -18030,7 +18809,7 @@ function pickBestSwitchSuggestion() {
   if (!ranked.length) return showToast("Aucune cible compatible trouvée", true);
   activeSwitch = {
     sellTicker: bestSell.ticker,
-    sellPct: 100,
+    sellPct: bestSell.suggestedSellPct || 100,
     buySource: ranked[0]._src,
     buyTicker: ranked[0].ticker
   };
