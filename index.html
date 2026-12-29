@@ -1351,6 +1351,15 @@ let state = {
   transactions: [],
   portfolioHistory: [],
   viewDensity: "cards",
+  wlReclass: {
+    topN: 10,
+    ticketEur: 500,
+    envFocus: "ALL",
+    lastRunAt: "",
+    lastLabel: "",
+    scores: {},
+    lastSummary: null
+  },
   apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "", thesisEndpointUrl: "" }
 };
 
@@ -1366,6 +1375,10 @@ let wlVerdictFilter = "ALL";
 let wlMacroFilter = "ALL";
 let wlSearch = "";
 let wlSort = "conviction";
+let wlReclassCfgOpen = false;
+let wlReclassMovesOpen = false;
+let wlBreakdownOpen = {};
+let _wlUndoSnapshot = null;
 let analyseSubTab = "alloc"; // "alloc" | "perf"
 let txFormOpen = false;
 let lastThesisEndpointError = null;
@@ -1526,7 +1539,18 @@ function loadLocalState() {
           taxConfig: { ctoTaxRatePct: 30, carryforwardLossEur: 0, feeTrEur: 1, feeIbkrPct: 0.05, ...(parsed.taxConfig || {}) },
           transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
           portfolioHistory: Array.isArray(parsed.portfolioHistory) ? parsed.portfolioHistory : [],
-          viewDensity: parsed.viewDensity === "compact" ? "compact" : "cards"
+          viewDensity: parsed.viewDensity === "compact" ? "compact" : "cards",
+          wlReclass: {
+            topN: 10,
+            ticketEur: 500,
+            envFocus: "ALL",
+            lastRunAt: "",
+            lastLabel: "",
+            scores: {},
+            lastSummary: null,
+            ...(parsed.wlReclass && typeof parsed.wlReclass === "object" ? parsed.wlReclass : {}),
+            scores: (parsed.wlReclass && parsed.wlReclass.scores && typeof parsed.wlReclass.scores === "object") ? parsed.wlReclass.scores : {}
+          }
         };
       }
     }
@@ -2618,6 +2642,350 @@ function computeWlMetrics(list, pm) {
       weinstein: sc.wf, redFlags: sc.redFlags || [], newsFlow: sc.nf, thesisBreak: sc.thesisBreak, macroEngine, balObj
     };
   });
+}
+
+function ensureWlReclassConfig() {
+  if (!state.wlReclass || typeof state.wlReclass !== "object") {
+    state.wlReclass = { topN: 10, ticketEur: 500, envFocus: "ALL", lastRunAt: "", lastLabel: "", scores: {}, lastSummary: null };
+  }
+  const topN = Math.max(3, Math.min(40, Math.round(Number(state.wlReclass.topN) || 10)));
+  const ticketEur = Math.max(50, Math.min(50000, Math.round(Number(state.wlReclass.ticketEur) || 500)));
+  const envFocus = ["ALL", "PEA", "CTO"].includes(state.wlReclass.envFocus) ? state.wlReclass.envFocus : "ALL";
+  state.wlReclass.topN = topN;
+  state.wlReclass.ticketEur = ticketEur;
+  state.wlReclass.envFocus = envFocus;
+  if (!state.wlReclass.scores || typeof state.wlReclass.scores !== "object") state.wlReclass.scores = {};
+  return state.wlReclass;
+}
+
+function computeWlBuyRelevance(w, pm, cfgIn = null) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const cfg = cfgIn || ensureWlReclassConfig();
+
+  if (!w || !(w.price > 0)) {
+    return {
+      score: 18, base: 18, fitAdj: 0, vigAdj: 0,
+      qual35: 6, val25: 4, tech25: 4, cat15: 4,
+      fitPct: 50, athPen: 0, riskPen: 0, freshBonus: 0,
+      sameSubsector: false, thesisAgeDays: null,
+      notes: ["En attente de cours live"]
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. BASE OPPORTUNITÉ (0 à 100 pts)
+  // -------------------------------------------------------------------------
+  const pillars = (w.omni3 && Array.isArray(w.omni3.pillars)) ? w.omni3.pillars : [];
+  const pById = id => pillars.find(p => p && p.id === id);
+  const pA = pById("A"), pB = pById("B"), pD = pById("D"), pE = pById("E");
+
+  // 1a. Qualité & Thèse (0 à 35 pts)
+  const qParts = [];
+  if (pB && pB.score100 != null) qParts.push({ v: pB.score100, w: 0.45 });
+  if (pD && pD.score100 != null) qParts.push({ v: pD.score100, w: 0.35 });
+  if (pE && pE.score100 != null) qParts.push({ v: pE.score100, w: 0.20 });
+  let qual100 = qParts.length
+    ? qParts.reduce((s, x) => s + x.v * x.w, 0) / qParts.reduce((s, x) => s + x.w, 0)
+    : (w.scoreQual ?? w.conviction ?? 50);
+
+  const thHist = loadThesisHistory(w.ticker);
+  let thesisAgeDays = null;
+  let thesisScoreSnap = null;
+  if (thHist.length) {
+    const latest = thHist[0];
+    if (latest.thesis_score != null && isFinite(Number(latest.thesis_score))) {
+      thesisScoreSnap = Number(latest.thesis_score);
+      qual100 = qual100 * 0.60 + thesisScoreSnap * 0.40;
+    }
+    const ts = Date.parse(latest.created_at || "");
+    if (isFinite(ts)) {
+      thesisAgeDays = Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+    }
+  }
+  const qual35 = +(clamp(qual100, 0, 100) * 0.35).toFixed(1);
+
+  // 1b. Asymétrie de valorisation (0 à 25 pts)
+  const vParts = [];
+  if (pA && pA.score100 != null) vParts.push({ v: pA.score100, w: 0.40 });
+  if (w.omni3Irr != null && isFinite(w.omni3Irr)) {
+    const irr100 = clamp(((w.omni3Irr + 2) / 22) * 100, 0, 100);
+    vParts.push({ v: irr100, w: 0.35 });
+  }
+  const upRef = (w.omni3Upside != null && isFinite(w.omni3Upside)) ? w.omni3Upside : (w.potFv || 0);
+  const up100 = clamp(((upRef + 0.10) / 0.55) * 100, 0, 100);
+  vParts.push({ v: up100, w: 0.25 });
+  const val100 = vParts.length
+    ? vParts.reduce((s, x) => s + x.v * x.w, 0) / vParts.reduce((s, x) => s + x.w, 0)
+    : (w.scorePot ?? 50);
+  const val25 = +(clamp(val100, 0, 100) * 0.25).toFixed(1);
+
+  // 1c. Zone d'entrée & Timing technique (0 à 25 pts)
+  const tParts = [];
+  if (w.omni3Timing10 != null && isFinite(w.omni3Timing10)) {
+    tParts.push({ v: clamp(w.omni3Timing10 * 10, 0, 100), w: 0.45 });
+  }
+  // Position 52s : zone idéale de repli sain entre 15% et 55% du range (évite l'ATH collé)
+  const p52 = isFinite(w.p52) ? w.p52 : 0.5;
+  let p52Score100;
+  if (p52 <= 0.15) p52Score100 = 84 + (p52 / 0.15) * 10; // 84..94 (bas 52s attractif mais prudence)
+  else if (p52 <= 0.45) p52Score100 = 96 - ((p52 - 0.15) / 0.30) * 14; // 96..82 (zone idéale repli sain)
+  else if (p52 <= 0.75) p52Score100 = 82 - ((p52 - 0.45) / 0.30) * 32; // 82..50
+  else p52Score100 = Math.max(12, 50 - ((p52 - 0.75) / 0.25) * 38); // 50..12
+  tParts.push({ v: p52Score100, w: 0.35 });
+  if (w.zScore != null && isFinite(w.zScore)) {
+    const z100 = clamp(62 - w.zScore * 22, 8, 100);
+    tParts.push({ v: z100, w: 0.20 });
+  }
+  const tech100 = tParts.reduce((s, x) => s + x.v * x.w, 0) / tParts.reduce((s, x) => s + x.w, 0);
+  const tech25 = +(clamp(tech100, 0, 100) * 0.25).toFixed(1);
+
+  // 1d. Catalyseurs & Momentum fondamental (0 à 15 pts)
+  let cat100 = 55;
+  if (w.news === "🔥 Catalyseur fort") cat100 += 26;
+  else if (w.news === "✅ Fondamentaux solides") cat100 += 14;
+  else if (w.news === "⏳ En attente de prix") cat100 -= 2;
+  else if (w.news === "⚠️ News à surveiller") cat100 -= 16;
+  else if (w.news === "❌ Thèse dégradée") cat100 -= 34;
+
+  if (w.newsFlow && w.newsFlow.counts && w.newsFlow.counts.total > 0 && isFinite(w.newsFlow.avgScore)) {
+    cat100 += clamp(w.newsFlow.avgScore * 3.5, -18, 18);
+  }
+  if (w.omni3VerdictCode === "STRONG_BUY") cat100 += 12;
+  else if (w.omni3VerdictCode === "BUY_STEP") cat100 += 7;
+  else if (w.omni3VerdictCode === "WAIT") cat100 -= 4;
+  else if (w.omni3VerdictCode === "WATCH") cat100 -= 8;
+  else if (w.omni3VerdictCode === "REJECT") cat100 -= 16;
+  const cat15 = +(clamp(cat100, 0, 100) * 0.15).toFixed(1);
+
+  const base = Math.round(clamp(qual35 + val25 + tech25 + cat15, 0, 100));
+
+  // -------------------------------------------------------------------------
+  // 2. AJUSTEMENT PORTEFEUILLE (-15 à +15 pts, NON ÉLIMINATOIRE)
+  // -------------------------------------------------------------------------
+  const ticketEur = cfg.ticketEur || 500;
+  const fitR = (w.fitRange && w.fitRange.deployEur === ticketEur)
+    ? w.fitRange
+    : computeFitRange(w, pm, { addEur: ticketEur });
+  const fitPct = fitR && fitR.add ? fitR.add.pct : (w.fitPct || 50);
+
+  // Fit 5 piliers (Moteur Macro, Secteur, Cycle, Core-Satellite, Enveloppe & Devise) : 0..100 -> -13..+13
+  let fitRaw = ((fitPct - 50) / 50) * 13;
+
+  // Vérification doublon sous-secteur / pair direct déjà en portefeuille
+  const subNorm = String(w.subsector || "").trim().toLowerCase();
+  const sameSubsector = !!(subNorm && pm && Array.isArray(pm.rows) && pm.rows.some(r =>
+    (r.valEur || 0) > 0 && r.ticker !== w.ticker && String(r.subsector || "").trim().toLowerCase() === subNorm
+  ));
+  if (sameSubsector) fitRaw -= 2;
+  else if (subNorm) fitRaw += 1;
+
+  // Focus enveloppe optionnel (bonus doux non éliminatoire pour orienter le prochain apport)
+  const stockPea = isPeaEligible(w) || w.env === "PEA";
+  if (cfg.envFocus === "PEA") fitRaw += stockPea ? 2 : -1;
+  else if (cfg.envFocus === "CTO") fitRaw += !stockPea ? 2 : -1;
+
+  const fitAdj = Math.round(clamp(fitRaw, -15, 15));
+
+  // -------------------------------------------------------------------------
+  // 3. VIGILANCE & FRAÎCHEUR (-12 à +5 pts, NON ÉLIMINATOIRE)
+  // -------------------------------------------------------------------------
+  let athPen = 0;
+  const nearAth95 = (w.high52 > 0 && w.price >= w.high52 * 0.95) || p52 >= 0.95;
+  const nearAth92 = (w.high52 > 0 && w.price >= w.high52 * 0.92) || p52 >= 0.92;
+  if ((w.weinstein && w.weinstein.isFomo) || nearAth95) athPen = -6;
+  else if (nearAth92) athPen = -3;
+
+  let riskPen = 0;
+  const tbScore = w.thesisBreak ? w.thesisBreak.score : 0;
+  const stage4 = !!(w.weinstein && w.weinstein.stage === 4);
+  const badNews = !!(
+    (w.newsFlow && w.newsFlow.counts && w.newsFlow.counts.total > 0 && w.newsFlow.avgScore <= -3.0) ||
+    w.news === "❌ Thèse dégradée"
+  );
+  if (tbScore >= 70 || (stage4 && badNews)) riskPen = -6;
+  else if (tbScore >= 50 || badNews) riskPen = -4;
+  else if (stage4 || tbScore >= 30) riskPen = -2;
+
+  let freshBonus = 0;
+  if (thHist.length && tbScore < 70) {
+    if (thesisAgeDays !== null && thesisAgeDays <= 60) freshBonus = 5;
+    else freshBonus = 2;
+  }
+
+  const vigAdj = Math.round(clamp(athPen + riskPen + freshBonus, -12, 5));
+  const score = Math.round(clamp(base + fitAdj + vigAdj, 0, 100));
+
+  const notes = [];
+  if (fitAdj >= 5) notes.push(`Diversifie le portefeuille (+${fitAdj})`);
+  else if (fitAdj <= -5) notes.push(`Poche déjà chargée (${fitAdj})`);
+  if (sameSubsector) notes.push("Pair déjà détenu (-2)");
+  if (athPen < 0) notes.push(`Proche ATH / FOMO (${athPen})`);
+  if (riskPen < 0) notes.push(`Vigilance tendance/risque (${riskPen})`);
+  if (freshBonus === 5) notes.push("Thèse IA fraîche ≤60j (+5)");
+  else if (freshBonus === 2) notes.push("Thèse IA documentée (+2)");
+
+  return {
+    score, base, fitAdj, vigAdj,
+    qual35, val25, tech25, cat15,
+    fitPct, athPen, riskPen, freshBonus,
+    sameSubsector, thesisAgeDays,
+    notes
+  };
+}
+
+function reclassifyWatchlists() {
+  const cfg = ensureWlReclassConfig();
+  const pm = computePortfolioMetrics();
+  const prevScores = (cfg.scores && typeof cfg.scores === "object") ? cfg.scores : {};
+
+  // Snapshot pour bouton Annuler
+  _wlUndoSnapshot = {
+    wl1: structuredClone(state.wl1),
+    wl2: structuredClone(state.wl2),
+    wlReclass: structuredClone(cfg),
+    wlSort
+  };
+
+  // Fusion dédupliquée WL1 + WL2 avec mémorisation de la liste d'origine
+  const rawByTicker = new Map();
+  const originMap = {};
+  (state.wl1 || []).forEach(it => {
+    if (it && it.ticker && !rawByTicker.has(it.ticker)) {
+      rawByTicker.set(it.ticker, it);
+      originMap[it.ticker] = "wl1";
+    }
+  });
+  (state.wl2 || []).forEach(it => {
+    if (it && it.ticker && !rawByTicker.has(it.ticker)) {
+      rawByTicker.set(it.ticker, it);
+      originMap[it.ticker] = "wl2";
+    }
+  });
+
+  const combinedRaw = Array.from(rawByTicker.values());
+  const combinedMetrics = computeWlMetrics(combinedRaw, pm);
+
+  const scored = combinedMetrics.map((wm, idx) => {
+    const raw = combinedRaw[idx];
+    const rel = computeWlBuyRelevance(wm, pm, cfg);
+    return {
+      ticker: raw.ticker,
+      raw,
+      wm,
+      rel,
+      pinned: !!raw.pinned,
+      origin: originMap[raw.ticker] || "wl2"
+    };
+  });
+
+  const cmpItems = (a, b) =>
+    (b.rel.score - a.rel.score) ||
+    ((b.wm.conviction ?? 0) - (a.wm.conviction ?? 0)) ||
+    ((b.wm.omni3Irr ?? -99) - (a.wm.omni3Irr ?? -99));
+
+  // Mode A : les lignes épinglées (📌) restent garanties en WL1, les meilleures notes complètent jusqu'à Top N
+  const pinnedItems = scored.filter(x => x.pinned).sort(cmpItems);
+  const unpinnedItems = scored.filter(x => !x.pinned).sort(cmpItems);
+  const openSlots = Math.max(0, cfg.topN - pinnedItems.length);
+
+  const nextWl1Wrap = [...pinnedItems, ...unpinnedItems.slice(0, openSlots)].sort(cmpItems);
+  const nextWl2Wrap = unpinnedItems.slice(openSlots).sort(cmpItems);
+
+  const allRanked = [...nextWl1Wrap, ...nextWl2Wrap];
+  const nextScores = {};
+  const promoted = [];
+  const demoted = [];
+
+  allRanked.forEach((entry, idx) => {
+    const rank = idx + 1;
+    const prevEntry = prevScores[entry.ticker];
+    const prevRank = (prevEntry && prevEntry.rank) ? Number(prevEntry.rank) : null;
+    const rankDelta = prevRank !== null ? (prevRank - rank) : null;
+    const targetList = idx < nextWl1Wrap.length ? "wl1" : "wl2";
+    let moved = null;
+    if (entry.origin === "wl2" && targetList === "wl1") {
+      moved = "UP";
+      promoted.push({ ticker: entry.ticker, name: entry.raw.name, score: entry.rel.score });
+    } else if (entry.origin === "wl1" && targetList === "wl2") {
+      moved = "DOWN";
+      demoted.push({ ticker: entry.ticker, name: entry.raw.name, score: entry.rel.score });
+    }
+    nextScores[entry.ticker] = {
+      ...entry.rel,
+      rank,
+      rankDelta,
+      moved,
+      list: targetList
+    };
+  });
+
+  state.wl1 = nextWl1Wrap.map(x => x.raw);
+  state.wl2 = nextWl2Wrap.map(x => x.raw);
+
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mi = String(now.getMinutes()).padStart(2, "0");
+  state.wlReclass = {
+    ...cfg,
+    lastRunAt: now.toISOString(),
+    lastLabel: `${dd}/${mm} à ${hh}:${mi}`,
+    scores: nextScores,
+    lastSummary: {
+      promoted,
+      demoted,
+      pinnedCount: pinnedItems.length,
+      totalCount: allRanked.length
+    }
+  };
+  wlSort = "reclass";
+  wlReclassMovesOpen = (promoted.length + demoted.length) > 0;
+  saveLocalState();
+  render();
+  showToast(`⚡ WL reclassées : ${promoted.length} entrée(s) WL1 • ${demoted.length} sortie(s) WL2`);
+}
+
+function undoReclassifyWatchlists() {
+  if (!_wlUndoSnapshot) return;
+  state.wl1 = _wlUndoSnapshot.wl1;
+  state.wl2 = _wlUndoSnapshot.wl2;
+  state.wlReclass = _wlUndoSnapshot.wlReclass;
+  wlSort = _wlUndoSnapshot.wlSort || "conviction";
+  _wlUndoSnapshot = null;
+  wlReclassMovesOpen = false;
+  saveLocalState();
+  render();
+  showToast("↩️ Reclassement annulé");
+}
+
+function toggleWlPin(listKey, ticker) {
+  const arr = state[listKey];
+  if (!Array.isArray(arr)) return;
+  const item = arr.find(x => x && x.ticker === ticker);
+  if (!item) return;
+  item.pinned = !item.pinned;
+  saveLocalState();
+  render();
+  showToast(item.pinned
+    ? `📌 ${item.name} épinglée (protégée en WL1)`
+    : `📍 ${item.name} désépinglée`
+  );
+}
+
+function toggleWlBreakdown(ticker) {
+  wlBreakdownOpen[ticker] = !wlBreakdownOpen[ticker];
+  const pm = computePortfolioMetrics();
+  renderWatchlistListOnly(computeWlMetrics(state.wl1, pm), computeWlMetrics(state.wl2, pm));
+}
+
+function updateWlReclassCfg(patch) {
+  const cfg = ensureWlReclassConfig();
+  if (patch.topN !== undefined) cfg.topN = Math.max(3, Math.min(40, Math.round(Number(patch.topN) || 10)));
+  if (patch.ticketEur !== undefined) cfg.ticketEur = Math.max(50, Math.min(50000, Math.round(Number(patch.ticketEur) || 500)));
+  if (patch.envFocus !== undefined && ["ALL", "PEA", "CTO"].includes(patch.envFocus)) cfg.envFocus = patch.envFocus;
+  saveLocalState();
+  render();
 }
 
 function nperYears(annualRate, monthlyPmt, pv, fv) {
@@ -4601,6 +4969,8 @@ function onWlSearchInput(val) {
 function renderWatchlistListOnly(wl1m, wl2m) {
   const container = document.getElementById("wlListContainer");
   if (!container) return;
+  const cfg = ensureWlReclassConfig();
+  const scoreMap = cfg.scores || {};
   const activeList = wlSubTab === "wl1" ? wl1m : wl2m;
   let filtered = activeList.filter(w => {
     if (wlVerdictFilter !== "ALL" && w.omni3VerdictCode !== wlVerdictFilter) return false;
@@ -4609,7 +4979,13 @@ function renderWatchlistListOnly(wl1m, wl2m) {
     const q = wlSearch.toLowerCase();
     return w.name.toLowerCase().includes(q) || w.ticker.toLowerCase().includes(q) || w.sector.toLowerCase().includes(q);
   });
-  if (wlSort === "conviction" || wlSort === "pertinence") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
+  if (wlSort === "reclass") {
+    filtered.sort((a, b) => {
+      const sa = scoreMap[a.ticker] ? scoreMap[a.ticker].score : (a.conviction ?? 0);
+      const sb = scoreMap[b.ticker] ? scoreMap[b.ticker].score : (b.conviction ?? 0);
+      return (sb - sa) || ((b.conviction ?? 0) - (a.conviction ?? 0));
+    });
+  } else if (wlSort === "conviction" || wlSort === "pertinence") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
   else if (wlSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
   else if (wlSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
   else if (wlSort === "eq") filtered.sort((a, b) => (b.fitPct ?? 0) - (a.fitPct ?? 0));
@@ -4628,19 +5004,20 @@ function renderWatchlistListOnly(wl1m, wl2m) {
   if (state.viewDensity === "compact") {
     container.innerHTML = `<div class="glass-card divide-y divide-slate-800/80 overflow-hidden">` + filtered.map(w => {
       const safeTk = escJsAttr(w.ticker);
+      const rc = scoreMap[w.ticker] || null;
       return `
         <div onclick="openStockModal('${wlSubTab}','${safeTk}')" class="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-800/50 cursor-pointer text-xs">
           <div class="flex items-center gap-2 min-w-0 flex-1">
             ${renderLogoBadge(w.ticker, w.name, "w-7 h-7")}
             <div class="min-w-0">
-              <div class="font-bold text-white truncate leading-tight">${escHtml(w.name)}</div>
-              <div class="text-[9.5px] text-slate-400 truncate">${escHtml(w.env.replace("CTO (Trade Republic)","TR"))} • Fit ${w.fitPct}${w.fitArbPct !== w.fitPct ? "→" + w.fitArbPct : ""}</div>
+              <div class="font-bold text-white truncate leading-tight">${w.pinned ? '<span class="text-amber-300 mr-0.5">📌</span>' : ''}${escHtml(w.name)}</div>
+              <div class="text-[9.5px] text-slate-400 truncate">${escHtml(w.env.replace("CTO (Trade Republic)","TR"))} • Fit ${w.fitPct}${w.fitArbPct !== w.fitPct ? "→" + w.fitArbPct : ""}${rc && rc.moved ? (rc.moved === "UP" ? ' • <span class="text-emerald-300 font-bold">⬆️ WL1</span>' : ' • <span class="text-indigo-300 font-bold">⬇️ WL2</span>') : ''}</div>
             </div>
           </div>
           <span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(w.status)}">${shortVerdictLabel(w.status)}</span>
           <div class="shrink-0 text-right w-14">
-            <div class="font-extrabold text-emerald-300 leading-tight">${w.conviction}${w.omni3Provisional ? '~' : ''}/100</div>
-            <div class="text-[9.5px] text-sky-300">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%/an' : '—'}</div>
+            <div class="font-extrabold text-emerald-300 leading-tight">${rc ? '⚡' + rc.score : (w.conviction + (w.omni3Provisional ? '~' : ''))}/100</div>
+            <div class="text-[9.5px] text-sky-300">${rc ? `Base ${rc.base}` : (w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%/an' : '—')}</div>
           </div>
           <div class="shrink-0 text-right w-[62px]">
             <div class="font-bold text-white leading-tight">${w.price > 0 ? fmtNum(w.price, 0) + ' ' + escHtml(w.currency) : '—'}</div>
@@ -4653,11 +5030,23 @@ function renderWatchlistListOnly(wl1m, wl2m) {
   }
 
   container.innerHTML = filtered.map(w => {
+    const rc = scoreMap[w.ticker] || null;
     const pertCls = w.pert >= 75 ? "bg-emerald-500/25 text-emerald-300 border-emerald-400/40" : w.pert >= 60 ? "bg-teal-500/20 text-teal-300 border-teal-400/30" : w.pert >= 45 ? "bg-amber-500/20 text-amber-300 border-amber-400/30" : "bg-slate-800 text-slate-400 border-slate-700";
+    const rcCls = rc ? (rc.score >= 75 ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/50" : rc.score >= 60 ? "bg-teal-500/20 text-teal-200 border-teal-400/40" : rc.score >= 45 ? "bg-amber-500/20 text-amber-200 border-amber-400/40" : "bg-slate-800 text-slate-300 border-slate-700") : "";
     const dotCol = w.p52 <= 0.3 ? "bg-emerald-400" : w.p52 >= 0.75 ? "bg-amber-400" : "bg-sky-400";
     const safeTk = escJsAttr(w.ticker);
     const alertBadge = getPriorityAlertBadge(w);
     const upRef = w.omni3Upside ?? w.potFv ?? 0;
+    const bdOpen = !!(rc && wlBreakdownOpen[w.ticker]);
+    const rankDeltaHtml = (rc && rc.rankDelta !== null && rc.rankDelta !== 0)
+      ? `<span class="${rc.rankDelta > 0 ? 'text-emerald-300' : 'text-rose-300'} font-extrabold">${rc.rankDelta > 0 ? '▲+' + rc.rankDelta : '▼' + rc.rankDelta}</span>`
+      : "";
+    const movedBadge = (rc && rc.moved === "UP")
+      ? `<span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">⬆️ Entré WL1</span>`
+      : (rc && rc.moved === "DOWN")
+      ? `<span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">⬇️ Sorti WL1</span>`
+      : "";
+
     return `
       <div onclick="openStockModal('${wlSubTab}','${safeTk}')" class="glass-card p-3.5 active:scale-[0.99] transition cursor-pointer space-y-2">
         <div class="flex items-start justify-between gap-2">
@@ -4668,27 +5057,59 @@ function renderWatchlistListOnly(wl1m, wl2m) {
                 <span class="font-bold text-sm text-white truncate">${escHtml(w.name)}</span>
                 <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${escHtml(w.ticker.split(":").pop())}</span>
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-slate-400">${escHtml(w.env.replace("CTO (Trade Republic)","CTO TR"))}</span>
+                ${w.pinned ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/35">📌 Épinglée</span>` : ""}
+                ${movedBadge}
               </div>
               <div class="text-[11px] text-slate-400 truncate mt-0.5">${escHtml(w.sector)}</div>
             </div>
           </div>
-          <div class="text-right shrink-0">
-            <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${o3Mode ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${o3Mode
-              ? `TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-slate-200'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
-              : `${w.rr != null ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}`
+          <div class="text-right shrink-0 space-y-1">
+            ${rc ? `
+              <button type="button" onclick="event.stopPropagation();toggleWlBreakdown('${safeTk}')" class="text-xs font-extrabold px-2 py-1 rounded-xl border ${rcCls} inline-flex items-center gap-1" title="Voir le détail du score de pertinence">
+                <span>⚡ ${rc.score}/100</span>
+                <span class="text-[9.5px] opacity-80">#${rc.rank}</span>
+                ${rankDeltaHtml}
+              </button>
+            ` : `
+              <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${o3Mode ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
+            `}
+            <div class="text-[10px] text-slate-400">${rc
+              ? `Fond. <b class="text-slate-200">${w.conviction}</b> • TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b>`
+              : (o3Mode
+                ? `TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-slate-200'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
+                : `${w.rr != null ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}`)
             }</div>
           </div>
         </div>
+        ${bdOpen ? `
+          <div onclick="event.stopPropagation()" class="bg-slate-900/90 rounded-xl p-2.5 border border-teal-500/35 text-[10.5px] space-y-1.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="font-bold text-teal-300">Décomposition Pertinence d'Achat</span>
+              <span class="font-extrabold text-white">Base ${rc.base} ${rc.fitAdj >= 0 ? '+' : ''}${rc.fitAdj} (Fit) ${rc.vigAdj >= 0 ? '+' : ''}${rc.vigAdj} (Vig.) = <span class="text-emerald-300">${rc.score}/100</span></span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Qual./Thèse</div><div class="font-bold text-white">${String(rc.qual35).replace(".", ",")}/35</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Valo.</div><div class="font-bold text-white">${String(rc.val25).replace(".", ",")}/25</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Timing</div><div class="font-bold text-white">${String(rc.tech25).replace(".", ",")}/25</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Catalys.</div><div class="font-bold text-white">${String(rc.cat15).replace(".", ",")}/15</div></div>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-[10px] text-slate-300 flex-wrap">
+              <span>Portefeuille (${fmtEur(cfg.ticketEur)}) : <b class="${rc.fitAdj >= 0 ? 'text-emerald-300' : 'text-amber-300'}">${rc.fitAdj >= 0 ? '+' : ''}${rc.fitAdj} pts</b> (Fit ${rc.fitPct}/100)</span>
+              <span>Vigilance/Fraîcheur : <b class="${rc.vigAdj >= 0 ? 'text-emerald-300' : 'text-amber-300'}">${rc.vigAdj >= 0 ? '+' : ''}${rc.vigAdj} pts</b></span>
+            </div>
+            ${Array.isArray(rc.notes) && rc.notes.length ? `<div class="text-[9.5px] text-slate-400">↳ ${escHtml(rc.notes.join(" • "))}</div>` : ""}
+          </div>
+        ` : ""}
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(w.status)}">${w.status}</span>
             ${alertBadge}
             <span class="text-[11px] font-medium text-slate-200">${w.price > 0 ? fmtNum(w.price) + " " + escHtml(w.currency) : (w.yahoo ? "En attente MAJ" : "Non coté")}</span>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            ${w.price > 0 ? `<span class="text-[11px] font-bold ${upRef >= 0.2 ? 'text-emerald-400' : upRef < 0 ? 'text-rose-400' : 'text-slate-300'}" title="Potentiel vers cible pondérée Omni 3.0">${fmtPct(upRef)}</span>` : ""}
-            <button onclick="event.stopPropagation();moveWatchlist('${wlSubTab}','${safeTk}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">${wlSubTab === 'wl1' ? '→ WL2' : '⬆️ WL1'}</button>
+          <div class="flex items-center gap-1 shrink-0">
+            ${w.price > 0 ? `<span class="text-[11px] font-bold mr-0.5 ${upRef >= 0.2 ? 'text-emerald-400' : upRef < 0 ? 'text-rose-400' : 'text-slate-300'}" title="Potentiel vers cible pondérée Omni 3.0">${fmtPct(upRef)}</span>` : ""}
+            <button type="button" onclick="event.stopPropagation();toggleWlPin('${wlSubTab}','${safeTk}')" class="px-1.5 py-1 rounded-lg text-[10px] font-bold border transition ${w.pinned ? 'bg-amber-500/25 text-amber-300 border-amber-400/40' : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-slate-200'}" title="${w.pinned ? 'Désépingler de WL1' : 'Épingler en WL1 lors du reclassement'}">${w.pinned ? '📌' : '📍'}</button>
+            <button type="button" onclick="event.stopPropagation();moveWatchlist('${wlSubTab}','${safeTk}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">${wlSubTab === 'wl1' ? '→ WL2' : '⬆️ WL1'}</button>
           </div>
         </div>
         ${w.price > 0 && w.fitRange ? `<div class="pt-0.5">${renderFitGraduationHtml(w.fitRange, { compact: true })}</div>` : ""}
@@ -4699,6 +5120,9 @@ function renderWatchlistListOnly(wl1m, wl2m) {
 }
 
 function renderWatchlists(el, wl1m, wl2m) {
+  const cfg = ensureWlReclassConfig();
+  const sum = cfg.lastSummary;
+  const envTag = cfg.envFocus === "ALL" ? "" : ` • ${cfg.envFocus}`;
   const verdictChips = [
     ["ALL", "Tous"],
     ["STRONG_BUY", "🟢 Prio."],
@@ -4712,13 +5136,103 @@ function renderWatchlists(el, wl1m, wl2m) {
       <button onclick="wlSubTab='wl1';render()" class="py-2 rounded-xl text-xs font-bold transition ${wlSubTab==='wl1' ? 'bg-teal-500 text-slate-950' : 'text-slate-400'}">⭐ Prioritaire (${wl1m.length})</button>
       <button onclick="wlSubTab='wl2';render()" class="py-2 rounded-xl text-xs font-bold transition ${wlSubTab==='wl2' ? 'bg-indigo-500 text-white' : 'text-slate-400'}">📦 Watchlist 2 (${wl2m.length})</button>
     </div>
+
+    <!-- BARRE D'ACTION 1-CLIC MODE A : RECLASSEMENT AUTOMATIQUE WL1 <-> WL2 -->
+    <div class="glass-card p-3 space-y-2 border border-teal-500/30">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" onclick="reclassifyWatchlists()" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-110 text-slate-950 font-extrabold text-xs shadow transition active:scale-95">
+            ⚡ Reclasser WL
+          </button>
+          <button type="button" onclick="wlReclassCfgOpen=!wlReclassCfgOpen;render()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${wlReclassCfgOpen ? 'bg-sky-500/20 text-sky-200 border-sky-400/45' : 'bg-slate-900/80 text-slate-300 border-slate-700'}">
+            ⚙️ Top ${cfg.topN} • ${cfg.ticketEur}€${envTag}
+          </button>
+          ${_wlUndoSnapshot ? `
+            <button type="button" onclick="undoReclassifyWatchlists()" class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-bold transition">
+              ↩️ Annuler
+            </button>
+          ` : ""}
+        </div>
+        <div class="text-[10px] text-slate-400">
+          ${cfg.lastLabel ? `Reclassé le <b class="text-slate-200">${escHtml(cfg.lastLabel)}</b>` : "Mode A • Bascule auto sur clic"}
+        </div>
+      </div>
+
+      ${sum ? `
+        <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80 text-[10.5px] flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-emerald-300 font-bold">⬆️ ${sum.promoted.length} entrée(s) WL1</span>
+            <span class="text-indigo-300 font-bold">⬇️ ${sum.demoted.length} sortie(s) WL2</span>
+            ${sum.pinnedCount > 0 ? `<span class="text-amber-300 font-semibold">📌 ${sum.pinnedCount} épinglée(s)</span>` : ""}
+          </div>
+          ${(sum.promoted.length + sum.demoted.length) > 0 ? `
+            <button type="button" onclick="wlReclassMovesOpen=!wlReclassMovesOpen;render()" class="text-[10px] text-sky-300 font-semibold underline">
+              ${wlReclassMovesOpen ? "Masquer mouvements" : "Voir mouvements"}
+            </button>
+          ` : `<span class="text-[10px] text-slate-500">Aucun changement de liste</span>`}
+        </div>
+      ` : ""}
+
+      ${(sum && wlReclassMovesOpen && (sum.promoted.length + sum.demoted.length) > 0) ? `
+        <div class="bg-slate-900/75 rounded-xl p-2.5 border border-slate-800 space-y-1.5 text-[10.5px]">
+          ${sum.promoted.length ? `
+            <div>
+              <div class="font-bold text-emerald-300 mb-1">⬆️ Promues en WL Prioritaire (${sum.promoted.length})</div>
+              <div class="flex flex-wrap gap-1">
+                ${sum.promoted.map(m => `<span onclick="openStockModal('wl1','${escJsAttr(m.ticker)}')" class="cursor-pointer px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 font-semibold">${escHtml(m.name)} (${m.score})</span>`).join("")}
+              </div>
+            </div>
+          ` : ""}
+          ${sum.demoted.length ? `
+            <div>
+              <div class="font-bold text-indigo-300 mb-1">⬇️ Basculées en Watchlist 2 (${sum.demoted.length})</div>
+              <div class="flex flex-wrap gap-1">
+                ${sum.demoted.map(m => `<span onclick="openStockModal('wl2','${escJsAttr(m.ticker)}')" class="cursor-pointer px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-semibold">${escHtml(m.name)} (${m.score})</span>`).join("")}
+              </div>
+            </div>
+          ` : ""}
+        </div>
+      ` : ""}
+
+      ${wlReclassCfgOpen ? `
+        <div class="bg-slate-900/85 rounded-xl p-3 border border-sky-500/30 space-y-2.5 text-[11px]">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label class="text-slate-400 text-[10px] block mb-1">Taille cible WL1 (Top N)</label>
+              <div class="flex items-center gap-1 flex-wrap">
+                ${[8, 10, 12, 15, 20].map(n => `<button type="button" onclick="updateWlReclassCfg({topN:${n}})" class="px-2 py-1 rounded-lg font-bold text-[10px] ${cfg.topN===n ? 'bg-teal-500 text-slate-950' : 'bg-slate-800 text-slate-300'}">${n}</button>`).join("")}
+                <input type="number" min="3" max="40" value="${cfg.topN}" onchange="updateWlReclassCfg({topN:this.value})" class="w-12 p-1 text-center font-bold text-[10.5px]" />
+              </div>
+            </div>
+            <div>
+              <label class="text-slate-400 text-[10px] block mb-1">Ticket simulé Fit Portefeuille (€)</label>
+              <div class="flex items-center gap-1 flex-wrap">
+                ${[300, 500, 1000].map(v => `<button type="button" onclick="updateWlReclassCfg({ticketEur:${v}})" class="px-2 py-1 rounded-lg font-bold text-[10px] ${cfg.ticketEur===v ? 'bg-teal-500 text-slate-950' : 'bg-slate-800 text-slate-300'}">${v}€</button>`).join("")}
+                <input type="number" min="50" max="50000" step="50" value="${cfg.ticketEur}" onchange="updateWlReclassCfg({ticketEur:this.value})" class="w-16 p-1 text-center font-bold text-[10.5px]" />
+              </div>
+            </div>
+            <div>
+              <label class="text-slate-400 text-[10px] block mb-1">Focus enveloppe (bonus doux +2)</label>
+              <div class="grid grid-cols-3 gap-1">
+                ${[["ALL","Toutes"],["PEA","PEA"],["CTO","CTO"]].map(([k,l]) => `<button type="button" onclick="updateWlReclassCfg({envFocus:'${k}'})" class="py-1 rounded-lg font-bold text-[10px] ${cfg.envFocus===k ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'}">${l}</button>`).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="text-[10px] text-slate-400 pt-1 border-t border-slate-800 leading-snug">
+            Formule 100 % non éliminatoire : <b class="text-slate-200">Base Opportunité (/100)</b> [Qual./Thèse 35 • Valo. 25 • Timing 25 • Catalyseurs 15] + <b class="text-teal-300">Fit Portefeuille (-15 à +15)</b> + <b class="text-amber-300">Vigilance/Fraîcheur (-12 à +5)</b>. Touchez la note <b>⚡</b> d'une valeur pour voir son détail.
+          </div>
+        </div>
+      ` : ""}
+    </div>
+
     <div class="space-y-2">
       <div class="flex gap-2 items-center">
         <div class="relative flex-1">
           <input id="wlSearchInput" value="${escHtml(wlSearch)}" oninput="onWlSearchInput(this.value)" placeholder="🔍 Filtrer dans cette watchlist..." class="w-full px-3 py-2 pr-8 text-sm" />
           <button id="wlSearchClearBtn" type="button" onclick="onWlSearchInput('');document.getElementById('wlSearchInput').value='';document.getElementById('wlSearchInput').focus()" class="${wlSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
         </div>
-        <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[130px]">
+        <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[138px]">
+          <option value="reclass" ${wlSort==='reclass'?'selected':''}>Tri: ⚡ Pertinence</option>
           <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Fond. 3.0</option>
           <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
           <option value="timing" ${wlSort==='timing'?'selected':''}>Tri: Timing</option>
@@ -18863,7 +19377,21 @@ function importBackup(ev) {
     try {
       const parsed = JSON.parse(reader.result);
       if (parsed.portfolio && parsed.wl1) {
-        state = { ...state, ...parsed };
+        state = {
+          ...state,
+          ...parsed,
+          wlReclass: {
+            topN: 10,
+            ticketEur: 500,
+            envFocus: "ALL",
+            lastRunAt: "",
+            lastLabel: "",
+            scores: {},
+            lastSummary: null,
+            ...(parsed.wlReclass && typeof parsed.wlReclass === "object" ? parsed.wlReclass : {}),
+            scores: (parsed.wlReclass && parsed.wlReclass.scores && typeof parsed.wlReclass.scores === "object") ? parsed.wlReclass.scores : {}
+          }
+        };
         saveLocalState();
         closeSettingsModal();
         render();
