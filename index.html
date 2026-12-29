@@ -1439,6 +1439,7 @@ let activeThesisEditPillar = null;
 let activeThesisCompareIds = [null, null];
 let lastThesisTransferDiff = null;
 let activeShowBalanceInfo = false;
+let activeShowAdjDetail = false;
 let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
 let activeRegChartRef = null;
@@ -2084,7 +2085,7 @@ function computePortfolioMetrics(customList = null) {
   Object.entries(byProfile).forEach(([k, v]) => { if (totalVal > 0) estCagr += (v / totalVal) * (PROFILE_CAGR[k] || 0.11); });
   if (estCagr <= 0) estCagr = 0.12;
 
-  return {
+  const pmOut = {
     rows, totalVal, totalCost, totalPnl: totalVal - totalCost,
     totalPnlPct: totalCost > 0 ? (totalVal - totalCost) / totalCost : 0,
     nPos, maxLineW, maxSecName: maxSecEntry[0], maxSecW, moteurW, specW, activeCycles,
@@ -2098,6 +2099,16 @@ function computePortfolioMetrics(customList = null) {
       { name: "6. PEA & Devises Hors-EUR", meas: `PEA ${fmtPct(peaW, false)} • FX ${fmtPct(nonEurW, false)}`, target: "PEA ≥35% & FX 25–65%", score: c6, max: 15, diag: peaW >= 0.35 ? "Optimisation fiscale PEA maîtrisée." : "Renforcez la poche PEA." },
     ]
   };
+  if (typeof computeInvestmentScores === "function") {
+    const _rcCfg = ensureWlReclassConfig();
+    pmOut.rows.forEach(r => {
+      const inv = computeInvestmentScores(r, pmOut, { isPortfolio: true, cfg: _rcCfg });
+      r.inv = inv;
+      r.finalScore = inv.finalScore;
+      r.adjustedScore = inv.adjustedScore;
+    });
+  }
+  return pmOut;
 }
 
 function computeBalanceFromAgg(item, agg) {
@@ -2642,6 +2653,14 @@ function computeWlMetrics(list, pm) {
       deltaPot: getScoreDelta(w.ticker, "pot"),
       weinstein: sc.wf, redFlags: sc.redFlags || [], newsFlow: sc.nf, thesisBreak: sc.thesisBreak, macroEngine, balObj
     };
+  }).map(wm => {
+    if (typeof computeInvestmentScores === "function") {
+      const inv = computeInvestmentScores(wm, pm, { isPortfolio: false, cfg: ensureWlReclassConfig() });
+      wm.inv = inv;
+      wm.finalScore = inv.finalScore;
+      wm.adjustedScore = inv.adjustedScore;
+    }
+    return wm;
   });
 }
 
@@ -2659,179 +2678,234 @@ function ensureWlReclassConfig() {
   return state.wlReclass;
 }
 
-function computeWlBuyRelevance(w, pm, cfgIn = null) {
+function investmentGradeMeta(score) {
+  if (score >= 82) return { label: "Exceptionnelle", cls: "text-emerald-300", badgeCls: "bg-emerald-500/25 text-emerald-200 border-emerald-400/50", boxCls: "border-emerald-400/45 bg-gradient-to-br from-emerald-950/45 via-slate-900/95 to-slate-950" };
+  if (score >= 72) return { label: "Très attractive", cls: "text-teal-300", badgeCls: "bg-teal-500/20 text-teal-200 border-teal-400/45", boxCls: "border-teal-400/40 bg-gradient-to-br from-teal-950/40 via-slate-900/95 to-slate-950" };
+  if (score >= 62) return { label: "Solide", cls: "text-sky-300", badgeCls: "bg-sky-500/20 text-sky-200 border-sky-400/40", boxCls: "border-sky-400/35 bg-gradient-to-br from-sky-950/35 via-slate-900/95 to-slate-950" };
+  if (score >= 50) return { label: "À surveiller", cls: "text-amber-300", badgeCls: "bg-amber-500/20 text-amber-200 border-amber-400/40", boxCls: "border-amber-400/35 bg-gradient-to-br from-amber-950/30 via-slate-900/95 to-slate-950" };
+  return { label: "Faible / Risquée", cls: "text-rose-300", badgeCls: "bg-rose-500/20 text-rose-200 border-rose-400/45", boxCls: "border-rose-500/40 bg-gradient-to-br from-rose-950/35 via-slate-900/95 to-slate-950" };
+}
+
+function computeFitAddPctFast(item, pm, addEur = 500) {
+  if (!pm || !Array.isArray(pm.rows)) return 50;
+  const deployEur = addEur > 0 ? addEur : 500;
+  const eng = item.macroEngine || getMacroEngine(item);
+  const sec = item.sector || "";
+  const itemPea = isPeaEligible(item) || item.env === "PEA";
+  const itemEnv = itemPea ? "PEA" : (item.env || "CTO (IBKR)");
+  const itemUp = item.upside !== undefined && isFinite(item.upside)
+    ? item.upside
+    : (item.price > 0 && (item.fv || item.consensus) > 0 ? ((item.fv || item.consensus) - item.price) / item.price : 0);
+  const addRows = pm.rows.map(r => ({ ...r }));
+  const exAdd = addRows.find(r => r.ticker === item.ticker);
+  if (exAdd) exAdd.valEur = (exAdd.valEur || 0) + deployEur;
+  else addRows.push({
+    ticker: item.ticker, name: item.name, env: itemEnv, sector: sec,
+    macroEngine: eng, cycle: item.cycle, profile: item.profile,
+    currency: item.currency, price: item.price, upside: itemUp, valEur: deployEur
+  });
+  const aggAdd = buildPortfolioAggFast(addRows);
+  const balAdd = computeBalanceFromAgg(item, aggAdd);
+  return Math.max(0, Math.min(100, Math.round((balAdd.total / 50) * 100)));
+}
+
+function computeInvestmentScores(w, pm, opts = {}) {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const cfg = cfgIn || ensureWlReclassConfig();
+  const cfg = opts.cfg || ensureWlReclassConfig();
+  const isPort = opts.isPortfolio !== undefined ? !!opts.isPortfolio : !!(w && w.qty !== undefined && w.pru !== undefined);
+  const ticketEur = cfg.ticketEur || 500;
 
   if (!w || !(w.price > 0)) {
+    const gm0 = investmentGradeMeta(18);
     return {
-      score: 18, base: 18, fitAdj: 0, vigAdj: 0,
-      qual35: 6, val25: 4, tech25: 4, cat15: 4,
-      fitPct: 50, athPen: 0, riskPen: 0, freshBonus: 0,
-      sameSubsector: false, thesisAgeDays: null,
-      notes: ["En attente de cours live"]
+      finalScore: 18, adjustedScore: 18, adjDelta: 0,
+      gradeLabel: "En attente", gradeCls: gm0.cls, badgeCls: gm0.badgeCls, boxCls: gm0.boxCls,
+      qual45: 8, prix35: 6, timing10: 2, health10: 2,
+      qual100: 18, prix100: 18, timing100: 18, health100: 20,
+      omniQual100: null, hasThesis: false, thesisScore: null, thesisAgeDays: null,
+      confidenceScore: 0, provisional: true,
+      isPortfolio: isPort, adjMode: isPort ? "renfort" : "entree",
+      adjLabel: isPort ? `Renfort +${ticketEur} €` : `Entrée +${ticketEur} €`,
+      ticketEur, fitPct: 50, lineWeightPct: 0,
+      weightAdj: 0, fitAdj: 0, discAdj: 0, dupAdj: 0, envAdj: 0, sameSubsector: false,
+      notes: ["En attente de cours live"],
+      score: 18, base: 18, vigAdj: 0
     };
   }
 
-  // -------------------------------------------------------------------------
-  // 1. BASE OPPORTUNITÉ (0 à 100 pts)
-  // -------------------------------------------------------------------------
-  const pillars = (w.omni3 && Array.isArray(w.omni3.pillars)) ? w.omni3.pillars : [];
+  const sc = opts.sc || (w.omni3 ? null : getUnifiedStockScores(w));
+  const o3 = w.omni3 || (sc && sc.omni3) || null;
+  const wf = w.weinstein || (sc && sc.wf) || null;
+  const tb = w.thesisBreak || (o3 && o3.thesisBreak) || (sc && sc.thesisBreak) || null;
+  const pillars = (o3 && Array.isArray(o3.pillars)) ? o3.pillars : [];
   const pById = id => pillars.find(p => p && p.id === id);
-  const pA = pById("A"), pB = pById("B"), pD = pById("D"), pE = pById("E");
+  const pA = pById("A"), pB = pById("B"), pC = pById("C"), pD = pById("D"), pE = pById("E");
 
-  // 1a. Qualité & Thèse (0 à 35 pts)
+  // -------------------------------------------------------------------------
+  // 1. NOTE FINALE INTRINSÈQUE (/100) — 100 % IDENTIQUE PORTEFEUILLE & WATCHLIST
+  //    45 % Qualité & Thèse • 35 % Prix & TRI 2030 • 10 % Timing • 10 % Santé
+  // -------------------------------------------------------------------------
+
+  // 1a. Qualité & Thèse (45 pts) : Omni 3.0 hors Prix (B+C+D+E) + Thèse IA sauvegardée
   const qParts = [];
-  if (pB && pB.score100 != null) qParts.push({ v: pB.score100, w: 0.45 });
-  if (pD && pD.score100 != null) qParts.push({ v: pD.score100, w: 0.35 });
-  if (pE && pE.score100 != null) qParts.push({ v: pE.score100, w: 0.20 });
-  let qual100 = qParts.length
-    ? qParts.reduce((s, x) => s + x.v * x.w, 0) / qParts.reduce((s, x) => s + x.w, 0)
-    : (w.scoreQual ?? w.conviction ?? 50);
+  if (pB && pB.score100 != null) qParts.push({ v: pB.score100, w: 25 });
+  if (pC && pC.score100 != null) qParts.push({ v: pC.score100, w: 20 });
+  if (pD && pD.score100 != null) qParts.push({ v: pD.score100, w: 15 });
+  if (pE && pE.score100 != null) qParts.push({ v: pE.score100, w: 10 });
+  const omniQual100 = qParts.length
+    ? Math.round(qParts.reduce((s, x) => s + x.v * x.w, 0) / qParts.reduce((s, x) => s + x.w, 0))
+    : Math.round(w.scoreQual ?? (sc && sc.qualScore) ?? w.conviction ?? 50);
 
   const thHist = loadThesisHistory(w.ticker);
-  let thesisAgeDays = null;
-  let thesisScoreSnap = null;
+  let hasThesis = false, thesisScore = null, thesisAgeDays = null;
   if (thHist.length) {
     const latest = thHist[0];
     if (latest.thesis_score != null && isFinite(Number(latest.thesis_score))) {
-      thesisScoreSnap = Number(latest.thesis_score);
-      qual100 = qual100 * 0.60 + thesisScoreSnap * 0.40;
+      hasThesis = true;
+      thesisScore = Math.round(Number(latest.thesis_score));
     }
     const ts = Date.parse(latest.created_at || "");
-    if (isFinite(ts)) {
-      thesisAgeDays = Math.max(0, Math.floor((Date.now() - ts) / 86400000));
-    }
+    if (isFinite(ts)) thesisAgeDays = Math.max(0, Math.floor((Date.now() - ts) / 86400000));
   }
-  const qual35 = +(clamp(qual100, 0, 100) * 0.35).toFixed(1);
+  const qual100 = Math.round(clamp(hasThesis ? (omniQual100 * 0.65 + thesisScore * 0.35) : omniQual100, 0, 100));
+  const qual45 = +(qual100 * 0.45).toFixed(1);
 
-  // 1b. Asymétrie de valorisation (0 à 25 pts)
+  // 1b. Prix & TRI 2030 (35 pts) : Pilier A (55%) + TRI 2030 (30%) + Potentiel cible (15%)
   const vParts = [];
-  if (pA && pA.score100 != null) vParts.push({ v: pA.score100, w: 0.40 });
-  if (w.omni3Irr != null && isFinite(w.omni3Irr)) {
-    const irr100 = clamp(((w.omni3Irr + 2) / 22) * 100, 0, 100);
-    vParts.push({ v: irr100, w: 0.35 });
+  if (pA && pA.score100 != null) vParts.push({ v: pA.score100, w: 0.55 });
+  const irrVal = (w.omni3Irr !== undefined && w.omni3Irr !== null) ? w.omni3Irr : (o3 && o3.scenarios ? o3.scenarios.weightedIrr : null);
+  if (irrVal !== null && irrVal !== undefined && isFinite(irrVal)) {
+    vParts.push({ v: clamp(((Number(irrVal) + 2) / 22) * 100, 0, 100), w: 0.30 });
   }
-  const upRef = (w.omni3Upside != null && isFinite(w.omni3Upside)) ? w.omni3Upside : (w.potFv || 0);
-  const up100 = clamp(((upRef + 0.10) / 0.55) * 100, 0, 100);
-  vParts.push({ v: up100, w: 0.25 });
-  const val100 = vParts.length
-    ? vParts.reduce((s, x) => s + x.v * x.w, 0) / vParts.reduce((s, x) => s + x.w, 0)
-    : (w.scorePot ?? 50);
-  const val25 = +(clamp(val100, 0, 100) * 0.25).toFixed(1);
-
-  // 1c. Zone d'entrée & Timing technique (0 à 25 pts)
-  const tParts = [];
-  if (w.omni3Timing10 != null && isFinite(w.omni3Timing10)) {
-    tParts.push({ v: clamp(w.omni3Timing10 * 10, 0, 100), w: 0.45 });
+  const o3Tgt = o3 && o3.scenarios && o3.scenarios.weightedTarget > 0 ? o3.scenarios.weightedTarget : 0;
+  const upRef = (w.omni3Upside != null && isFinite(w.omni3Upside))
+    ? w.omni3Upside
+    : (o3Tgt > 0 ? (o3Tgt - w.price) / w.price : (w.upside ?? w.potFv ?? 0));
+  if (isFinite(upRef)) {
+    vParts.push({ v: clamp(((upRef + 0.10) / 0.55) * 100, 0, 100), w: 0.15 });
   }
-  // Position 52s : zone idéale de repli sain entre 15% et 55% du range (évite l'ATH collé)
-  const p52 = isFinite(w.p52) ? w.p52 : 0.5;
-  let p52Score100;
-  if (p52 <= 0.15) p52Score100 = 84 + (p52 / 0.15) * 10; // 84..94 (bas 52s attractif mais prudence)
-  else if (p52 <= 0.45) p52Score100 = 96 - ((p52 - 0.15) / 0.30) * 14; // 96..82 (zone idéale repli sain)
-  else if (p52 <= 0.75) p52Score100 = 82 - ((p52 - 0.45) / 0.30) * 32; // 82..50
-  else p52Score100 = Math.max(12, 50 - ((p52 - 0.75) / 0.25) * 38); // 50..12
-  tParts.push({ v: p52Score100, w: 0.35 });
-  if (w.zScore != null && isFinite(w.zScore)) {
-    const z100 = clamp(62 - w.zScore * 22, 8, 100);
-    tParts.push({ v: z100, w: 0.20 });
-  }
-  const tech100 = tParts.reduce((s, x) => s + x.v * x.w, 0) / tParts.reduce((s, x) => s + x.w, 0);
-  const tech25 = +(clamp(tech100, 0, 100) * 0.25).toFixed(1);
-
-  // 1d. Catalyseurs & Momentum fondamental (0 à 15 pts)
-  let cat100 = 55;
-  if (w.news === "🔥 Catalyseur fort") cat100 += 26;
-  else if (w.news === "✅ Fondamentaux solides") cat100 += 14;
-  else if (w.news === "⏳ En attente de prix") cat100 -= 2;
-  else if (w.news === "⚠️ News à surveiller") cat100 -= 16;
-  else if (w.news === "❌ Thèse dégradée") cat100 -= 34;
-
-  if (w.newsFlow && w.newsFlow.counts && w.newsFlow.counts.total > 0 && isFinite(w.newsFlow.avgScore)) {
-    cat100 += clamp(w.newsFlow.avgScore * 3.5, -18, 18);
-  }
-  if (w.omni3VerdictCode === "STRONG_BUY") cat100 += 12;
-  else if (w.omni3VerdictCode === "BUY_STEP") cat100 += 7;
-  else if (w.omni3VerdictCode === "WAIT") cat100 -= 4;
-  else if (w.omni3VerdictCode === "WATCH") cat100 -= 8;
-  else if (w.omni3VerdictCode === "REJECT") cat100 -= 16;
-  const cat15 = +(clamp(cat100, 0, 100) * 0.15).toFixed(1);
-
-  const base = Math.round(clamp(qual35 + val25 + tech25 + cat15, 0, 100));
-
-  // -------------------------------------------------------------------------
-  // 2. AJUSTEMENT PORTEFEUILLE (-15 à +15 pts, NON ÉLIMINATOIRE)
-  // -------------------------------------------------------------------------
-  const ticketEur = cfg.ticketEur || 500;
-  const fitR = (w.fitRange && w.fitRange.deployEur === ticketEur)
-    ? w.fitRange
-    : computeFitRange(w, pm, { addEur: ticketEur });
-  const fitPct = fitR && fitR.add ? fitR.add.pct : (w.fitPct || 50);
-
-  // Fit 5 piliers (Moteur Macro, Secteur, Cycle, Core-Satellite, Enveloppe & Devise) : 0..100 -> -13..+13
-  let fitRaw = ((fitPct - 50) / 50) * 13;
-
-  // Vérification doublon sous-secteur / pair direct déjà en portefeuille
-  const subNorm = String(w.subsector || "").trim().toLowerCase();
-  const sameSubsector = !!(subNorm && pm && Array.isArray(pm.rows) && pm.rows.some(r =>
-    (r.valEur || 0) > 0 && r.ticker !== w.ticker && String(r.subsector || "").trim().toLowerCase() === subNorm
+  const prix100 = Math.round(clamp(
+    vParts.length ? (vParts.reduce((s, x) => s + x.v * x.w, 0) / vParts.reduce((s, x) => s + x.w, 0)) : (w.scorePot ?? (sc && sc.potScore) ?? 50),
+    0, 100
   ));
-  if (sameSubsector) fitRaw -= 2;
-  else if (subNorm) fitRaw += 1;
+  const prix35 = +(prix100 * 0.35).toFixed(1);
 
-  // Focus enveloppe optionnel (bonus doux non éliminatoire pour orienter le prochain apport)
-  const stockPea = isPeaEligible(w) || w.env === "PEA";
-  if (cfg.envFocus === "PEA") fitRaw += stockPea ? 2 : -1;
-  else if (cfg.envFocus === "CTO") fitRaw += !stockPea ? 2 : -1;
+  // 1c. Timing technique (10 pts) : note Timing /10 d'Omni 3.0 (fallback 52s)
+  const tim10Raw = (w.omni3Timing10 !== undefined && w.omni3Timing10 !== null) ? w.omni3Timing10 : (o3 && o3.timing ? o3.timing.score : null);
+  const p52Val = isFinite(w.p52) ? w.p52 : pos52(w);
+  let timing100;
+  if (tim10Raw !== null && tim10Raw !== undefined && isFinite(tim10Raw)) {
+    timing100 = Math.round(clamp(Number(tim10Raw) * 10, 0, 100));
+  } else {
+    timing100 = Math.round(clamp(90 - p52Val * 70, 15, 92));
+  }
+  const timing10 = +(timing100 * 0.10).toFixed(1);
 
-  const fitAdj = Math.round(clamp(fitRaw, -15, 15));
+  // 1d. Santé de thèse (10 pts) : 100 - Indice d'Invalidation
+  const tbScore = tb && isFinite(tb.score) ? tb.score : 0;
+  const health100 = Math.round(clamp(100 - tbScore, 0, 100));
+  const health10 = +(health100 * 0.10).toFixed(1);
+
+  const finalScore = Math.round(clamp(qual45 + prix35 + timing10 + health10, 0, 100));
+  const gm = investmentGradeMeta(finalScore);
+  const confidenceScore = o3 && o3.confidence ? o3.confidence.score : 50;
+  const provisional = !!(o3 && o3.provisional) || !hasThesis;
 
   // -------------------------------------------------------------------------
-  // 3. VIGILANCE & FRAÎCHEUR (-12 à +5 pts, NON ÉLIMINATOIRE)
+  // 2. NOTE AJUSTÉE (/100) — CONTEXTE PORTEFEUILLE NON ÉLIMINATOIRE (-15 à +12)
+  //    Watchlist = Pertinence d'Entrée • Portefeuille = Pertinence de Renfort
   // -------------------------------------------------------------------------
-  let athPen = 0;
-  const nearAth95 = (w.high52 > 0 && w.price >= w.high52 * 0.95) || p52 >= 0.95;
-  const nearAth92 = (w.high52 > 0 && w.price >= w.high52 * 0.92) || p52 >= 0.92;
-  if ((w.weinstein && w.weinstein.isFomo) || nearAth95) athPen = -6;
-  else if (nearAth92) athPen = -3;
+  const fitPct = (w.fitRange && w.fitRange.deployEur === ticketEur && w.fitRange.add)
+    ? w.fitRange.add.pct
+    : (pm ? computeFitAddPctFast(w, pm, ticketEur) : (w.fitPct ?? 50));
 
-  let riskPen = 0;
-  const tbScore = w.thesisBreak ? w.thesisBreak.score : 0;
-  const stage4 = !!(w.weinstein && w.weinstein.stage === 4);
-  const badNews = !!(
-    (w.newsFlow && w.newsFlow.counts && w.newsFlow.counts.total > 0 && w.newsFlow.avgScore <= -3.0) ||
-    w.news === "❌ Thèse dégradée"
-  );
-  if (tbScore >= 70 || (stage4 && badNews)) riskPen = -6;
-  else if (tbScore >= 50 || badNews) riskPen = -4;
-  else if (stage4 || tbScore >= 30) riskPen = -2;
+  let adjDelta = 0;
+  let weightAdj = 0, fitAdj = 0, discAdj = 0, dupAdj = 0, envAdj = 0;
+  let sameSubsector = false;
+  let lineWeightPct = 0;
+  const notes = [];
 
-  let freshBonus = 0;
-  if (thHist.length && tbScore < 70) {
-    if (thesisAgeDays !== null && thesisAgeDays <= 60) freshBonus = 5;
-    else freshBonus = 2;
+  if (isPort) {
+    // Mode Portefeuille : Pertinence de Renfort (+ticketEur)
+    lineWeightPct = +(((w.weight || 0) * 100)).toFixed(1);
+    if (lineWeightPct < 2.5) weightAdj = 4;
+    else if (lineWeightPct < 4.0) weightAdj = 3;
+    else if (lineWeightPct <= 9.0) weightAdj = 0;
+    else if (lineWeightPct <= 12.0) weightAdj = -4;
+    else if (lineWeightPct <= 14.0) weightAdj = -6;
+    else if (lineWeightPct <= 18.0) weightAdj = -8;
+    else weightAdj = -10;
+
+    fitAdj = Math.round(clamp(((fitPct - 50) / 50) * 6, -6, 6));
+
+    const pnlPct = isFinite(w.pnlPct) ? w.pnlPct : (w.pru > 0 ? (w.price - w.pru) / w.pru : 0);
+    const zVal = w.zScore ?? (sc && sc.zScore) ?? null;
+    const isFomo = !!(wf && wf.isFomo);
+    const stretchedTop = isFomo || p52Val >= 0.88 || (zVal !== null && zVal >= 1.2);
+    if (pnlPct < -0.02 && tbScore < 35) discAdj = 2;
+    else if (pnlPct >= 0.30 && stretchedTop) discAdj = -3;
+    else if (isFomo) discAdj = -1;
+
+    adjDelta = Math.round(clamp(weightAdj + fitAdj + discAdj, -15, 12));
+
+    if (weightAdj > 0) notes.push(`Ligne à bâtir ${String(lineWeightPct).replace(".", ",")}% (+${weightAdj})`);
+    else if (weightAdj < 0) notes.push(`Ligne déjà lourde ${String(lineWeightPct).replace(".", ",")}% (${weightAdj})`);
+    else notes.push(`Poids ligne ${String(lineWeightPct).replace(".", ",")}% (0)`);
+    if (fitAdj !== 0) notes.push(`Fit portefeuille ${fitPct}/100 (${fitAdj > 0 ? "+" : ""}${fitAdj})`);
+    if (discAdj > 0) notes.push(`Sous PRU, thèse saine (+${discAdj})`);
+    else if (discAdj < 0) notes.push(`Zone tendue / PV latente (${discAdj})`);
+  } else {
+    // Mode Watchlist : Pertinence d'Entrée (+ticketEur)
+    fitAdj = Math.round(clamp(((fitPct - 50) / 50) * (fitPct >= 50 ? 10 : 11), -11, 10));
+
+    const subNorm = String(w.subsector || "").trim().toLowerCase();
+    sameSubsector = !!(subNorm && pm && Array.isArray(pm.rows) && pm.rows.some(r =>
+      (r.valEur || 0) > 0 && r.ticker !== w.ticker && String(r.subsector || "").trim().toLowerCase() === subNorm
+    ));
+    dupAdj = sameSubsector ? -2 : (subNorm ? 1 : 0);
+
+    const stockPea = isPeaEligible(w) || w.env === "PEA";
+    if (cfg.envFocus === "PEA") envAdj = stockPea ? 2 : -1;
+    else if (cfg.envFocus === "CTO") envAdj = !stockPea ? 2 : -1;
+
+    adjDelta = Math.round(clamp(fitAdj + dupAdj + envAdj, -15, 12));
+
+    if (fitAdj >= 3) notes.push(`Diversifie le portefeuille (+${fitAdj})`);
+    else if (fitAdj <= -3) notes.push(`Poche déjà chargée (${fitAdj})`);
+    else notes.push(`Fit neutre ${fitPct}/100 (${fitAdj >= 0 ? "+" : ""}${fitAdj})`);
+    if (sameSubsector) notes.push("Pair déjà en portefeuille (-2)");
+    else if (dupAdj > 0) notes.push("Nouveau sous-secteur (+1)");
+    if (envAdj !== 0) notes.push(`Focus ${cfg.envFocus} (${envAdj > 0 ? "+" : ""}${envAdj})`);
   }
 
-  const vigAdj = Math.round(clamp(athPen + riskPen + freshBonus, -12, 5));
-  const score = Math.round(clamp(base + fitAdj + vigAdj, 0, 100));
-
-  const notes = [];
-  if (fitAdj >= 5) notes.push(`Diversifie le portefeuille (+${fitAdj})`);
-  else if (fitAdj <= -5) notes.push(`Poche déjà chargée (${fitAdj})`);
-  if (sameSubsector) notes.push("Pair déjà détenu (-2)");
-  if (athPen < 0) notes.push(`Proche ATH / FOMO (${athPen})`);
-  if (riskPen < 0) notes.push(`Vigilance tendance/risque (${riskPen})`);
-  if (freshBonus === 5) notes.push("Thèse IA fraîche ≤60j (+5)");
-  else if (freshBonus === 2) notes.push("Thèse IA documentée (+2)");
+  const adjustedScore = Math.round(clamp(finalScore + adjDelta, 0, 100));
 
   return {
-    score, base, fitAdj, vigAdj,
-    qual35, val25, tech25, cat15,
-    fitPct, athPen, riskPen, freshBonus,
-    sameSubsector, thesisAgeDays,
-    notes
+    finalScore,
+    adjustedScore,
+    adjDelta,
+    gradeLabel: gm.label,
+    gradeCls: gm.cls,
+    badgeCls: gm.badgeCls,
+    boxCls: gm.boxCls,
+    qual45, prix35, timing10, health10,
+    qual100, prix100, timing100, health100,
+    omniQual100, hasThesis, thesisScore, thesisAgeDays,
+    confidenceScore, provisional,
+    isPortfolio: isPort,
+    adjMode: isPort ? "renfort" : "entree",
+    adjLabel: isPort ? `Renfort +${ticketEur} €` : `Entrée +${ticketEur} €`,
+    ticketEur, fitPct, lineWeightPct,
+    weightAdj, fitAdj, discAdj, dupAdj, envAdj, sameSubsector,
+    notes,
+    score: adjustedScore,
+    base: finalScore,
+    vigAdj: 0
   };
+}
+
+function computeWlBuyRelevance(w, pm, cfgIn = null) {
+  return computeInvestmentScores(w, pm, { isPortfolio: false, cfg: cfgIn });
 }
 
 function reclassifyWatchlists() {
@@ -4679,7 +4753,9 @@ function renderPortefeuilleListOnly(pm) {
     }
     return true;
   });
-  if (portSort === "conv") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
+  if (portSort === "final") filtered.sort((a, b) => ((b.finalScore ?? 0) - (a.finalScore ?? 0)) || ((b.adjustedScore ?? 0) - (a.adjustedScore ?? 0)));
+  else if (portSort === "adj") filtered.sort((a, b) => ((b.adjustedScore ?? 0) - (a.adjustedScore ?? 0)) || ((b.finalScore ?? 0) - (a.finalScore ?? 0)));
+  else if (portSort === "conv") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
   else if (portSort === "convAsc") filtered.sort((a, b) => (a.conviction ?? 0) - (b.conviction ?? 0));
   else if (portSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
   else if (portSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
@@ -4713,9 +4789,9 @@ function renderPortefeuilleListOnly(pm) {
             </div>
           </div>
           <span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(r.status)}">${shortVerdictLabel(r.status)}</span>
-          <div class="shrink-0 text-right w-14">
-            <div class="font-extrabold text-emerald-300 leading-tight">${r.conviction}${r.omni3Provisional ? '~' : ''}/100</div>
-            <div class="text-[9.5px] text-sky-300">${r.omni3Irr != null ? (r.omni3Irr > 0 ? '+' : '') + r.omni3Irr.toFixed(0) + '%/an' : '—'}</div>
+          <div class="shrink-0 text-right w-16">
+            <div class="font-extrabold text-emerald-300 leading-tight">★ ${r.finalScore ?? r.conviction}/100</div>
+            <div class="text-[9.5px] text-teal-300">⚡ ${r.adjustedScore ?? r.finalScore ?? r.conviction}</div>
           </div>
           <div class="shrink-0 text-right w-[68px]">
             <div class="font-bold text-white leading-tight">${fmtEur(r.valEur)}</div>
@@ -4755,7 +4831,8 @@ function renderPortefeuilleListOnly(pm) {
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${statusPillClass(r.status)}" title="${escHtml(r.autoReason || '')}">${r.status}${r.lockStatus ? ' 🔒' : ''}</span>
-            ${scorePill(o3Mode ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
+            ${r.inv ? `<span class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border ${r.inv.badgeCls}" title="Note Finale intrinsèque (45% Qual./Thèse • 35% Prix/TRI • 10% Timing • 10% Santé)">★ ${r.inv.finalScore}/100</span>` : scorePill(o3Mode ? (r.omni3Provisional ? "Fond.~" : "Fond.") : "Conv.", r.conviction, r.deltaConv)}
+            ${r.inv ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-teal-300 border border-teal-500/30" title="Note Ajustée Renfort (+${r.inv.ticketEur}€) : ${escHtml(r.inv.notes.join(' • '))}">⚡ Renf. ${r.inv.adjustedScore} <span class="${r.inv.adjDelta >= 0 ? 'text-emerald-300' : 'text-amber-300'}">(${r.inv.adjDelta >= 0 ? '+' : ''}${r.inv.adjDelta})</span></span>` : ""}
             ${o3Mode && r.omni3Irr != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${r.omni3Irr >= 13 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-slate-800 text-sky-300'}">TRI ${r.omni3Irr > 0 ? "+" : ""}${r.omni3Irr.toFixed(0)}%</span>` : ""}
             ${o3Mode && r.omni3Timing10 != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700">⏱️ ${r.omni3Timing10.toFixed(1).replace(".", ",")}</span>` : ""}
             ${!o3Mode && r.rr != null ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">R/R ${r.rr.toFixed(1).replace(".", ",")}:1</span>` : ""}
@@ -4939,8 +5016,10 @@ function renderPortefeuille(el, pm) {
             <input id="portSearchInput" value="${escHtml(portSearch)}" oninput="onPortSearchInput(this.value)" placeholder="🔍 Filtrer mes positions..." class="w-full px-3.5 py-2.5 pr-8 text-sm" />
             <button id="portSearchClearBtn" type="button" onclick="onPortSearchInput('');document.getElementById('portSearchInput').value='';document.getElementById('portSearchInput').focus()" class="${portSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
           </div>
-          <select onchange="portSort=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="px-2 py-2 text-xs font-semibold max-w-[130px]">
+          <select onchange="portSort=this.value;renderPortefeuilleListOnly(computePortfolioMetrics())" class="px-2 py-2 text-xs font-semibold max-w-[145px]">
             <option value="valEur" ${portSort==='valEur'?'selected':''}>Tri: Poids €</option>
+            <option value="final" ${portSort==='final'?'selected':''}>Tri: ★ Note Finale</option>
+            <option value="adj" ${portSort==='adj'?'selected':''}>Tri: ⚡ Renfort</option>
             <option value="action" ${portSort==='action'?'selected':''}>Tri: Action</option>
             <option value="inval" ${portSort==='inval'?'selected':''}>Tri: Inval. ↓</option>
             <option value="conv" ${portSort==='conv'?'selected':''}>Tri: Fond. ↓</option>
@@ -4996,10 +5075,12 @@ function renderWatchlistListOnly(wl1m, wl2m) {
   });
   if (wlSort === "reclass") {
     filtered.sort((a, b) => {
-      const sa = scoreMap[a.ticker] ? scoreMap[a.ticker].score : (a.conviction ?? 0);
-      const sb = scoreMap[b.ticker] ? scoreMap[b.ticker].score : (b.conviction ?? 0);
-      return (sb - sa) || ((b.conviction ?? 0) - (a.conviction ?? 0));
+      const sa = a.adjustedScore ?? (scoreMap[a.ticker] ? scoreMap[a.ticker].score : (a.conviction ?? 0));
+      const sb = b.adjustedScore ?? (scoreMap[b.ticker] ? scoreMap[b.ticker].score : (b.conviction ?? 0));
+      return (sb - sa) || ((b.finalScore ?? 0) - (a.finalScore ?? 0));
     });
+  } else if (wlSort === "final") {
+    filtered.sort((a, b) => ((b.finalScore ?? 0) - (a.finalScore ?? 0)) || ((b.adjustedScore ?? 0) - (a.adjustedScore ?? 0)));
   } else if (wlSort === "reco") {
     const recoRank = (w) => {
       if (!(w.price > 0)) return 9;
@@ -5055,9 +5136,9 @@ function renderWatchlistListOnly(wl1m, wl2m) {
             </div>
           </div>
           <span class="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${statusPillClass(w.status)}">${shortVerdictLabel(w.status)}</span>
-          <div class="shrink-0 text-right w-14">
-            <div class="font-extrabold text-emerald-300 leading-tight">${rc ? '⚡' + rc.score : (w.conviction + (w.omni3Provisional ? '~' : ''))}/100</div>
-            <div class="text-[9.5px] text-sky-300">${rc ? `Base ${rc.base}` : (w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%/an' : '—')}</div>
+          <div class="shrink-0 text-right w-16">
+            <div class="font-extrabold text-emerald-300 leading-tight">★ ${w.finalScore ?? w.conviction}/100</div>
+            <div class="text-[9.5px] text-teal-300">⚡ ${w.adjustedScore ?? (rc ? rc.score : (w.finalScore ?? w.conviction))}</div>
           </div>
           <div class="shrink-0 text-right w-[62px]">
             <div class="font-bold text-white leading-tight">${w.price > 0 ? fmtNum(w.price, 0) + ' ' + escHtml(w.currency) : '—'}</div>
@@ -5077,7 +5158,12 @@ function renderWatchlistListOnly(wl1m, wl2m) {
     const safeTk = escJsAttr(w.ticker);
     const alertBadge = getPriorityAlertBadge(w);
     const upRef = w.omni3Upside ?? w.potFv ?? 0;
-    const bdOpen = !!(rc && wlBreakdownOpen[w.ticker]);
+    const invW = w.inv || null;
+    const finShown = invW ? invW.finalScore : (w.finalScore ?? w.conviction);
+    const adjShown = invW ? invW.adjustedScore : (rc ? rc.score : finShown);
+    const adjDeltaShown = invW ? invW.adjDelta : (rc ? (rc.adjDelta ?? rc.fitAdj ?? 0) : 0);
+    const finCls = invW ? invW.badgeCls : pertCls;
+    const bdOpen = !!(invW && wlBreakdownOpen[w.ticker]);
     const rankDeltaHtml = (rc && rc.rankDelta !== null && rc.rankDelta !== 0)
       ? `<span class="${rc.rankDelta > 0 ? 'text-emerald-300' : 'text-rose-300'} font-extrabold">${rc.rankDelta > 0 ? '▲+' + rc.rankDelta : '▼' + rc.rankDelta}</span>`
       : "";
@@ -5104,40 +5190,32 @@ function renderWatchlistListOnly(wl1m, wl2m) {
             </div>
           </div>
           <div class="text-right shrink-0 space-y-1">
-            ${rc ? `
-              <button type="button" onclick="event.stopPropagation();toggleWlBreakdown('${safeTk}')" class="text-xs font-extrabold px-2 py-1 rounded-xl border ${rcCls} inline-flex items-center gap-1" title="Voir le détail du score de pertinence">
-                <span>⚡ ${rc.score}/100</span>
-                <span class="text-[9.5px] opacity-80">#${rc.rank}</span>
-                ${rankDeltaHtml}
-              </button>
-            ` : `
-              <div class="text-xs font-extrabold px-2 py-1 rounded-xl border ${pertCls}">${o3Mode ? (w.omni3Provisional ? "Fond.~ " : "Fond. ") : "Conv. "}${w.conviction}/100${w.deltaConv ? ` <span class="${w.deltaConv > 0 ? 'text-emerald-200' : 'text-rose-200'} text-[9px]">${w.deltaConv > 0 ? '▲+' + w.deltaConv : '▼' + w.deltaConv}</span>` : ""}</div>
-            `}
-            <div class="text-[10px] text-slate-400">${rc
-              ? `Fond. <b class="text-slate-200">${w.conviction}</b> • TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b>`
-              : (o3Mode
-                ? `TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b> • ⏱️ <b class="${(w.omni3Timing10 ?? 5) >= 7 ? 'text-emerald-300' : 'text-slate-200'}">${w.omni3Timing10 != null ? w.omni3Timing10.toFixed(1).replace(".", ",") : "—"}/10</b>`
-                : `${w.rr != null ? `R/R <b class="${w.rr >= 3 ? 'text-emerald-300' : 'text-sky-300'}">${w.rr.toFixed(1).replace(".", ",")}:1</b>` : "R/R —"}`)
-            }</div>
+            <button type="button" onclick="event.stopPropagation();toggleWlBreakdown('${safeTk}')" class="text-xs font-extrabold px-2 py-1 rounded-xl border ${finCls} inline-flex items-center gap-1" title="Note Finale intrinsèque • Cliquer pour le détail">
+              <span>★ ${finShown}/100</span>
+              ${rc ? `<span class="text-[9.5px] opacity-80">#${rc.rank}</span>${rankDeltaHtml}` : ""}
+            </button>
+            <div class="text-[10px] text-slate-300">
+              <span class="font-bold text-teal-300">⚡ Ajust. ${adjShown}</span> <span class="${adjDeltaShown >= 0 ? 'text-emerald-300' : 'text-amber-300'} font-bold">(${adjDeltaShown >= 0 ? '+' : ''}${adjDeltaShown})</span> • TRI <b class="${(w.omni3Irr ?? 0) >= 13 ? 'text-emerald-300' : 'text-sky-300'}">${w.omni3Irr != null ? (w.omni3Irr > 0 ? '+' : '') + w.omni3Irr.toFixed(0) + '%' : '—'}</b>
+            </div>
           </div>
         </div>
         ${bdOpen ? `
           <div onclick="event.stopPropagation()" class="bg-slate-900/90 rounded-xl p-2.5 border border-teal-500/35 text-[10.5px] space-y-1.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="font-bold text-teal-300">Décomposition Pertinence d'Achat</span>
-              <span class="font-extrabold text-white">Base ${rc.base} ${rc.fitAdj >= 0 ? '+' : ''}${rc.fitAdj} (Fit) ${rc.vigAdj >= 0 ? '+' : ''}${rc.vigAdj} (Vig.) = <span class="text-emerald-300">${rc.score}/100</span></span>
+              <span class="font-bold text-teal-300">Note Finale (Intrinsèque) → Ajustée (Entrée)</span>
+              <span class="font-extrabold text-white">★ ${invW.finalScore} ${invW.adjDelta >= 0 ? '+' : ''}${invW.adjDelta} (Fit) = <span class="text-emerald-300">⚡ ${invW.adjustedScore}/100</span></span>
             </div>
             <div class="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
-              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Qual./Thèse</div><div class="font-bold text-white">${String(rc.qual35).replace(".", ",")}/35</div></div>
-              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Valo.</div><div class="font-bold text-white">${String(rc.val25).replace(".", ",")}/25</div></div>
-              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Timing</div><div class="font-bold text-white">${String(rc.tech25).replace(".", ",")}/25</div></div>
-              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Catalys.</div><div class="font-bold text-white">${String(rc.cat15).replace(".", ",")}/15</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Qual./Thèse</div><div class="font-bold text-white">${String(invW.qual45 ?? 0).replace(".", ",")}/45</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Prix/TRI</div><div class="font-bold text-white">${String(invW.prix35 ?? 0).replace(".", ",")}/35</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Timing</div><div class="font-bold text-white">${String(invW.timing10 ?? 0).replace(".", ",")}/10</div></div>
+              <div class="bg-slate-800/80 rounded-lg p-1.5"><div class="text-slate-400">Santé</div><div class="font-bold text-white">${String(invW.health10 ?? 0).replace(".", ",")}/10</div></div>
             </div>
             <div class="flex items-center justify-between gap-2 text-[10px] text-slate-300 flex-wrap">
-              <span>Portefeuille (${fmtEur(cfg.ticketEur)}) : <b class="${rc.fitAdj >= 0 ? 'text-emerald-300' : 'text-amber-300'}">${rc.fitAdj >= 0 ? '+' : ''}${rc.fitAdj} pts</b> (Fit ${rc.fitPct}/100)</span>
-              <span>Vigilance/Fraîcheur : <b class="${rc.vigAdj >= 0 ? 'text-emerald-300' : 'text-amber-300'}">${rc.vigAdj >= 0 ? '+' : ''}${rc.vigAdj} pts</b></span>
+              <span>Contexte Portef. (+${fmtEur(cfg.ticketEur)}) : <b class="${invW.adjDelta >= 0 ? 'text-emerald-300' : 'text-amber-300'}">${invW.adjDelta >= 0 ? '+' : ''}${invW.adjDelta} pts</b> (Fit ${invW.fitPct}/100)</span>
+              <span>${invW.hasThesis ? `🧠 Thèse ${invW.thesisScore}/100 incluse` : "Omni 3.0 seul (sans thèse IA)"}</span>
             </div>
-            ${Array.isArray(rc.notes) && rc.notes.length ? `<div class="text-[9.5px] text-slate-400">↳ ${escHtml(rc.notes.join(" • "))}</div>` : ""}
+            ${Array.isArray(invW.notes) && invW.notes.length ? `<div class="text-[9.5px] text-slate-400">↳ ${escHtml(invW.notes.join(" • "))}</div>` : ""}
           </div>
         ` : ""}
         <div class="flex items-center justify-between gap-2">
@@ -5259,7 +5337,7 @@ function renderWatchlists(el, wl1m, wl2m) {
             </div>
           </div>
           <div class="text-[10px] text-slate-400 pt-1 border-t border-slate-800 leading-snug">
-            Formule 100 % non éliminatoire : <b class="text-slate-200">Base Opportunité (/100)</b> [Qual./Thèse 35 • Valo. 25 • Timing 25 • Catalyseurs 15] + <b class="text-teal-300">Fit Portefeuille (-15 à +15)</b> + <b class="text-amber-300">Vigilance/Fraîcheur (-12 à +5)</b>. Touchez la note <b>⚡</b> d'une valeur pour voir son détail.
+            Classement sur la <b class="text-emerald-300">Note Ajustée (Entrée)</b> = <b class="text-slate-200">Note Finale intrinsèque</b> [45% Qual./Thèse • 35% Prix/TRI • 10% Timing • 10% Santé] + <b class="text-teal-300">Fit Portefeuille (-15 à +12, non éliminatoire)</b>. Touchez la note <b>★</b> d'une carte pour le détail.
           </div>
         </div>
       ` : ""}
@@ -5272,7 +5350,8 @@ function renderWatchlists(el, wl1m, wl2m) {
           <button id="wlSearchClearBtn" type="button" onclick="onWlSearchInput('');document.getElementById('wlSearchInput').value='';document.getElementById('wlSearchInput').focus()" class="${wlSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
         </div>
         <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[155px]">
-          <option value="reclass" ${wlSort==='reclass'?'selected':''}>Tri: ⚡ Pertinence</option>
+          <option value="reclass" ${wlSort==='reclass'?'selected':''}>Tri: ⚡ Note Ajustée</option>
+          <option value="final" ${wlSort==='final'?'selected':''}>Tri: ★ Note Finale</option>
           <option value="reco" ${wlSort==='reco'?'selected':''}>Tri: Recommandation</option>
           <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Fond. 3.0</option>
           <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
@@ -5623,7 +5702,9 @@ function renderObjectif(el, pm, wl1m, wl2m) {
           const s4Pen = (c.weinstein && c.weinstein.stage === 4) ? -6 : 0;
           const hardV = c.omni3 && Array.isArray(c.omni3.hardVetos) ? c.omni3.hardVetos.length : 0;
           let dcaScore;
-          if (o3On) {
+          if (o3On && c.inv) {
+            dcaScore = Math.round(c.inv.adjustedScore + fomoPen * 0.5 - hardV * 5);
+          } else if (o3On) {
             const fScore = c.omni3Score ?? c.conviction ?? 50;
             const irrPts = c.omni3Irr != null ? Math.max(0, Math.min(100, (c.omni3Irr + 2) * 4.5)) : 50;
             const timPts = c.omni3Timing10 != null ? c.omni3Timing10 * 10 : 50;
@@ -5646,7 +5727,7 @@ function renderObjectif(el, pm, wl1m, wl2m) {
 
         return `
           <div class="space-y-2 text-xs">
-            <div class="text-[11px] font-bold text-emerald-300">Top 3 allocations prioritaires (${o3On ? 'Omni 3.0 + TRI + Timing' : 'Legacy'} + Fit − Anti-FOMO)</div>
+            <div class="text-[11px] font-bold text-emerald-300">Top 3 allocations prioritaires (${o3On ? '⚡ Note Ajustée Entrée / Renfort' : 'Legacy + Fit'} − Anti-FOMO)</div>
             ${scoredDca.map((c, idx) => `
               <div onclick="openStockModal('${c._src}','${escJsAttr(c.ticker)}','cours');activeOrderPlanOpen=true;activeOrderBudget=${dca};renderStockModal()" class="bg-slate-900/70 hover:bg-slate-900 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer border border-slate-800">
                 <div class="min-w-0">
@@ -5656,7 +5737,7 @@ function renderObjectif(el, pm, wl1m, wl2m) {
                     <span class="text-[10px] text-slate-400">${c._tag}</span>
                     ${c.weinstein && c.weinstein.isFomo ? '<span class="text-[9px] px-1 rounded bg-amber-500/20 text-amber-300">⚠️ FOMO</span>' : ''}
                   </div>
-                  <div class="text-[10px] text-slate-400 mt-0.5">${o3On ? `Fond. ${c.omni3Score ?? c.conviction}/100 • TRI ${c.omni3Irr != null ? (c.omni3Irr > 0 ? '+' : '') + c.omni3Irr.toFixed(0) + '%' : '—'} • ⏱️ ${c.omni3Timing10 != null ? c.omni3Timing10.toFixed(1).replace('.',',') : '—'}/10` : `Qual. ${c.scoreQual ?? '-'} • Pot. ${c.scorePot ?? '-'}`} • ${escHtml(c.macroEngine)}</div>
+                  <div class="text-[10px] text-slate-400 mt-0.5">${o3On && c.inv ? `★ Finale ${c.inv.finalScore} • <b class="text-teal-300">⚡ Ajust. ${c.inv.adjustedScore}</b> (${c.inv.adjDelta >= 0 ? '+' : ''}${c.inv.adjDelta}) • TRI ${c.omni3Irr != null ? (c.omni3Irr > 0 ? '+' : '') + c.omni3Irr.toFixed(0) + '%' : '—'}` : (o3On ? `Fond. ${c.omni3Score ?? c.conviction}/100 • TRI ${c.omni3Irr != null ? (c.omni3Irr > 0 ? '+' : '') + c.omni3Irr.toFixed(0) + '%' : '—'}` : `Qual. ${c.scoreQual ?? '-'} • Pot. ${c.scorePot ?? '-'}`)} • ${escHtml(c.macroEngine)}</div>
                 </div>
                 <span class="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-bold">📐 3 Ordres</span>
               </div>
@@ -10172,6 +10253,7 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
               <button type="button" onclick="lastThesisTransferDiff=null;renderStockModal()" class="text-emerald-300 font-bold px-1">✕</button>
             </div>
             <div class="flex items-center gap-2 flex-wrap text-[10px]">
+              ${d.beforeFinal != null && d.afterFinal != null ? `<span>★ Note Finale : <b>${d.beforeFinal} → ${d.afterFinal}</b>${(d.afterFinal - d.beforeFinal) ? ` <span class="${(d.afterFinal - d.beforeFinal) > 0 ? 'text-emerald-300' : 'text-rose-300'} font-bold">(${(d.afterFinal - d.beforeFinal) > 0 ? '+' : ''}${d.afterFinal - d.beforeFinal})</span>` : ""}</span> • ` : ""}
               ${d.beforeFund != null && d.afterFund != null ? `<span>Fond. : <b>${d.beforeFund} → ${d.afterFund}</b>${fDelta ? ` <span class="${fDelta > 0 ? 'text-emerald-300' : 'text-rose-300'} font-bold">(${fDelta > 0 ? '+' : ''}${fDelta})</span>` : ""}</span>` : ""}
               ${d.beforeCov != null && d.afterCov != null ? `<span>• Couv. : <b>${d.beforeCov}% → ${d.afterCov}%</b>${covDelta ? ` <span class="text-sky-300 font-bold">(${covDelta > 0 ? '+' : ''}${covDelta}%)</span>` : ""}</span>` : ""}
               ${d.beforeConf != null && d.afterConf != null ? `<span>• Conf. : <b>${d.beforeConf}% → ${d.afterConf}%</b>${cDelta ? ` <span class="text-sky-300 font-bold">(${cDelta > 0 ? '+' : ''}${cDelta}%)</span>` : ""}</span>` : ""}
@@ -15275,8 +15357,11 @@ function transferThesisToOmni3(ticker, sourceArg = null) {
   // Photographie AVANT transfert
   const beforeSc = (item && item.price > 0) ? getUnifiedStockScores(item) : null;
   const beforeO3 = beforeSc && beforeSc.omni3;
-  const beforePm = srcKey === "portfolio" ? computePortfolioMetrics() : null;
-  const beforePortRow = beforePm ? beforePm.rows.find(r => r.ticker === ticker) : null;
+  const beforePm = computePortfolioMetrics();
+  const beforePortRow = srcKey === "portfolio" ? beforePm.rows.find(r => r.ticker === ticker) : null;
+  const beforeInv = (item && item.price > 0)
+    ? (beforePortRow && beforePortRow.inv ? beforePortRow.inv : computeInvestmentScores(item, beforePm, { isPortfolio: srcKey === "portfolio", sc: beforeSc }))
+    : null;
 
   // 1. Sauvegarde auto de la thèse si nouvelle ou modifiée (pour Invalidation & Reclassement WL)
   let autoSavedThesis = false;
@@ -15356,10 +15441,15 @@ function transferThesisToOmni3(ticker, sourceArg = null) {
   }
   if (extraSave) saveLocalState();
 
+  const afterInv = (item && item.price > 0)
+    ? (afterPortRow && afterPortRow.inv ? afterPortRow.inv : computeInvestmentScores(item, afterPm, { isPortfolio: srcKey === "portfolio", sc: afterSc }))
+    : null;
   lastThesisTransferDiff = {
     ticker,
     copied,
     autoSavedThesis,
+    beforeFinal: beforeInv ? beforeInv.finalScore : null,
+    afterFinal: afterInv ? afterInv.finalScore : null,
     beforeFund: beforeO3 ? beforeO3.fundamentalScore : null,
     afterFund: afterO3 ? afterO3.fundamentalScore : null,
     beforeConf: beforeO3 ? beforeO3.confidence.score : null,
@@ -15862,6 +15952,7 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeThesisCompareIds = [null, null];
   lastThesisTransferDiff = null;
   activeShowBalanceInfo = false;
+  activeShowAdjDetail = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
   activeBbInfo = null;
@@ -18001,6 +18092,84 @@ function renderStockModal() {
           : "bg-slate-800 text-slate-300 border-slate-700";
         let extra = "";
         const o3M = scM.omni3;
+        const prH = source === "portfolio" ? (pmM.rows.find(x => x.ticker === item.ticker) || null) : null;
+        const invM = item.price > 0
+          ? (prH && prH.inv ? prH.inv : computeInvestmentScores({ ...item, omni3: o3M, weinstein: wfM, thesisBreak: o3M ? o3M.thesisBreak : null, omni3Irr: o3M && o3M.scenarios ? o3M.scenarios.weightedIrr : null, omni3Timing10: o3M && o3M.timing ? o3M.timing.score : null, fitRange: fitRangeM, fitPct: fitPctM, scoreQual: scM.qualScore, scorePot: scM.potScore, conviction: scM.conviction, p52, zScore: scM.zScore }, pmM, { isPortfolio: source === "portfolio", sc: scM }))
+          : null;
+        if (invM && o3M) {
+          const heroVerdict = source === "portfolio" && prH ? prH.status : o3M.decision.verdict;
+          const heroVerdictCls = source === "portfolio" && prH ? statusPillClass(prH.status) : `border ${o3M.decision.verdictCls}`;
+          const adjColCls = invM.adjustedScore >= 75 ? "text-emerald-300" : invM.adjustedScore >= 62 ? "text-teal-300" : invM.adjustedScore >= 50 ? "text-amber-300" : "text-rose-300";
+          const irrHero = o3M.scenarios && isFinite(o3M.scenarios.weightedIrr) ? `${o3M.scenarios.weightedIrr > 0 ? "+" : ""}${o3M.scenarios.weightedIrr.toFixed(0)}%/an` : "—";
+          extra += `
+            <div class="rounded-2xl border p-3 space-y-2.5 ${invM.boxCls}">
+              <div class="flex items-center justify-between gap-3 flex-wrap">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="shrink-0 rounded-2xl px-3.5 py-2 bg-slate-950/90 border ${invM.badgeCls} text-center shadow-lg">
+                    <div class="text-[8.5px] uppercase tracking-wider font-extrabold opacity-85">Note Finale</div>
+                    <div class="text-3xl font-black leading-none mt-0.5 text-white">${invM.finalScore}<span class="text-xs font-bold text-slate-400">/100</span></div>
+                  </div>
+                  <div class="min-w-0 space-y-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm font-extrabold ${invM.gradeCls}">${invM.gradeLabel}</span>
+                      <span class="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-300 border border-slate-700/80">100% Intrinsèque</span>
+                      <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-200 border border-slate-700/80" title="Fiabilité des données Omni 3.0">🛡️ Conf. ${invM.confidenceScore}%${invM.provisional ? " ~" : ""}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full ${heroVerdictCls}">${heroVerdict}${source === "portfolio" && prH && prH.lockStatus ? " 🔒" : ""}</span>
+                      ${source === "portfolio" && prH ? `<span class="text-[9.5px] font-semibold px-2 py-0.5 rounded-full border ${o3M.decision.verdictCls} opacity-90">Titre : ${o3M.decision.verdict}</span>` : ""}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                <button type="button" onclick="activeModalTab='thesis';renderStockModal()" class="bg-slate-950/75 hover:bg-slate-900 rounded-xl p-2 border border-slate-800/90 text-left space-y-1 transition">
+                  <div class="flex items-center justify-between"><span class="text-slate-400 font-semibold">Qual./Thèse</span><span class="font-extrabold text-violet-300">${String(invM.qual45).replace(".", ",")}/45</span></div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-violet-400 rounded-full" style="width:${invM.qual100}%"></div></div>
+                  <div class="text-[9px] text-slate-400 truncate">${invM.hasThesis ? `Omni ${invM.omniQual100} + Thèse ${invM.thesisScore}` : `Omni ${invM.omniQual100} (sans thèse)`}</div>
+                </button>
+                <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='scenarios';renderStockModal()" class="bg-slate-950/75 hover:bg-slate-900 rounded-xl p-2 border border-slate-800/90 text-left space-y-1 transition">
+                  <div class="flex items-center justify-between"><span class="text-slate-400 font-semibold">Prix &amp; TRI</span><span class="font-extrabold text-sky-300">${String(invM.prix35).replace(".", ",")}/35</span></div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-sky-400 rounded-full" style="width:${invM.prix100}%"></div></div>
+                  <div class="text-[9px] text-slate-400 truncate">TRI 2030 : <b class="text-slate-200">${irrHero}</b></div>
+                </button>
+                <button type="button" onclick="activeModalTab='cours';renderStockModal()" class="bg-slate-950/75 hover:bg-slate-900 rounded-xl p-2 border border-slate-800/90 text-left space-y-1 transition">
+                  <div class="flex items-center justify-between"><span class="text-slate-400 font-semibold">Timing</span><span class="font-extrabold text-emerald-300">${String(invM.timing10).replace(".", ",")}/10</span></div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-emerald-400 rounded-full" style="width:${invM.timing100}%"></div></div>
+                  <div class="text-[9px] text-slate-400 truncate">${o3M.timing.score.toFixed(1).replace(".", ",")}/10 • ${wfM && wfM.stageLabel ? wfM.stageLabel : "Technique"}</div>
+                </button>
+                <button type="button" onclick="activeModalTab='omni3';activeOmniSubTab='peers';renderStockModal()" class="bg-slate-950/75 hover:bg-slate-900 rounded-xl p-2 border border-slate-800/90 text-left space-y-1 transition">
+                  <div class="flex items-center justify-between"><span class="text-slate-400 font-semibold">Santé</span><span class="font-extrabold ${invM.health100 >= 75 ? 'text-emerald-300' : invM.health100 >= 50 ? 'text-amber-300' : 'text-rose-300'}">${String(invM.health10).replace(".", ",")}/10</span></div>
+                  <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full ${invM.health100 >= 75 ? 'bg-emerald-400' : invM.health100 >= 50 ? 'bg-amber-400' : 'bg-rose-400'} rounded-full" style="width:${invM.health100}%"></div></div>
+                  <div class="text-[9px] text-slate-400 truncate">Inv. ${o3M.thesisBreak ? o3M.thesisBreak.score : 0}/100</div>
+                </button>
+              </div>
+
+              <!-- NOTE AJUSTÉE (CONTEXTE PORTEFEUILLE : ENTRÉE WL / RENFORT PORTEFEUILLE) -->
+              <div onclick="activeShowAdjDetail=!activeShowAdjDetail;renderStockModal()" class="rounded-xl bg-slate-950/85 border border-teal-500/30 px-3 py-2 cursor-pointer space-y-1.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap text-xs">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-bold text-teal-300">⚡ Note Ajustée (${invM.adjLabel})</span>
+                    ${invM.isPortfolio ? `<span class="text-[9.5px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">Ligne ${String(invM.lineWeightPct).replace(".", ",")}%</span>` : `<span class="text-[9.5px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">Fit ${invM.fitPct}/100</span>`}
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-base font-black ${adjColCls}">${invM.adjustedScore}<span class="text-[10px] font-bold text-slate-400">/100</span></span>
+                    <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded ${invM.adjDelta > 0 ? 'bg-emerald-500/20 text-emerald-300' : invM.adjDelta < 0 ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-300'}">${invM.adjDelta >= 0 ? "+" : ""}${invM.adjDelta} pts</span>
+                    <span class="text-[10px] text-slate-400">${activeShowAdjDetail ? "▲" : "▾"}</span>
+                  </div>
+                </div>
+                ${activeShowAdjDetail ? `
+                  <div class="pt-1.5 border-t border-slate-800 text-[10px] text-slate-300 space-y-1">
+                    <div><b>Calcul :</b> Note Finale <b>${invM.finalScore}</b> ${invM.adjDelta >= 0 ? "+" : ""}${invM.adjDelta} (Contexte Portefeuille, borné -15/+12) = <b class="${adjColCls}">${invM.adjustedScore}/100</b></div>
+                    <div class="text-slate-400">↳ ${escHtml(invM.notes.join(" • "))}</div>
+                    ${invM.isPortfolio ? `<div class="text-[9.5px] text-sky-300/90">ℹ️ En Portefeuille, la Note Ajustée sert uniquement à comparer vos priorités de renforcement DCA (elle ne déclenche jamais de vente).</div>` : `<div class="text-[9.5px] text-sky-300/90">ℹ️ Utilisée directement par le bouton « ⚡ Reclasser WL » pour prioriser vos prochaines entrées.</div>`}
+                  </div>
+                ` : ""}
+              </div>
+            </div>
+          `;
+        }
         if (o3M || omniM || wfM) {
           extra += `<div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-800/70">
             ${state.scoringModel === "omni3" && o3M ? `
