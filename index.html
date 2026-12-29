@@ -3384,21 +3384,27 @@ function computeThesisInvalidation(item, analytics, qIn, reg, wf, nf, ctx = {}) 
   const timingScore = (ctx.timingScore !== undefined && ctx.timingScore !== null && isFinite(ctx.timingScore)) ? Number(ctx.timingScore) : null;
   const earningsCashDivergence = !!ctx.earningsCashDivergence;
   const invState = getThesisInvalidationState(item.ticker);
-  const isBiotech = sectorModel.id === "biotech" || String(item.sector || "").toLowerCase().includes("biotech");
+  const isBiotech = (sectorModel.id || "").startsWith("biotech") || String(item.sector || "").toLowerCase().includes("biotech");
+  const skipRoicWacc = ["banks_fintech", "reit_real_estate", "biotech_preprofit", "hypergrowth_pre_fcf"].includes(sectorModel.id);
 
   // --- AXE 1 : MOTEUR BUSINESS & ÉROSION STRUCTURELLE (0-35 pts) ---
   let businessPts = 0;
   const bizTriggers = [];
 
   const spreadAvg = avgValid(q.roic_minus_wacc);
-  if (spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
+  if (!skipRoicWacc && spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
     const p = spreadAvg < -3 ? 14 : 10;
     businessPts += p;
     bizTriggers.push(`ROIC < WACC (${spreadAvg.toFixed(1).replace(".", ",")}%)`);
   }
 
   const ndLast = lastValid(q.net_debt_ebitda);
-  if (!sectorModel.ignoreDebtEbitda && ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
+  if (sectorModel.id === "reit_real_estate") {
+    if (ndLast !== null && isFinite(ndLast) && ndLast > 7.5) {
+      businessPts += ndLast > 9.0 ? 10 : 7;
+      bizTriggers.push(`Dette REIT ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`);
+    }
+  } else if (!sectorModel.ignoreDebtEbitda && ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
     const p = ndLast > 4.5 ? 10 : 7;
     businessPts += p;
     bizTriggers.push(`Dette ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`);
@@ -3889,12 +3895,20 @@ function computeStockRedFlags(item, analytics, wf, nf) {
   } else if (sbcLast !== null && isFinite(sbcLast) && sbcLast > 20) {
     flags.push({ tag: `SBC/FCF ${sbcLast.toFixed(0)}%`, detail: "Rémunération en actions lourde face au Free Cash Flow (> 20%)." });
   }
+  const secM_rf = (typeof resolveOmniSectorModel === "function" && typeof getOmniQualitative === "function")
+    ? resolveOmniSectorModel(item, getOmniQualitative(item.ticker), q)
+    : null;
+  const skipRoicRf = !!(secM_rf && ["banks_fintech", "reit_real_estate", "biotech_preprofit", "hypergrowth_pre_fcf"].includes(secM_rf.id));
   const spreadAvg = avgValid(q.roic_minus_wacc);
-  if (spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
+  if (!skipRoicRf && spreadAvg !== null && isFinite(spreadAvg) && spreadAvg < 0) {
     flags.push({ tag: `ROIC < WACC (${spreadAvg.toFixed(1).replace(".", ",")}%)`, detail: "Rentabilité du capital inférieure au coût du capital." });
   }
   const ndLast = lastValid(q.net_debt_ebitda);
-  if (ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
+  if (secM_rf && secM_rf.id === "reit_real_estate") {
+    if (ndLast !== null && isFinite(ndLast) && ndLast > 7.5) {
+      flags.push({ tag: `Dette REIT ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`, detail: "Levier foncier élevé pour une REIT (> 7,5x EBITDA)." });
+    }
+  } else if (!(secM_rf && secM_rf.ignoreDebtEbitda) && ndLast !== null && isFinite(ndLast) && ndLast > 3.2) {
     flags.push({ tag: `Dette ${ndLast.toFixed(1).replace(".", ",")}x EBITDA`, detail: "Endettement élevé (> 3,2x EBITDA)." });
   }
   if (wf && wf.stage === 4) {
@@ -4985,6 +4999,31 @@ function renderWatchlistListOnly(wl1m, wl2m) {
       const sb = scoreMap[b.ticker] ? scoreMap[b.ticker].score : (b.conviction ?? 0);
       return (sb - sa) || ((b.conviction ?? 0) - (a.conviction ?? 0));
     });
+  } else if (wlSort === "reco") {
+    const recoRank = (w) => {
+      if (!(w.price > 0)) return 9;
+      const code = w.omni3VerdictCode;
+      if (code === "STRONG_BUY") return 0;
+      if (code === "BUY_STEP") return 1;
+      if (code === "WAIT") return 2;
+      if (code === "WATCH") return 3;
+      if (code === "REJECT") return 4;
+      const st = String(w.status || "");
+      if (st.includes("ACHAT PRIORITAIRE") || st.includes("ACHAT FORT")) return 0;
+      if (st.includes("ACHAT PROGRESSIF") || st.includes("PRIORITAIRE")) return 1;
+      if (st.includes("ATTENTE D'UN")) return 2;
+      if (st.includes("SURVEILLANCE")) return 3;
+      if (st.includes("SECONDAIRE")) return 4;
+      if (st.includes("REJET") || st.includes("NON RECOMMANDÉ")) return 5;
+      return 8;
+    };
+    filtered.sort((a, b) => {
+      const ra = recoRank(a), rb = recoRank(b);
+      if (ra !== rb) return ra - rb;
+      const sa = scoreMap[a.ticker] ? scoreMap[a.ticker].score : (a.conviction ?? 0);
+      const sb = scoreMap[b.ticker] ? scoreMap[b.ticker].score : (b.conviction ?? 0);
+      return (sb - sa) || ((b.conviction ?? 0) - (a.conviction ?? 0)) || ((b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
+    });
   } else if (wlSort === "conviction" || wlSort === "pertinence") filtered.sort((a, b) => (b.conviction ?? 0) - (a.conviction ?? 0));
   else if (wlSort === "irr") filtered.sort((a, b) => (b.omni3Irr ?? -99) - (a.omni3Irr ?? -99));
   else if (wlSort === "timing") filtered.sort((a, b) => (b.omni3Timing10 ?? -1) - (a.omni3Timing10 ?? -1));
@@ -5231,8 +5270,9 @@ function renderWatchlists(el, wl1m, wl2m) {
           <input id="wlSearchInput" value="${escHtml(wlSearch)}" oninput="onWlSearchInput(this.value)" placeholder="🔍 Filtrer dans cette watchlist..." class="w-full px-3 py-2 pr-8 text-sm" />
           <button id="wlSearchClearBtn" type="button" onclick="onWlSearchInput('');document.getElementById('wlSearchInput').value='';document.getElementById('wlSearchInput').focus()" class="${wlSearch ? '' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs px-1">✕</button>
         </div>
-        <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[138px]">
+        <select onchange="wlSort=this.value;renderWatchlistListOnly(computeWlMetrics(state.wl1, computePortfolioMetrics()), computeWlMetrics(state.wl2, computePortfolioMetrics()))" class="px-2 py-2 text-xs font-semibold max-w-[155px]">
           <option value="reclass" ${wlSort==='reclass'?'selected':''}>Tri: ⚡ Pertinence</option>
+          <option value="reco" ${wlSort==='reco'?'selected':''}>Tri: Recommandation</option>
           <option value="conviction" ${wlSort==='conviction'||wlSort==='pertinence'?'selected':''}>Tri: Fond. 3.0</option>
           <option value="irr" ${wlSort==='irr'?'selected':''}>Tri: TRI 2030</option>
           <option value="timing" ${wlSort==='timing'?'selected':''}>Tri: Timing</option>
@@ -8511,6 +8551,7 @@ const OMNI3_SECTOR_MODELS = {
     valMethod: "PER normalisé / EV-FCF & Cycle",
     keyMetrics: ["PER normalisé", "EV/EBITDA", "Marge brute & opé.", "CapEx / OCF", "FCF", "Position tech."],
     ignoreMetrics: ["P/B (actifs immatériels & R&D)", "Dividende seul"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.5, exitMultBase: 24
   },
   saas: {
@@ -8518,13 +8559,17 @@ const OMNI3_SECTOR_MODELS = {
     valMethod: "EV/FCF & DCF (ajusté SBC)",
     keyMetrics: ["Marge brute (>70%)", "EV/FCF & P/FCF", "Croissance CA + Marge FCF (Rule of 40)", "SBC / FCF", "Rétention / NRR"],
     ignoreMetrics: ["P/B", "PER comptable seul si SBC élevé"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.0, exitMultBase: 28
   },
   banks_fintech: {
-    id: "banks_fintech", label: "Banques, Assurances & Paiements",
-    valMethod: "P/E & P/B vs ROE (Banques) / FCF (Paiements)",
+    id: "banks_fintech", label: "Banques & Assurances",
+    valMethod: "P/E & P/B vs ROE",
     keyMetrics: ["ROE / ROTCE", "P/B vs ROE", "Rendement & Payout", "Qualité crédit / CET1", "Marge nette"],
-    ignoreMetrics: ["Dette Nette / EBITDA (non pertinent bilans financiers)", "Marge brute classique"],
+    ignoreMetrics: ["Dette Nette / EBITDA (non pertinent bilans financiers)", "Conversion FCF classique", "Marge brute classique"],
+    autoIgnoreReasons: {
+      B3_cash_conv: "Bilans bancaires/assurances : conversion FCF classique non applicable"
+    },
     usePbfVal: true, ignoreDebtEbitda: true, waccDefault: 9.2, exitMultBase: 14
   },
   industry_defense: {
@@ -8532,27 +8577,59 @@ const OMNI3_SECTOR_MODELS = {
     valMethod: "EV/EBITDA & DCF FCF",
     keyMetrics: ["ROCE & ROIC", "Marge opérationnelle", "Conversion FCF", "Carnet / Backlog", "Aftermarket"],
     ignoreMetrics: ["P/S seul (marges très variables selon contrats)"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.5, exitMultBase: 20
   },
   mining_commodities: {
     id: "mining_commodities", label: "Mines, Or & Matières Premières",
     valMethod: "NAV / P-FCF & Cycle Matières 1ères",
     keyMetrics: ["Marge FCF / AISC", "Bilan Cash Net", "Sensibilité prix métaux", "Durée de vie réserves", "CapEx maintien"],
-    ignoreMetrics: ["PER de haut de cycle (piège cyclique)", "Croissance linéaire 10A"],
+    ignoreMetrics: ["PER de haut de cycle (piège cyclique)", "Linéarité R² / croissance linéaire 10A"],
+    autoIgnoreReasons: {
+      D4_resilience: "Activité cyclique matières 1ères : régularité linéaire R² non pertinente"
+    },
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.5, exitMultBase: 14
   },
   biotech_pharma: {
-    id: "biotech_pharma", label: "Biotech & Pharmacie",
-    valMethod: "rNPV Pipeline (Biotech) / PER & FCF (Pharma)",
-    keyMetrics: ["Pipeline & Phases cliniques", "Cash runway & Dilution", "Marge brute / R&D", "Brevets", "FCF / Royalties"],
-    ignoreMetrics: ["PER court terme sur biotech pré-rentable"],
-    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.2, exitMultBase: 20
+    id: "biotech_pharma", label: "Pharma & Biotech rentable",
+    valMethod: "PER, FCF & Pipeline brevets",
+    keyMetrics: ["Pipeline & Brevets", "Marge brute / R&D", "ROIC & FCF", "Royalties", "Allocation capital"],
+    ignoreMetrics: ["P/B (brevets & R&D hors bilan)"],
+    autoIgnoreReasons: {},
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 9.0, exitMultBase: 20
+  },
+  biotech_preprofit: {
+    id: "biotech_preprofit", label: "Biotech pré-rentable (Pipeline)",
+    valMethod: "rNPV Pipeline, Trésorerie & Dilution",
+    keyMetrics: ["Trésorerie / Cash runway", "Dilution annuelle", "Croissance CA / Royalties", "Pipeline & Thèse clinique", "Partenariats"],
+    ignoreMetrics: ["PER & multiples court terme", "Reverse DCF", "ROIC historique", "Conversion FCF"],
+    autoIgnoreReasons: {
+      A1_multiples_prosp: "Biotech pré-rentable : PER prospectif non pertinent",
+      A3_hist_peers: "Biotech pré-rentable : multiples historiques non significatifs",
+      A4_reverse_dcf: "Biotech pré-rentable : Reverse DCF non applicable sur flux négatifs",
+      B2_roic_roce: "Biotech en phase R&D : ROIC historique non applicable",
+      B3_cash_conv: "Biotech en phase R&D : conversion FCF non applicable",
+      D5_reinvest_runway: "Biotech pré-rentable : ROIC × croissance non applicable"
+    },
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 10.5, exitMultBase: 18
+  },
+  reit_real_estate: {
+    id: "reit_real_estate", label: "REIT & Foncière Immobilière",
+    valMethod: "FCF/AFFO, Rendement & Qualité des loyers",
+    keyMetrics: ["FCF / AFFO & Rendement", "Résilience des loyers", "Levier foncier (≤ 6x EBITDA)", "Taux d'occupation", "Croissance loyers"],
+    ignoreMetrics: ["PER comptable (faussé par amortissements immobiliers)", "ROIC classique", "Seuil Dette/EBITDA industriel (3,2x)"],
+    autoIgnoreReasons: {
+      A1_multiples_prosp: "REIT/Foncière : PER comptable faussé par les amortissements immobiliers",
+      B2_roic_roce: "REIT/Foncière : ROIC structurellement bas sur actifs lourds (privilégier FCF/AFFO)"
+    },
+    usePbfVal: false, ignoreDebtEbitda: true, waccDefault: 8.2, exitMultBase: 16
   },
   energy_infra: {
-    id: "energy_infra", label: "Énergie, Nucléaire & Infrastructures",
+    id: "energy_infra", label: "Énergie, Nucléaire & Utilities",
     valMethod: "EV/EBITDA, Yield & Contrats LT",
     keyMetrics: ["EV/EBITDA", "Rendement & FCF", "CapEx / OCF", "Contrats LT / Régulation", "ROIC vs WACC"],
     ignoreMetrics: ["P/S seul"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.2, exitMultBase: 16
   },
   platforms_consumer: {
@@ -8560,14 +8637,29 @@ const OMNI3_SECTOR_MODELS = {
     valMethod: "DCF FCF & Multiples de qualité",
     keyMetrics: ["ROIC", "Marge brute & Pricing Power", "Croissance organique", "Conversion FCF", "Rétention clients"],
     ignoreMetrics: ["P/B (actifs de marque hors bilan)"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.8, exitMultBase: 24
   },
   royalties_asset_light: {
-    id: "royalties_asset_light", label: "Royalties, Foncières & Asset-Light",
+    id: "royalties_asset_light", label: "Royalties & Asset-Light",
     valMethod: "P/E & DCF normalisé (hors acq. foncières)",
     keyMetrics: ["Marge brute (>80%) & opé. (>50%)", "Bilan Cash Net", "Croissance actifs/royalties", "BNPA / FCF normalisé", "NAV / Terres"],
     ignoreMetrics: ["FCF annuel brut si acquisitions foncières en CapEx", "EV/EBITDA énergie classique (16x)"],
+    autoIgnoreReasons: {},
     usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 8.5, exitMultBase: 28
+  },
+  hypergrowth_pre_fcf: {
+    id: "hypergrowth_pre_fcf", label: "Hyper-croissance / Turnaround pré-FCF",
+    valMethod: "Trajectoire CA, Expansion marges & Bilan",
+    keyMetrics: ["Croissance CA organique", "Expansion marge opérationnelle", "Bilan & Liquidité", "Dilution annuelle", "Moat & Thèse"],
+    ignoreMetrics: ["ROIC historique 5A", "Conversion FCF négative", "Reverse DCF court terme"],
+    autoIgnoreReasons: {
+      A4_reverse_dcf: "Phase pré-FCF / Turnaround : Reverse DCF non applicable",
+      B2_roic_roce: "Phase pré-FCF / Turnaround : ROIC historique non représentatif",
+      B3_cash_conv: "Phase pré-FCF / Turnaround : conversion FCF non applicable",
+      D5_reinvest_runway: "Phase pré-FCF / Turnaround : ROIC × croissance non applicable"
+    },
+    usePbfVal: false, ignoreDebtEbitda: false, waccDefault: 10.0, exitMultBase: 22
   }
 };
 
@@ -8577,17 +8669,16 @@ function getOmniQualitative(ticker) {
   return {
     ...r,
     ...l,
+    sector_model: l.sector_model !== undefined ? l.sector_model : (r.sector_model || ""),
     criteria_overrides: { ...(r.criteria_overrides || {}), ...(l.criteria_overrides || {}) },
+    ignored_criteria: { ...(r.ignored_criteria || {}), ...(l.ignored_criteria || {}) },
     scenarios_2030: l.scenarios_2030 || r.scenarios_2030 || null,
     risks_matrix: l.risks_matrix || r.risks_matrix || null,
     invalidation_conditions: l.invalidation_conditions || r.invalidation_conditions || null
   };
 }
 
-function resolveOmniSectorModel(item, qualDoc, qIn = null) {
-  if (qualDoc && qualDoc.sector_model && OMNI3_SECTOR_MODELS[qualDoc.sector_model]) {
-    return OMNI3_SECTOR_MODELS[qualDoc.sector_model];
-  }
+function detectAutoOmniSectorModel(item, qIn = null) {
   const sec = (item && item.sector || "").toLowerCase();
   const sub = (item && item.subsector || "").toLowerCase();
   const nm = (item && item.name || "").toLowerCase();
@@ -8597,6 +8688,10 @@ function resolveOmniSectorModel(item, qualDoc, qIn = null) {
   const isSaas = sec.includes("logiciels") || sub.includes("saas") || sub.includes("cybersécurité");
   const gmL = qIn ? lastValid(qIn.gross_margin) : null;
   const omL = qIn ? lastValid(qIn.op_margin) : null;
+  const niL = qIn ? lastValid(qIn.net_income_m) : null;
+  const fcfL = qIn ? lastValid(qIn.fcf_m) : null;
+
+  // 1. Royalties & Asset-Light (TPL, Franco-Nevada, OR Royalties, WPM, RGLD)
   if (!isBankIns && !isSaas && (
     ["XNYS:TPL", "XNYS:FNV", "XNYS:OR", "XNYS:WPM", "XNAS:RGLD"].includes(tk) ||
     sub.includes("royalt") || nm.includes("royalt") || nt.includes("royalt") ||
@@ -8604,18 +8699,51 @@ function resolveOmniSectorModel(item, qualDoc, qIn = null) {
   )) {
     return OMNI3_SECTOR_MODELS.royalties_asset_light;
   }
-  if (sec.includes("semi-conducteurs") || sec.includes("optique")) return OMNI3_SECTOR_MODELS.semis;
-  if (sec.includes("logiciels") || sub.includes("saas") || sub.includes("cybersécurité")) return OMNI3_SECTOR_MODELS.saas;
-  if (sec.includes("banques") || sec.includes("assurances")) return OMNI3_SECTOR_MODELS.banks_fintech;
+  // 2. REIT & Foncières Immobilières (hors Utilities type Veolia/Iberdrola)
+  if (
+    sub.includes("reit") || nm.includes("reit") || nm.includes("properties") ||
+    ["XNYS:VICI", "XNYS:O", "XDFM:EMAAR"].includes(tk) ||
+    (sec.includes("immobilier") && !sub.includes("utilities"))
+  ) {
+    return OMNI3_SECTOR_MODELS.reit_real_estate;
+  }
+  // 3. Biotech pré-rentable vs Pharma / Biotech rentable
+  if (sec.includes("biotech")) {
+    const preProfit = (niL !== null && niL < 0) || (omL !== null && omL < 0) ||
+      (niL === null && ((item.lynch || "").includes("Turnaround") || nt.includes("déficitaire") || nt.includes("clinique") || nt.includes("spéculative")));
+    return preProfit ? OMNI3_SECTOR_MODELS.biotech_preprofit : OMNI3_SECTOR_MODELS.biotech_pharma;
+  }
+  if (sec.includes("santé")) return OMNI3_SECTOR_MODELS.biotech_pharma;
+  // 4. Banques & Assurances
+  if (isBankIns) return OMNI3_SECTOR_MODELS.banks_fintech;
   if (sec.includes("paiements")) {
-    // Processeurs de paiement (Adyen, Mastercard, Visa, SPGI, MCO) = modèles asset-light FCF, pas banques bilancielles
     return (sub.includes("banque") ? OMNI3_SECTOR_MODELS.banks_fintech : OMNI3_SECTOR_MODELS.platforms_consumer);
   }
+  // 5. Sociétés pré-FCF / Turnaround déficitaires (RN < 0 et FCF < 0 hors biotech/banques)
+  if (niL !== null && niL < 0 && fcfL !== null && fcfL < 0) {
+    return OMNI3_SECTOR_MODELS.hypergrowth_pre_fcf;
+  }
+  if (sec.includes("semi-conducteurs") || sec.includes("optique")) return OMNI3_SECTOR_MODELS.semis;
+  if (isSaas) return OMNI3_SECTOR_MODELS.saas;
   if (sec.includes("défense") || sec.includes("industrie") || sec.includes("chimie")) return OMNI3_SECTOR_MODELS.industry_defense;
   if (sec.includes("matériaux critiques") || sec.includes("mines")) return OMNI3_SECTOR_MODELS.mining_commodities;
-  if (sec.includes("biotech") || sec.includes("santé")) return OMNI3_SECTOR_MODELS.biotech_pharma;
   if (sec.includes("nucléaire") || sec.includes("énergie") || sec.includes("immobilier")) return OMNI3_SECTOR_MODELS.energy_infra;
   return OMNI3_SECTOR_MODELS.platforms_consumer;
+}
+
+function resolveOmniSectorModel(item, qualDoc, qIn = null) {
+  if (qualDoc && qualDoc.sector_model && OMNI3_SECTOR_MODELS[qualDoc.sector_model]) {
+    return OMNI3_SECTOR_MODELS[qualDoc.sector_model];
+  }
+  return detectAutoOmniSectorModel(item, qIn);
+}
+
+function computeOmniAutoIgnoredMap(item, sectorModel, q, fcfHealth) {
+  const out = { ...(sectorModel && sectorModel.autoIgnoreReasons ? sectorModel.autoIgnoreReasons : {}) };
+  if (fcfHealth && fcfHealth.isDistorted && !(sectorModel && sectorModel.ignoreDebtEbitda) && !out.B3_cash_conv) {
+    out.B3_cash_conv = `FCF ponctuellement comprimé par CapEx/acquisitions — neutralisé automatiquement`;
+  }
+  return out;
 }
 
 function getOmniPillarWeights() {
@@ -9298,18 +9426,34 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     autoEval.D4_resilience = { score_5: null, rationale: "Historique insuffisant pour mesurer la résilience", source: "N/D", dataType: "N/D" };
   }
 
-  // D5: Durée du potentiel de réinvestissement (2) — ROIC × croissance
-  if (roicAvg !== null && gComp.rate !== null) {
-    const s = (roicAvg >= 15 && gComp.rate >= 12) ? 4.5 : (roicAvg >= 12 && gComp.rate >= 7) ? 3.6 : (roicAvg >= 8 ? 2.6 : 1.5);
-    autoEval.D5_reinvest_runway = { score_5: clamp5(s), rationale: `ROIC ${roicAvg.toFixed(0)}% × Croissance ${gComp.rate > 0 ? "+" : ""}${gComp.rate}%`, source: srcLabel, dataType: "Modèle" };
+  // D5: Durée du potentiel de réinvestissement (2) — ROIC (ou ROE pour banques) × croissance
+  const d5Ret = sectorModel.id === "banks_fintech" ? roeAvg : roicAvg;
+  const d5Lbl = sectorModel.id === "banks_fintech" ? "ROE" : "ROIC";
+  if (d5Ret !== null && gComp.rate !== null) {
+    const s = (d5Ret >= 15 && gComp.rate >= 12) ? 4.5 : (d5Ret >= 12 && gComp.rate >= 7) ? 3.6 : (d5Ret >= 8 ? 2.6 : 1.5);
+    autoEval.D5_reinvest_runway = { score_5: clamp5(s), rationale: `${d5Lbl} ${d5Ret.toFixed(0)}% × Croissance ${gComp.rate > 0 ? "+" : ""}${gComp.rate}%`, source: srcLabel, dataType: "Modèle" };
   } else {
     autoEval.D5_reinvest_runway = { score_5: null, rationale: "Données insuffisantes", source: "N/D", dataType: "N/D" };
   }
 
   // --- PILIER E : RISQUES & ROBUSTESSE (10) ---
-  // E1: Bilan, dette, liquidité (3)
-  if (sectorModel.ignoreDebtEbitda) {
+  // E1: Bilan, dette, liquidité (3) — adapté par profil sectoriel
+  const cashLast = lastValid(q.cash_m);
+  const debtLast = lastValid(q.debt_m);
+  if (sectorModel.id === "reit_real_estate") {
+    if (ndLast !== null && isFinite(ndLast)) {
+      const s = ndLast <= 4.5 ? 4.5 : ndLast <= 6.0 ? 3.8 : ndLast <= 7.5 ? 2.8 : 1.4;
+      autoEval.E1_balance_sheet = { score_5: clamp5(s), rationale: `REIT — Dette Nette / EBITDA : ${ndLast.toFixed(2)}x (repère foncier ≤ 6x)`, source: srcLabel, dataType: "Sectorisé" };
+    } else {
+      autoEval.E1_balance_sheet = { score_5: null, rationale: "Levier immobilier indisponible", source: "N/D", dataType: "N/D" };
+    }
+  } else if (sectorModel.ignoreDebtEbitda) {
     autoEval.E1_balance_sheet = { score_5: roeAvg != null ? clamp5(roeAvg >= 12 ? 3.8 : 2.8) : null, rationale: "Secteur financier : Dette/EBITDA ignoré (évalué via solvabilité/ROE)", source: srcLabel, dataType: "Modèle" };
+  } else if (sectorModel.id === "biotech_preprofit" && cashLast !== null && debtLast !== null) {
+    const netCash = cashLast - debtLast;
+    const ratioCD = debtLast > 0 ? cashLast / debtLast : (cashLast > 0 ? 5 : 0);
+    const s = netCash > 0 ? (ratioCD >= 2.5 ? 4.6 : 4.0) : (ratioCD >= 0.7 ? 2.6 : 1.3);
+    autoEval.E1_balance_sheet = { score_5: clamp5(s), rationale: `Biotech — Trésorerie ${fmtCompactMoneyM(cashLast)} vs Dette ${fmtCompactMoneyM(debtLast)} (${netCash >= 0 ? "Cash net" : "Dette nette"})`, source: srcLabel, dataType: "Sectorisé" };
   } else if (ndLast !== null && isFinite(ndLast)) {
     const s = ndLast < 0 ? 4.9 : ndLast <= 1.0 ? 4.3 : ndLast <= 2.0 ? 3.4 : ndLast <= 3.0 ? 2.1 : 0.8;
     autoEval.E1_balance_sheet = { score_5: clamp5(s), rationale: `Dette Nette / EBITDA : ${ndLast.toFixed(2)}x${ndLast < 0 ? " (Cash net)" : ""}`, source: srcLabel, dataType: "Réel" };
@@ -9348,31 +9492,64 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     dataType: beta1y ? "Réel" : "Modèle"
   };
 
-  // --- ASSEMBLAGE DES 5 PILIERS AVEC OVERRIDES UTILISATEUR & GESTION STRICTE N/D ---
+  // --- ASSEMBLAGE DES 5 PILIERS AVEC PROFIL ADAPTATIF, CRITÈRES N/A AUTO/MANUELS & OVERRIDES ---
   const customPillarW = getOmniPillarWeights();
   const overrides = (qualDoc && qualDoc.criteria_overrides) || {};
+  const ignoredMap = (qualDoc && qualDoc.ignored_criteria) || {};
+  const autoIgnoreMap = computeOmniAutoIgnoredMap(item, sectorModel, q, fcfHealth);
+  const autoSectorModel = detectAutoOmniSectorModel(item, q);
+  const sectorModelForced = !!(qualDoc && qualDoc.sector_model && OMNI3_SECTOR_MODELS[qualDoc.sector_model]);
+
   let totalCoveredWeight = 0;
+  let totalApplicableWeight = 0;
   let totalWeightedPoints = 0;
   let totalCoveredRawPts = 0;
   let anyLowPillarCov = false;
+  let autoIgnoredCount = 0;
+  let manualIgnoredCount = 0;
 
   const pillarsOut = OMNI3_CONFIG.pillars.map(pDef => {
     const pTargetW = customPillarW[pDef.id] ?? OMNI3_CONFIG.defaultPillarWeights[pDef.id];
     const pDefSum = pDef.criteria.reduce((s, c) => s + c.weight, 0);
     const scaleFactor = pDefSum > 0 ? (pTargetW / pDefSum) : 1;
 
-    let pCovW = 0, pEarned = 0;
+    let pCovW = 0, pEarned = 0, pApplicableW = 0, pIgnoredCount = 0;
     const critList = pDef.criteria.map(cDef => {
       const effW = +(cDef.weight * scaleFactor).toFixed(2);
       const ov = overrides[cDef.id];
       const auto = autoEval[cDef.id] || { score_5: null, rationale: "Donnée indisponible", source: "N/D", dataType: "N/D" };
       const isOverridden = !!(ov && ov.score_5 !== undefined && ov.score_5 !== null && isFinite(Number(ov.score_5)));
-      const score_5 = isOverridden ? clamp5(ov.score_5) : auto.score_5;
-      const pts = score_5 !== null ? +((effW * score_5) / 5).toFixed(2) : null;
-      if (score_5 !== null) {
-        pCovW += effW;
-        pEarned += pts;
+      const manualIgnState = ignoredMap[cDef.id]; // true = ignoré manuel, false = réactivé manuel, undefined = auto
+      const autoIgnReason = autoIgnoreMap[cDef.id] || "";
+      const isManuallyIgnored = manualIgnState === true;
+      const isAutoIgnored = !isManuallyIgnored && !isOverridden && manualIgnState !== false && !!autoIgnReason;
+      const isIgnored = isManuallyIgnored || isAutoIgnored;
+      const isForcedActive = !isIgnored && manualIgnState === false && !!autoIgnReason;
+
+      let score_5 = null;
+      let pts = null;
+      if (isIgnored) {
+        pIgnoredCount++;
+        if (isManuallyIgnored) manualIgnoredCount++;
+        else autoIgnoredCount++;
+      } else {
+        pApplicableW += effW;
+        score_5 = isOverridden ? clamp5(ov.score_5) : auto.score_5;
+        pts = score_5 !== null ? +((effW * score_5) / 5).toFixed(2) : null;
+        if (score_5 !== null) {
+          pCovW += effW;
+          pEarned += pts;
+        }
       }
+
+      const rationaleOut = isManuallyIgnored
+        ? "Critère ignoré manuellement (non pertinent pour cette valeur)"
+        : isAutoIgnored
+        ? `N/A auto — ${autoIgnReason}`
+        : isOverridden
+        ? (ov.rationale || "Note personnalisée OmniAnalyst")
+        : auto.rationale;
+
       return {
         id: cDef.id,
         name: cDef.name,
@@ -9380,21 +9557,27 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
         weight: effW,
         score_5,
         pts,
-        isOverridden,
-        rationale: isOverridden ? (ov.rationale || "Note personnalisée OmniAnalyst") : auto.rationale,
-        source: isOverridden ? (ov.source || qualDoc.author || "OmniAnalyst Import") : auto.source,
-        date: isOverridden ? (ov.date || qualDoc.updated_at || dateLabel) : dateLabel,
-        dataType: isOverridden ? "Qualitatif / Import" : auto.dataType
+        isOverridden: !isIgnored && isOverridden,
+        isIgnored,
+        isAutoIgnored,
+        isManuallyIgnored,
+        isForcedActive,
+        autoIgnReason,
+        rationale: rationaleOut,
+        source: isManuallyIgnored ? "Réglage manuel" : isAutoIgnored ? `Profil ${sectorModel.label}` : (isOverridden ? (ov.source || qualDoc.author || "OmniAnalyst Import") : auto.source),
+        date: (isManuallyIgnored || isOverridden) ? ((ov && ov.date) || qualDoc.updated_at || dateLabel) : dateLabel,
+        dataType: isManuallyIgnored ? "N/A (manuel)" : isAutoIgnored ? "N/A (auto)" : (isOverridden ? "Qualitatif / Import" : auto.dataType)
       };
     });
 
-    const pCoveragePct = pTargetW > 0 ? Math.round((pCovW / pTargetW) * 100) : 0;
-    if (pCoveragePct < 35) anyLowPillarCov = true;
-    // Score pilier renormalisé sur le poids couvert (jamais 0 pour les N/D)
+    const pCoveragePct = pApplicableW > 0 ? Math.round((pCovW / pApplicableW) * 100) : 100;
+    if (pApplicableW > 0 && pCoveragePct < 35) anyLowPillarCov = true;
+    // Score pilier renormalisé sur le poids couvert (les critères N/A sont sortis du dénominateur sans pénalité)
     const pNormPts = pCovW > 0 ? +((pEarned / pCovW) * pTargetW).toFixed(1) : null;
     const pPct100 = pNormPts !== null && pTargetW > 0 ? Math.round((pNormPts / pTargetW) * 100) : null;
 
     totalCoveredWeight += pCovW;
+    totalApplicableWeight += pApplicableW;
     totalCoveredRawPts += pEarned;
     if (pNormPts !== null) totalWeightedPoints += pNormPts;
 
@@ -9404,6 +9587,8 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
       short: pDef.short,
       color: pDef.color,
       weight: pTargetW,
+      applicableWeight: +pApplicableW.toFixed(1),
+      ignoredCount: pIgnoredCount,
       coveredWeight: +pCovW.toFixed(1),
       coveragePct: pCoveragePct,
       earnedRaw: +pEarned.toFixed(1),
@@ -9413,7 +9598,7 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     };
   });
 
-  const coveragePct = Math.round(Math.min(100, totalCoveredWeight));
+  const coveragePct = totalApplicableWeight > 0 ? Math.round(Math.min(100, (totalCoveredWeight / totalApplicableWeight) * 100)) : 0;
   const provisional = coveragePct < 65 || anyLowPillarCov || !!(analytics && analytics.isPreview);
   // Note fondamentale /100 basée sur la somme des piliers couverts (renormalisée si un pilier entier est N/D)
   const validPillarW = pillarsOut.filter(p => p.scorePts !== null).reduce((s, p) => s + p.weight, 0);
@@ -9444,6 +9629,11 @@ function computeOmni3Evaluation(item, analytics, reg, cons, tech, nf, wf, redFla
     scenarios,
     revDcf,
     sectorModel,
+    autoSectorModel,
+    sectorModelForced,
+    autoIgnoredCount,
+    manualIgnoredCount,
+    ignoredCount: autoIgnoredCount + manualIgnoredCount,
     lynchType: qualDoc.lynch_type || item.lynch || "Stalwart",
     earningsCashDivergence,
     fcfConvPct,
@@ -9583,6 +9773,9 @@ function setOmniCriterionOverride(ticker, critId, scoreVal) {
     const prev = doc.criteria_overrides[critId] || {};
     const ratEl = document.getElementById("omniCritRatInput");
     const srcEl = document.getElementById("omniCritSrcInput");
+    if (doc.ignored_criteria && doc.ignored_criteria[critId] === true) {
+      delete doc.ignored_criteria[critId];
+    }
     doc.criteria_overrides[critId] = {
       score_5: Number(scoreVal),
       rationale: (ratEl && ratEl.value.trim()) || prev.rationale || "Évaluation manuelle OmniAnalyst",
@@ -9615,6 +9808,55 @@ function saveOmniCriterionText(ticker, critId) {
   saveLocalState();
   renderStockModal();
   showToast("💾 Justification sauvegardée");
+}
+
+function setOmniSectorModelOverride(ticker, modelId) {
+  state.omniQualitative = state.omniQualitative || {};
+  const doc = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {}, ignored_criteria: {} };
+  if (!modelId || modelId === "auto") {
+    delete doc.sector_model;
+    showToast("↩️ Profil sectoriel remis en détection Auto");
+  } else if (OMNI3_SECTOR_MODELS[modelId]) {
+    doc.sector_model = modelId;
+    showToast(`🏭 Profil appliqué : ${OMNI3_SECTOR_MODELS[modelId].label}`);
+  }
+  doc.updated_at = new Date().toISOString().slice(0, 10);
+  state.omniQualitative[ticker] = doc;
+  saveLocalState();
+  renderStockModal();
+  render();
+}
+
+function toggleOmniCriterionIgnore(ticker, critId, mode) {
+  state.omniQualitative = state.omniQualitative || {};
+  const doc = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {}, ignored_criteria: {} };
+  doc.ignored_criteria = doc.ignored_criteria || {};
+  if (mode === "ignore") {
+    doc.ignored_criteria[critId] = true;
+    showToast(`🚫 Critère ${critId} exclu (N/A) — poids redistribué`);
+  } else if (mode === "force_active") {
+    doc.ignored_criteria[critId] = false;
+    showToast(`↺ Critère ${critId} réactivé manuellement`);
+  } else {
+    delete doc.ignored_criteria[critId];
+    showToast(`↩️ Critère ${critId} remis en gestion Auto`);
+  }
+  doc.updated_at = new Date().toISOString().slice(0, 10);
+  state.omniQualitative[ticker] = doc;
+  saveLocalState();
+  renderStockModal();
+  render();
+}
+
+function resetOmniAdaptiveRules(ticker) {
+  if (!state.omniQualitative || !state.omniQualitative[ticker]) return;
+  delete state.omniQualitative[ticker].sector_model;
+  delete state.omniQualitative[ticker].ignored_criteria;
+  state.omniQualitative[ticker].updated_at = new Date().toISOString().slice(0, 10);
+  saveLocalState();
+  renderStockModal();
+  render();
+  showToast("↩️ Profil et critères N/A remis en mode Auto");
 }
 
 function saveOmniScenariosForm(e, ticker) {
@@ -9816,8 +10058,9 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
         <div class="space-y-0.5">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-xs font-extrabold text-white">🎯 OmniAnalyst 3.0</span>
-            <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">${o3.sectorModel.label}</span>
+            <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${o3.sectorModelForced ? 'bg-violet-500/25 text-violet-200 border border-violet-400/45' : 'bg-slate-800 text-sky-300 border border-slate-700'}">${o3.sectorModelForced ? '🎛️ ' : ''}${o3.sectorModel.label}</span>
             <span class="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300">${o3.lynchType}</span>
+            ${o3.ignoredCount > 0 ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700" title="${o3.autoIgnoredCount} auto • ${o3.manualIgnoredCount} manuel(s) — exclus sans pénaliser la note ni la confiance">🚫 ${o3.ignoredCount} N/A</span>` : ""}
             ${o3.provisional ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40" title="Certains critères qualitatifs sont N/D (non assimilés à zéro)">⚠️ Provisoire • Couv. ${o3.coveragePct}%</span>` : `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">✓ Complet (${o3.coveragePct}%)</span>`}
           </div>
           <div class="text-[10.5px] text-slate-400">Séparation stricte : Fondamental (/100) • Confiance (/100) • Timing (/10) • Fit Portefeuille</div>
@@ -9926,10 +10169,24 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
   if (activeOmniSubTab === "scorecard") {
     subHtml = `
       <div class="space-y-2.5 text-xs">
+        <div class="glass-card p-3 space-y-2 border border-teal-500/25">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="text-[11px] font-bold text-teal-300">🏭 Profil quantitatif adaptatif ${o3.ignoredCount > 0 ? `<span class="text-[10px] font-semibold text-slate-300">(${o3.autoIgnoredCount} N/A auto${o3.manualIgnoredCount ? ` • ${o3.manualIgnoredCount} manuel` : ""})</span>` : `<span class="text-[10px] font-normal text-slate-400">(100% auto)</span>`}</div>
+            ${(o3.sectorModelForced || o3.manualIgnoredCount > 0) ? `<button type="button" onclick="resetOmniAdaptiveRules('${escJsAttr(ticker)}')" class="text-[10px] font-bold text-amber-300 underline">↩️ Remettre Auto</button>` : ""}
+          </div>
+          <div class="flex items-center gap-2">
+            <select onchange="setOmniSectorModelOverride('${escJsAttr(ticker)}', this.value)" class="flex-1 p-1.5 text-[11px] font-semibold">
+              <option value="auto" ${!o3.sectorModelForced ? 'selected' : ''}>🤖 Auto — ${escHtml(o3.autoSectorModel ? o3.autoSectorModel.label : o3.sectorModel.label)}</option>
+              ${Object.values(OMNI3_SECTOR_MODELS).map(m => `<option value="${m.id}" ${o3.sectorModelForced && o3.sectorModel.id === m.id ? 'selected' : ''}>🎛️ ${escHtml(m.label)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="text-[10px] text-slate-400 leading-snug">Les indicateurs inadaptés à ce profil sont neutralisés automatiquement (<b>N/A auto</b>) sans pénaliser la note ni la confiance. Cliquez sur un critère ci-dessous pour forcer <b>🚫 Ignorer</b> ou <b>↺ Réactiver</b>.</div>
+        </div>
+
         <div class="glass-card p-3 space-y-2">
           <div class="flex items-center justify-between">
             <span class="font-bold text-white">Contribution des 5 Piliers (Formule : Poids × Note/5)</span>
-            <span class="text-[10px] text-slate-400">Cliquez un critère pour éditer / sourcer</span>
+            <span class="text-[10px] text-slate-400">Cliquez un critère pour éditer / ignorer</span>
           </div>
           ${o3.pillars.map(p => {
             const pct = p.score100 ?? 0;
@@ -9953,44 +10210,56 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
             </div>
             ${p.criteria.map(c => {
               const isOpen = activeOmniCritId === c.id;
-              const badgeCls = c.score_5 === null
+              const badgeCls = c.isIgnored
+                ? (c.isManuallyIgnored ? "bg-amber-500/15 text-amber-300 border-amber-500/35" : "bg-violet-500/15 text-violet-200 border-violet-500/35")
+                : c.score_5 === null
                 ? "bg-slate-800 text-slate-400 border-slate-700"
                 : c.score_5 >= 4 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
                 : c.score_5 >= 3 ? "bg-sky-500/20 text-sky-300 border-sky-500/35"
                 : c.score_5 >= 2 ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
                 : "bg-rose-500/20 text-rose-300 border-rose-500/35";
+              const badgeLbl = c.isManuallyIgnored ? "N/A manuel" : c.isAutoIgnored ? "N/A auto" : (c.score_5 !== null ? c.score_5.toFixed(1).replace(".", ",") + "/5" : "N/D");
+              const subLbl = c.isIgnored ? "Non pénalisant" : (c.pts !== null ? c.pts.toFixed(1).replace(".", ",") + " pts" : "Exclu (N/D)");
               return `
-                <div class="rounded-xl bg-slate-900/65 border ${isOpen ? 'border-sky-500/50' : 'border-slate-800/70'} p-2 space-y-1.5">
+                <div class="rounded-xl bg-slate-900/65 border ${isOpen ? 'border-sky-500/50' : 'border-slate-800/70'} ${c.isIgnored && !isOpen ? 'opacity-75' : ''} p-2 space-y-1.5">
                   <div onclick="activeOmniCritId=(activeOmniCritId==='${c.id}'?null:'${c.id}');renderStockModal()" class="flex items-center justify-between gap-2 cursor-pointer">
                     <div class="min-w-0">
-                      <div class="font-semibold text-slate-100 text-[11px] flex items-center gap-1.5 flex-wrap">
+                      <div class="font-semibold ${c.isIgnored ? 'text-slate-400 line-through' : 'text-slate-100'} text-[11px] flex items-center gap-1.5 flex-wrap">
                         <span>${c.name}</span>
-                        <span class="text-[9px] text-slate-400">(${c.weight} pts)</span>
+                        <span class="text-[9px] text-slate-400 no-underline">(${c.weight} pts)</span>
                         ${c.isOverridden ? `<span class="text-[8.5px] px-1 rounded bg-sky-500/25 text-sky-200 font-bold">Perso</span>` : ""}
+                        ${c.isForcedActive ? `<span class="text-[8.5px] px-1 rounded bg-teal-500/20 text-teal-200 font-bold">Réactivé</span>` : ""}
                       </div>
-                      <div class="text-[10px] text-slate-400 truncate">${c.rationale}</div>
+                      <div class="text-[10px] text-slate-400 truncate">${escHtml(c.rationale)}</div>
                     </div>
                     <div class="shrink-0 text-right">
-                      <span class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border ${badgeCls}">${c.score_5 !== null ? c.score_5.toFixed(1).replace(".", ",") + "/5" : "N/D"}</span>
-                      <div class="text-[9px] text-slate-500 mt-0.5">${c.pts !== null ? c.pts.toFixed(1).replace(".", ",") + " pts" : "Exclu"}</div>
+                      <span class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg border ${badgeCls}">${badgeLbl}</span>
+                      <div class="text-[9px] text-slate-500 mt-0.5">${subLbl}</div>
                     </div>
                   </div>
                   ${isOpen ? `
                     <div class="pt-2 border-t border-slate-800 space-y-2 text-[10.5px]">
                       <div class="flex items-center justify-between text-slate-400 flex-wrap gap-1">
-                        <span>Source : <b class="text-slate-200">${c.source}</b> (${c.date})</span>
+                        <span>Source : <b class="text-slate-200">${escHtml(c.source)}</b> (${c.date})</span>
                         <span>Type : <b class="text-sky-300">${c.dataType}</b></span>
                       </div>
                       <div class="flex items-center gap-1 flex-wrap">
                         <span class="text-slate-400 mr-1">Noter (0–5) :</span>
-                        ${[0, 1, 2, 3, 4, 5].map(v => `<button type="button" onclick="setOmniCriterionOverride('${ticker}','${c.id}',${v})" class="px-2 py-0.5 rounded-md font-extrabold ${c.isOverridden && Math.round(c.score_5)===v ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'}">${v}</button>`).join("")}
-                        ${c.isOverridden ? `<button type="button" onclick="setOmniCriterionOverride('${ticker}','${c.id}','auto')" class="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 font-semibold ml-auto">↩️ Auto</button>` : ""}
+                        ${[0, 1, 2, 3, 4, 5].map(v => `<button type="button" onclick="setOmniCriterionOverride('${escJsAttr(ticker)}','${c.id}',${v})" class="px-2 py-0.5 rounded-md font-extrabold ${c.isOverridden && Math.round(c.score_5)===v ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'}">${v}</button>`).join("")}
+                        ${c.isOverridden ? `<button type="button" onclick="setOmniCriterionOverride('${escJsAttr(ticker)}','${c.id}','auto')" class="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 font-semibold">↩️ Auto</button>` : ""}
+                        ${c.isManuallyIgnored
+                          ? `<button type="button" onclick="toggleOmniCriterionIgnore('${escJsAttr(ticker)}','${c.id}','auto')" class="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 font-bold ml-auto">↺ Réactiver</button>`
+                          : c.isAutoIgnored
+                          ? `<button type="button" onclick="toggleOmniCriterionIgnore('${escJsAttr(ticker)}','${c.id}','force_active')" class="px-2 py-0.5 rounded-md bg-teal-500/20 text-teal-200 border border-teal-500/35 font-bold ml-auto">↺ Réactiver quand même</button>`
+                          : `<button type="button" onclick="toggleOmniCriterionIgnore('${escJsAttr(ticker)}','${c.id}','ignore')" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/35 font-bold ml-auto">🚫 Ignorer (N/A)</button>`
+                        }
+                        ${c.isForcedActive ? `<button type="button" onclick="toggleOmniCriterionIgnore('${escJsAttr(ticker)}','${c.id}','auto')" class="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-200 font-semibold">↩️ Auto (N/A)</button>` : ""}
                       </div>
                       <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         <input id="omniCritRatInput" value="${(c.rationale || "").replace(/"/g, "&quot;")}" placeholder="Justification / preuve chiffrée..." class="p-1.5 text-[10.5px]" />
                         <div class="flex gap-1">
                           <input id="omniCritSrcInput" value="${(c.source || "").replace(/"/g, "&quot;")}" placeholder="Source (ex. 10-K 2025)" class="flex-1 p-1.5 text-[10.5px]" />
-                          <button type="button" onclick="saveOmniCriterionText('${ticker}','${c.id}')" class="px-2.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 font-bold">💾</button>
+                          <button type="button" onclick="saveOmniCriterionText('${escJsAttr(ticker)}','${c.id}')" class="px-2.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 font-bold">💾</button>
                         </div>
                       </div>
                     </div>
@@ -10129,11 +10398,19 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
           ` : ""}
         </div>
 
-        <div class="glass-card p-3.5 space-y-2">
-          <div class="font-bold text-teal-300">🏭 Modèle Sectoriel Adaptatif : ${o3.sectorModel.label}</div>
+        <div class="glass-card p-3.5 space-y-2 border border-teal-500/25">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="font-bold text-teal-300">🏭 Modèle Sectoriel Adaptatif : ${o3.sectorModel.label}</div>
+            ${(o3.sectorModelForced || o3.manualIgnoredCount > 0) ? `<button type="button" onclick="resetOmniAdaptiveRules('${escJsAttr(ticker)}')" class="text-[10px] text-amber-300 font-bold underline">↩️ Remettre Auto</button>` : `<span class="text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">Auto</span>`}
+          </div>
+          <select onchange="setOmniSectorModelOverride('${escJsAttr(ticker)}', this.value)" class="w-full p-1.5 text-[11px] font-semibold">
+            <option value="auto" ${!o3.sectorModelForced ? 'selected' : ''}>🤖 Auto — ${escHtml(o3.autoSectorModel ? o3.autoSectorModel.label : o3.sectorModel.label)}</option>
+            ${Object.values(OMNI3_SECTOR_MODELS).map(m => `<option value="${m.id}" ${o3.sectorModelForced && o3.sectorModel.id === m.id ? 'selected' : ''}>🎛️ ${escHtml(m.label)}</option>`).join("")}
+          </select>
           <div class="text-[10.5px] text-slate-300"><b>Méthode de valo :</b> ${o3.sectorModel.valMethod}</div>
           <div class="flex flex-wrap gap-1">${o3.sectorModel.keyMetrics.map(m => `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 text-[10px]">✓ ${m}</span>`).join("")}</div>
           <div class="text-[10px] text-amber-300"><b>Métriques à ignorer / nuancer :</b> ${o3.sectorModel.ignoreMetrics.join(" • ")}</div>
+          ${o3.ignoredCount > 0 ? `<div class="text-[10px] text-violet-200 bg-violet-500/10 border border-violet-500/30 rounded-lg px-2 py-1">🚫 <b>${o3.ignoredCount} critère(s) neutralisé(s)</b> (${o3.autoIgnoredCount} auto, ${o3.manualIgnoredCount} manuel) — exclus du dénominateur sans pénaliser la note ni la confiance.</div>` : ""}
         </div>
       </div>
     `;
