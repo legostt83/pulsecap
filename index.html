@@ -1437,6 +1437,7 @@ let activeThesisRunning = false;
 let activeThesisSteps = [];
 let activeThesisEditPillar = null;
 let activeThesisCompareIds = [null, null];
+let lastThesisTransferDiff = null;
 let activeShowBalanceInfo = false;
 let activeDiscoverBalanceInfo = false;
 let activeRegZoom = null;
@@ -9788,6 +9789,7 @@ function setOmniCriterionOverride(ticker, critId, scoreVal) {
   state.omniQualitative[ticker] = doc;
   saveLocalState();
   renderStockModal();
+  render();
 }
 
 function saveOmniCriterionText(ticker, critId) {
@@ -9807,6 +9809,7 @@ function saveOmniCriterionText(ticker, critId) {
   state.omniQualitative[ticker] = doc;
   saveLocalState();
   renderStockModal();
+  render();
   showToast("💾 Justification sauvegardée");
 }
 
@@ -10152,6 +10155,33 @@ function renderOmni3TabBody(source, ticker, item, analytics, o3, balM, simFitM, 
       </div>
 
       ${o3.fcfHealth && o3.fcfHealth.isDistorted ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200">ℹ️ <b>Relais BNPA actif :</b> ${o3.fcfHealth.reason}. Les scénarios 2030, le Reverse DCF et la croissance utilisent le BNPA pour éviter un faux décrochage.</div>` : ""}
+      ${(lastThesisTransferDiff && lastThesisTransferDiff.ticker === ticker) ? (() => {
+        const d = lastThesisTransferDiff;
+        const fDelta = (d.beforeFund != null && d.afterFund != null) ? (d.afterFund - d.beforeFund) : 0;
+        const cDelta = (d.beforeConf != null && d.afterConf != null) ? (d.afterConf - d.beforeConf) : 0;
+        const covDelta = (d.beforeCov != null && d.afterCov != null) ? (d.afterCov - d.beforeCov) : 0;
+        const verdictChanged = d.beforeVerdict && d.afterVerdict && d.beforeVerdict !== d.afterVerdict;
+        const portChanged = d.beforePortStatus && d.afterPortStatus && d.beforePortStatus !== d.afterPortStatus;
+        const whySame = !verdictChanged
+          ? (d.lockStatus ? "Statut portefeuille verrouillé en manuel (🔒)." : d.autoPortOff ? "Mode Portefeuille sur ✏️ Manuel." : "Recommandation inchangée : le Pilier A (Prix/TRI) n'est pas modifié par le transfert qualitatif.")
+          : "";
+        return `
+          <div class="text-[10.5px] px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/45 text-emerald-100 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-extrabold text-emerald-300">✅ Transfert Thèse → Omni 3.0 appliqué (${d.copied} critère${d.copied > 1 ? "s" : ""}${d.autoSavedThesis ? " • Thèse sauvegardée" : ""})</span>
+              <button type="button" onclick="lastThesisTransferDiff=null;renderStockModal()" class="text-emerald-300 font-bold px-1">✕</button>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap text-[10px]">
+              ${d.beforeFund != null && d.afterFund != null ? `<span>Fond. : <b>${d.beforeFund} → ${d.afterFund}</b>${fDelta ? ` <span class="${fDelta > 0 ? 'text-emerald-300' : 'text-rose-300'} font-bold">(${fDelta > 0 ? '+' : ''}${fDelta})</span>` : ""}</span>` : ""}
+              ${d.beforeCov != null && d.afterCov != null ? `<span>• Couv. : <b>${d.beforeCov}% → ${d.afterCov}%</b>${covDelta ? ` <span class="text-sky-300 font-bold">(${covDelta > 0 ? '+' : ''}${covDelta}%)</span>` : ""}</span>` : ""}
+              ${d.beforeConf != null && d.afterConf != null ? `<span>• Conf. : <b>${d.beforeConf}% → ${d.afterConf}%</b>${cDelta ? ` <span class="text-sky-300 font-bold">(${cDelta > 0 ? '+' : ''}${cDelta}%)</span>` : ""}</span>` : ""}
+            </div>
+            ${verdictChanged ? `<div class="text-[10px] text-white">Recommandation : <b>${escHtml(d.beforeVerdict)}</b> → <b class="text-emerald-300">${escHtml(d.afterVerdict)}</b></div>` : ""}
+            ${portChanged ? `<div class="text-[10px] text-white">Action Portefeuille : <b>${escHtml(d.beforePortStatus)}</b> → <b class="text-emerald-300">${escHtml(d.afterPortStatus)}</b></div>` : ""}
+            ${whySame ? `<div class="text-[9.5px] text-emerald-200/85">${whySame}</div>` : ""}
+          </div>
+        `;
+      })() : ""}
 
       <!-- SOUS-NAVIGATION INTERNE OMNI 3.0 -->
       <div class="flex gap-1.5 overflow-x-auto pill-scroll pt-0.5">
@@ -15072,10 +15102,11 @@ function updateThesisPillarManual(e, source, ticker, pillarId) {
   showToast(`✅ Pilier mis à jour — Thèse ${scored.thesisScore}/100`);
 }
 
-function saveThesisSnapshot(source, ticker) {
+function saveThesisSnapshot(source, ticker, silent = false) {
   const item = (state[source] || []).find(x => x.ticker === ticker);
   if (!item || !activeThesisDraft || !activeThesisDraft.hasReport) {
-    return showToast("Lancez ou importez une recherche de thèse avant de sauvegarder", true);
+    if (!silent) showToast("Lancez ou importez une recherche de thèse avant de sauvegarder", true);
+    return false;
   }
   const analytics = getStockAnalytics(item);
   const q = normalizeQuantForDisplay(item, analytics);
@@ -15147,7 +15178,9 @@ function saveThesisSnapshot(source, ticker) {
   activeThesisDraft._fromSnapshotId = uid;
   activeThesisDraft._isDirty = false;
   saveLocalState();
+  if (silent) return true;
   renderStockModal();
+  render();
 
   // Alerte immédiate si dégradation >= 10 pts par rapport au snapshot précédent
   const hist = loadThesisHistory(ticker);
@@ -15155,10 +15188,11 @@ function saveThesisSnapshot(source, ticker) {
     const diff = snapshot.thesis_score - hist[1].thesis_score;
     if (diff <= -10) {
       showToast(`⚠️ Alerte Thèse : baisse de ${diff} pts vs snapshot précédent (${hist[1].thesis_score} → ${snapshot.thesis_score}) !`, true);
-      return;
+      return true;
     }
   }
   showToast(`💾 Snapshot immuable sauvegardé (${snapshot.thesis_score}/100 • ${nowIso.slice(0, 10)}) !`);
+  return true;
 }
 
 function loadThesisSnapshotIntoDraft(ticker, snapId) {
@@ -15224,9 +15258,33 @@ function exportThesisReport(ticker, snapId = null) {
   showToast("📤 Rapport de thèse exporté en JSON");
 }
 
-function transferThesisToOmni3(ticker) {
+function transferThesisToOmni3(ticker, sourceArg = null) {
   if (!activeThesisDraft || !activeThesisDraft.pillar_scores) return;
-  if (!confirm("Transférer les piliers qualitatifs documentés de cette Thèse (Moat, TAM, Gouvernance, Innovation, Risques) vers les surcharges OmniAnalyst 3.0 ? Cette action est réversible dans l'onglet Omni 3.0.")) return;
+  if (!confirm("Transférer les piliers qualitatifs documentés de cette Thèse (Moat, TAM, Gouvernance, Innovation, Risques) vers OmniAnalyst 3.0 ? La thèse sera aussi sauvegardée si besoin. Action réversible dans l'onglet Omni 3.0.")) return;
+
+  // Retrouve l'actif et son conteneur (portfolio / wl1 / wl2)
+  let srcKey = sourceArg || (activeModalStock && activeModalStock.ticker === ticker ? activeModalStock.source : null);
+  let item = srcKey ? (state[srcKey] || []).find(x => x.ticker === ticker) : null;
+  if (!item) {
+    for (const k of ["portfolio", "wl1", "wl2"]) {
+      const found = (state[k] || []).find(x => x.ticker === ticker);
+      if (found) { srcKey = k; item = found; break; }
+    }
+  }
+
+  // Photographie AVANT transfert
+  const beforeSc = (item && item.price > 0) ? getUnifiedStockScores(item) : null;
+  const beforeO3 = beforeSc && beforeSc.omni3;
+  const beforePm = srcKey === "portfolio" ? computePortfolioMetrics() : null;
+  const beforePortRow = beforePm ? beforePm.rows.find(r => r.ticker === ticker) : null;
+
+  // 1. Sauvegarde auto de la thèse si nouvelle ou modifiée (pour Invalidation & Reclassement WL)
+  let autoSavedThesis = false;
+  if (srcKey && activeThesisDraft.hasReport && (activeThesisDraft._isDirty || !activeThesisDraft._fromSnapshotId)) {
+    autoSavedThesis = !!saveThesisSnapshot(srcKey, ticker, true);
+  }
+
+  // 2. Copie des 5 piliers qualitatifs + réactivation s'ils avaient été ignorés
   const p = activeThesisDraft.pillar_scores;
   const mapping = [
     ["C_moat", "D1_moat"],
@@ -15236,14 +15294,18 @@ function transferThesisToOmni3(ticker) {
     ["H_risk", "E2_op_conc"]
   ];
   state.omniQualitative = state.omniQualitative || {};
-  state.omniQualitative[ticker] = state.omniQualitative[ticker] || { criteria_overrides: {} };
-  state.omniQualitative[ticker].criteria_overrides = state.omniQualitative[ticker].criteria_overrides || {};
+  state.omniQualitative[ticker] = state.omniQualitative[ticker] || { schema_version: "omni_3.0", criteria_overrides: {}, ignored_criteria: {} };
+  const qDoc = state.omniQualitative[ticker];
+  qDoc.criteria_overrides = qDoc.criteria_overrides || {};
+  qDoc.ignored_criteria = qDoc.ignored_criteria || {};
+
   let copied = 0;
   const today = new Date().toISOString().slice(0, 10);
   mapping.forEach(([thKey, o3Key]) => {
     const src = p[thKey];
     if (src && src.score_5 !== null && src.score_5 !== undefined && isFinite(Number(src.score_5))) {
-      state.omniQualitative[ticker].criteria_overrides[o3Key] = {
+      if (qDoc.ignored_criteria[o3Key] === true) delete qDoc.ignored_criteria[o3Key];
+      qDoc.criteria_overrides[o3Key] = {
         score_5: +Number(src.score_5).toFixed(1),
         rationale: `[Transféré depuis Thèse] ${src.rationale || ""}`.trim(),
         source: src.source || "Onglet Thèse",
@@ -15253,9 +15315,78 @@ function transferThesisToOmni3(ticker) {
     }
   });
   if (copied === 0) return showToast("Aucun pilier qualitatif noté à transférer (tous N/D)", true);
-  saveLocalState();
+
+  qDoc.updated_at = today;
+  saveLocalState(); // vide aussi _scoreCache
+
+  // 3. Recalcul immédiat APRÈS transfert + mise à jour des caches WL / scoreHistory
+  const afterSc = (item && item.price > 0) ? getUnifiedStockScores(item) : null;
+  const afterO3 = afterSc && afterSc.omni3;
+  const afterPm = (srcKey === "portfolio" || srcKey === "wl1" || srcKey === "wl2") ? computePortfolioMetrics() : null;
+  const afterPortRow = (srcKey === "portfolio" && afterPm) ? afterPm.rows.find(r => r.ticker === ticker) : null;
+
+  let extraSave = false;
+  if (afterO3) {
+    const histRoot = ensureScoreHistoryV52();
+    if (histRoot && histRoot.byModel && histRoot.byModel.omni3 && histRoot.byModel.omni3.curr) {
+      histRoot.byModel.omni3.curr[ticker] = {
+        conv: afterO3.fundamentalScore,
+        pot: afterO3.pillars && afterO3.pillars[0] ? (afterO3.pillars[0].score100 ?? afterSc.potScore) : afterSc.potScore,
+        qual: afterO3.pillars && afterO3.pillars[1] ? (afterO3.pillars[1].score100 ?? afterSc.qualScore) : afterSc.qualScore,
+        price: item.price
+      };
+      extraSave = true;
+    }
+  }
+  if ((srcKey === "wl1" || srcKey === "wl2") && item && state.wlReclass && state.wlReclass.scores && state.wlReclass.scores[ticker]) {
+    const cfg = ensureWlReclassConfig();
+    const wlM = computeWlMetrics([item], afterPm)[0];
+    if (wlM) {
+      const rel = computeWlBuyRelevance(wlM, afterPm, cfg);
+      const prevRc = state.wlReclass.scores[ticker];
+      state.wlReclass.scores[ticker] = {
+        ...rel,
+        rank: prevRc.rank,
+        rankDelta: prevRc.rankDelta,
+        moved: prevRc.moved,
+        list: prevRc.list
+      };
+      extraSave = true;
+    }
+  }
+  if (extraSave) saveLocalState();
+
+  lastThesisTransferDiff = {
+    ticker,
+    copied,
+    autoSavedThesis,
+    beforeFund: beforeO3 ? beforeO3.fundamentalScore : null,
+    afterFund: afterO3 ? afterO3.fundamentalScore : null,
+    beforeConf: beforeO3 ? beforeO3.confidence.score : null,
+    afterConf: afterO3 ? afterO3.confidence.score : null,
+    beforeCov: beforeO3 ? beforeO3.coveragePct : null,
+    afterCov: afterO3 ? afterO3.coveragePct : null,
+    beforeVerdict: beforeO3 ? beforeO3.decision.verdict : null,
+    afterVerdict: afterO3 ? afterO3.decision.verdict : null,
+    beforePortStatus: beforePortRow ? beforePortRow.status : null,
+    afterPortStatus: afterPortRow ? afterPortRow.status : null,
+    lockStatus: !!(item && item.lockStatus),
+    autoPortOff: srcKey === "portfolio" && !state.autoPortStatus
+  };
+
+  // 4. Bascule directe sur l'onglet Omni 3.0 + rafraîchissement des listes en arrière-plan
+  activeModalTab = "omni3";
+  activeOmniSubTab = "scorecard";
+  render();
   renderStockModal();
-  showToast(`✅ ${copied} critère(s) transféré(s) manuellement vers OmniAnalyst 3.0`);
+
+  const fTxt = (lastThesisTransferDiff.beforeFund != null && lastThesisTransferDiff.afterFund != null)
+    ? ` • Fond. ${lastThesisTransferDiff.beforeFund} → ${lastThesisTransferDiff.afterFund}`
+    : "";
+  const cTxt = (lastThesisTransferDiff.beforeConf != null && lastThesisTransferDiff.afterConf != null)
+    ? ` • Conf. ${lastThesisTransferDiff.beforeConf}% → ${lastThesisTransferDiff.afterConf}%`
+    : "";
+  showToast(`✅ ${copied} critère(s) transféré(s)${fTxt}${cTxt}`);
 }
 
 async function syncThesisSnapshotsToGitHub(verbose = false) {
@@ -15344,7 +15475,7 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
           </div>
 
           ${scU && scU.thesisBreak ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl border ${scU.thesisBreak.boxCls} flex items-center justify-between gap-2 flex-wrap"><span><b>💔 Risque d'invalidation (${scU.thesisBreak.score}/100 • ${scU.thesisBreak.badge}) :</b> ${escHtml(scU.thesisBreak.verdictSummary)}</span><button type="button" onclick="activeThesisSubTab='risks';renderStockModal()" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-200 border border-slate-700">Gérer conditions</button></div>` : ""}
-          ${diagCross ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 flex items-center justify-between gap-2 flex-wrap"><span><b>Lecture croisée Omni (${o3Score}/100) × Thèse (${scored.thesisScore}/100) :</b> ${diagCross}</span><button type="button" onclick="transferThesisToOmni3('${ticker}')" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35">↗️ Transférer vers Omni 3.0</button></div>` : ""}
+          ${diagCross ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 flex items-center justify-between gap-2 flex-wrap"><span><b>Lecture croisée Omni (${o3Score}/100) × Thèse (${scored.thesisScore}/100) :</b> ${diagCross}</span><button type="button" onclick="transferThesisToOmni3('${escJsAttr(ticker)}','${source}')" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35">↗️ Transférer vers Omni 3.0</button></div>` : ""}
 
           <div class="bg-slate-900/70 rounded-xl p-2.5 space-y-1">
             <div class="text-[10.5px] font-bold text-violet-300">Synthèse de la thèse</div>
@@ -15729,6 +15860,7 @@ function openStockModal(source, ticker, initialTab = "cours") {
   activeThesisSteps = [];
   activeThesisEditPillar = null;
   activeThesisCompareIds = [null, null];
+  lastThesisTransferDiff = null;
   activeShowBalanceInfo = false;
   activeQuantInfo = null;
   activeQuantExpand = null;
