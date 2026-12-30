@@ -12992,6 +12992,91 @@ function isNewsAlreadyInBaseJS(ev, existingItems) {
   return false;
 }
 
+function extractNewsEventAnchorsJS(text) {
+  const s = String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const anchors = new Set();
+  // Trimestres & exercices (Q1/T1..Q4/T4, FY25/FY2025, S1/H1, S2/H2)
+  const qRe = /\b(?:q|t)([1-4])\b/g;
+  let m;
+  while ((m = qRe.exec(s)) !== null) anchors.add("q" + m[1]);
+  const hRe = /\b(?:h|s)([1-2])\b/g;
+  while ((m = hRe.exec(s)) !== null) anchors.add("h" + m[1]);
+  const yrRe = /\b20(2[4-9]|3[0-5])\b/g;
+  while ((m = yrRe.exec(s)) !== null) anchors.add("20" + m[1]);
+  // Pourcentages & montants significatifs
+  const pctRe = /\b(\d{1,3}(?:[.,]\d)?)\s*%/g;
+  while ((m = pctRe.exec(s)) !== null) anchors.add("pct:" + m[1].replace(",", "."));
+  const amtRe = /\b(\d{1,4}(?:[.,]\d)?)\s*(?:m\b|md|mds|bn|b\b|billion|million|milliard)/g;
+  while ((m = amtRe.exec(s)) !== null) anchors.add("amt:" + m[1].replace(",", "."));
+  // Concepts financiers bilingues EN <-> FR normalisés
+  const biMap = [
+    ["earnings", /\b(earnings|resultats|results|benefice|profit|eps|bnpa)\b/],
+    ["revenue", /\b(revenue|revenues|chiffre d'affaires|sales|ventes)\b/],
+    ["guidance", /\b(guidance|objectifs|outlook|previsions|forecast|warning|avertissement)\b/],
+    ["upgrade", /\b(upgrade|releve|raises|rehausse|outperform|overweight|surponderer|buy)\b/],
+    ["downgrade", /\b(downgrade|abaisse|cuts|degrade|underperform|underweight|sell|vendre)\b/],
+    ["contract", /\b(contract|contrat|order|commande|backlog|carnet|deal|partnership|partenariat)\b/],
+    ["ma", /\b(acquisition|acquire|rachat|merger|fusion|buyout|takeover|opa|cession|divest)\b/],
+    ["fda", /\b(fda|ema|approval|approbation|clinical|clinique|trial|essai|patent|brevet)\b/],
+    ["legal", /\b(antitrust|lawsuit|fine|amende|probe|enquete|sanction|tariff|douan|export ban)\b/],
+    ["buyback", /\b(buyback|repurchase|rachat d'actions|dividend|dividende)\b/],
+    ["mgmt", /\b(ceo|pdg|cfo|resign|demission|appoint|nomination|board)\b/]
+  ];
+  biMap.forEach(([tag, re]) => { if (re.test(s)) anchors.add("bi:" + tag); });
+  return anchors;
+}
+
+function findSimilarEventInBaseJS(ev, existingItems) {
+  if (!ev || !Array.isArray(existingItems) || !existingItems.length) return null;
+  const evMs = Date.parse(ev.pub_date || ev.event_date || ev.date || "");
+  if (isNaN(evMs)) return null;
+  const evCat = mapThesisNewsCategoryJS(ev);
+  const evSc = mapThesisNewsScoreJS(ev);
+  const evSign = evSc > 0.4 ? 1 : (evSc < -0.4 ? -1 : 0);
+  const evAnc = extractNewsEventAnchorsJS(`${ev.title || ""} ${ev.summary || ""}`);
+
+  let best = null;
+  for (let i = 0; i < existingItems.length; i++) {
+    const ex = existingItems[i];
+    if (!ex || !ex.title) continue;
+    const exMs = Date.parse(ex.date || ex.pub_date || "");
+    if (isNaN(exMs)) continue;
+    const diffDays = Math.abs(evMs - exMs) / 86400000;
+    if (diffDays > 14) continue;
+
+    const exCat = ex.category || "";
+    const exSc = Number(ex.score || 0);
+    const exSign = exSc > 0.4 ? 1 : (exSc < -0.4 ? -1 : 0);
+    const sameSign = (evSign !== 0 && evSign === exSign);
+    const sameCat = (evCat === exCat);
+
+    const exAnc = extractNewsEventAnchorsJS(`${ex.title || ""} ${ex.summary || ""}`);
+    let sharedNum = 0, sharedBi = 0;
+    evAnc.forEach(a => {
+      if (!exAnc.has(a)) return;
+      if (a.startsWith("bi:")) sharedBi++;
+      else if (!/^20\d\d$/.test(a)) sharedNum++; // q1..q4, h1..h2, pct:, amt:
+    });
+
+    let reason = "";
+    let strength = 0;
+    if (sameCat && diffDays <= 7 && sameSign) {
+      reason = `même catégorie (${evCat}) à ${Math.round(diffDays)}j d'écart`;
+      strength = 3 + sharedBi + sharedNum;
+    } else if (diffDays <= 14 && sharedNum >= 1 && (sharedBi >= 1 || sameCat)) {
+      reason = `mêmes repères chiffrés/trimestre à ${Math.round(diffDays)}j`;
+      strength = 2 + sharedNum * 2 + sharedBi;
+    } else if (diffDays <= 10 && sharedBi >= 2 && sameSign) {
+      reason = `même événement bilingue EN/FR à ${Math.round(diffDays)}j`;
+      strength = 2 + sharedBi;
+    }
+    if (reason && (!best || strength > best.strength)) {
+      best = { item: ex, reason, strength, diffDays: Math.round(diffDays) };
+    }
+  }
+  return best;
+}
+
 function isThesisNewsUrlVerifiedJS(ev, draft) {
   if (!ev) return false;
   if (ev.verified_url === true) return true;
@@ -13055,7 +13140,7 @@ function buildCustomNewsRecordFromThesis(ev, draft) {
   };
 }
 
-function importThesisNewsItemToBase(source, ticker, evIdx) {
+function importThesisNewsItemToBase(source, ticker, evIdx, forceSimilar = false) {
   const item = (state[source] || []).find(x => x.ticker === ticker);
   if (!item || !activeThesisDraft) return;
   const ev = (activeThesisDraft.news_events || [])[evIdx];
@@ -13066,6 +13151,10 @@ function importThesisNewsItemToBase(source, ticker, evIdx) {
   const nf = getStockNewsFlow(item, getStockAnalytics(item));
   if (isNewsAlreadyInBaseJS(ev, nf.items)) {
     return showToast("ℹ️ Actualité déjà présente dans la base Actus");
+  }
+  const sim = !forceSimilar ? findSimilarEventInBaseJS(ev, nf.items) : null;
+  if (sim) {
+    return showToast("⚠️ Événement proche détecté — utilisez « + Forcer » si distinct", true);
   }
   state.customNews = state.customNews || {};
   state.customNews[ticker] = Array.isArray(state.customNews[ticker]) ? state.customNews[ticker] : [];
@@ -13085,21 +13174,24 @@ function importAllThesisNewsToBase(source, ticker) {
   const curItems = [...nf.items];
   state.customNews = state.customNews || {};
   state.customNews[ticker] = Array.isArray(state.customNews[ticker]) ? state.customNews[ticker] : [];
-  let added = 0;
+  let added = 0, skippedSim = 0;
   evs.forEach(ev => {
     if (!isThesisNewsUrlVerifiedJS(ev, activeThesisDraft)) return;
     if (isNewsAlreadyInBaseJS(ev, curItems)) return;
+    if (findSimilarEventInBaseJS(ev, curItems)) { skippedSim++; return; }
     const rec = buildCustomNewsRecordFromThesis(ev, activeThesisDraft);
     state.customNews[ticker].unshift(rec);
     curItems.push(rec);
     added++;
   });
-  if (added === 0) return showToast("ℹ️ Aucune nouvelle actualité vérifiée à importer");
+  if (added === 0) {
+    return showToast(skippedSim > 0 ? `⚠️ ${skippedSim} actu(s) proche(s) écartée(s) — vérifiez manuellement` : "ℹ️ Aucune nouvelle actualité vérifiée à importer");
+  }
   if (state.customNews[ticker].length > 25) state.customNews[ticker] = state.customNews[ticker].slice(0, 25);
   saveLocalState();
   renderStockModal();
   render();
-  showToast(`✅ ${added} actualité(s) vérifiée(s) ajoutée(s) à la base Actus !`);
+  showToast(`✅ ${added} actualité(s) ajoutée(s)${skippedSim ? ` (${skippedSim} doublon(s) probable(s) écarté(s))` : ""}`);
 }
 
 function deleteCustomAiNews(ticker, newsId) {
@@ -16040,34 +16132,39 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
     const enrichedEvs = evs.map((ev, idx) => {
       const isVerified = isThesisNewsUrlVerifiedJS(ev, draft);
       const isDup = isNewsAlreadyInBaseJS(ev, nfBase.items);
-      return { ev, idx, isVerified, isDup, canImport: isVerified && !isDup };
+      const simMatch = (!isDup && isVerified) ? findSimilarEventInBaseJS(ev, nfBase.items) : null;
+      return { ev, idx, isVerified, isDup, simMatch, canImport: isVerified && !isDup && !simMatch };
     });
     const importableCnt = enrichedEvs.filter(x => x.canImport).length;
+    const simCnt = enrichedEvs.filter(x => !!x.simMatch).length;
     const safeTkN = escJsAttr(ticker);
     body = `
       <div class="glass-card p-3.5 space-y-2.5 text-xs">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <div class="font-bold text-white">📰 Actualités &amp; Catalyseurs rattachés à la Thèse (${evs.length})</div>
-            <div class="text-[10px] text-slate-400">Seules les news à URL vérifiée (Tavily / Google Search) non doublonnées peuvent incrémenter votre base Actus.</div>
+            <div class="text-[10px] text-slate-400">Anti-doublon URL + titre + même événement bilingue EN/FR actif${simCnt ? ` • <span class="text-amber-300 font-semibold">${simCnt} doublon(s) probable(s) écarté(s) du lot</span>` : ""}.</div>
           </div>
           ${importableCnt > 0 ? `<button type="button" onclick="importAllThesisNewsToBase('${source}','${safeTkN}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[10.5px]">📥 Ajouter ${importableCnt} news vérifiée${importableCnt > 1 ? "s" : ""} à Actus</button>` : ""}
         </div>
-        ${enrichedEvs.length ? `<div class="space-y-2">${enrichedEvs.map(({ ev, idx, isVerified, isDup, canImport }) => {
+        ${enrichedEvs.length ? `<div class="space-y-2">${enrichedEvs.map(({ ev, idx, isVerified, isDup, simMatch, canImport }) => {
           const effCls = String(ev.thesis_effect || "").includes("Renforce") ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
             : String(ev.thesis_effect || "").includes("Fragilise") ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
             : "bg-slate-800 text-slate-300 border-slate-700";
           const bridgeBtn = isDup
             ? `<span class="text-[9.5px] font-bold px-2 py-0.5 rounded-lg bg-slate-800 text-emerald-300 border border-emerald-500/30">✅ Déjà dans Actus</span>`
+            : simMatch
+            ? `<button type="button" onclick="importThesisNewsItemToBase('${source}','${safeTkN}',${idx},true)" class="text-[9.5px] font-bold px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/45" title="Exclu du bouton global car proche d'une actu existante — cliquer uniquement si événement distinct">+ Forcer</button>`
             : canImport
-            ? `<button type="button" onclick="importThesisNewsItemToBase('${source}','${safeTkN}',${idx})" class="text-[9.5px] font-extrabold px-2 py-0.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/45">+ Actus</button>`
+            ? `<button type="button" onclick="importThesisNewsItemToBase('${source}','${safeTkN}',${idx},false)" class="text-[9.5px] font-extrabold px-2 py-0.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/45">+ Actus</button>`
             : `<span class="text-[9.5px] font-semibold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-500 border border-slate-800" title="Garde-fou : URL absente ou non confirmée par Tavily/Google Search">🔒 URL non vérifiée</span>`;
-          return `<div class="bg-slate-900/75 border ${canImport ? 'border-violet-500/35' : 'border-slate-800'} rounded-xl p-2.5 space-y-1.5">
+          return `<div class="bg-slate-900/75 border ${simMatch ? 'border-amber-500/40' : canImport ? 'border-violet-500/35' : 'border-slate-800'} rounded-xl p-2.5 space-y-1.5">
             <div class="flex items-start justify-between gap-2">
               <div class="font-semibold text-slate-100 leading-snug">${ev.url ? `<a href="${escThesis(ev.url)}" target="_blank" rel="noopener noreferrer" class="hover:text-sky-300 underline">${escThesis(ev.title)}</a>` : escThesis(ev.title)}</div>
               <span class="shrink-0 text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${effCls}">${escThesis(ev.thesis_effect || "Neutre")} (${ev.intensity ?? 5}/10)</span>
             </div>
             ${ev.summary ? `<p class="text-[10.5px] text-slate-300 leading-relaxed">${escThesis(ev.summary)}</p>` : ""}
+            ${simMatch ? `<div class="text-[10px] text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-2 py-1">⚠️ <b>Doublon probable (${escThesis(simMatch.reason)}) :</b> proche de « ${escThesis(simMatch.item.title)} » (${escThesis(simMatch.item.date || "—")})</div>` : ""}
             <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
               <div class="text-[10px] text-slate-400 flex flex-wrap gap-x-2.5 gap-y-0.5">
                 <span>Publié : <b>${escThesis(ev.pub_date || "—")}</b>${ev.event_date && ev.event_date !== ev.pub_date ? ` (Événement : ${escThesis(ev.event_date)})` : ""}</span>
