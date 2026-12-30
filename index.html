@@ -12942,12 +12942,285 @@ function scoreNewsRuleJS(title, summary = "", hintCat = null) {
   return { category: cat, score, rationale: rParts.join(" • ") };
 }
 
+function normNewsUrlJS(u) {
+  const s = String(u || "").trim();
+  if (!/^https?:\/\//i.test(s)) return "";
+  try {
+    const parsed = new URL(s);
+    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "fbclid", "gclid"].forEach(p => parsed.searchParams.delete(p));
+    parsed.hash = "";
+    return parsed.toString().replace(/\/+$/, "").toLowerCase();
+  } catch (e) {
+    return s.replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function newsTitleTokensJS(title) {
+  const stop = new Set(["avec","pour","dans","plus","moins","vers","cette","sont","etre","avoir","mais","chez","tout","tous","their","with","from","that","this","will","have","about","after","over","into","says","stock","shares","company","group","corp","inc","ltd","plc","sa","se"]);
+  const clean = String(title || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ");
+  const toks = new Set();
+  clean.split(/\s+/).forEach(w => {
+    if (w.length >= 4 && !stop.has(w)) toks.add(w);
+  });
+  return toks;
+}
+
+function isNewsTitleSimilarJS(tA, tB) {
+  const a = newsTitleTokensJS(tA), b = newsTitleTokensJS(tB);
+  if (!a.size || !b.size) return false;
+  let inter = 0;
+  a.forEach(w => { if (b.has(w)) inter++; });
+  const minSz = Math.min(a.size, b.size);
+  return minSz >= 2 && (inter / minSz) >= 0.55;
+}
+
+function isNewsAlreadyInBaseJS(ev, existingItems) {
+  if (!ev || !Array.isArray(existingItems) || !existingItems.length) return false;
+  const nk = normNewsUrlJS(ev.url);
+  const evTitle = String(ev.title || "");
+  const evMs = Date.parse(ev.pub_date || ev.date || "");
+  for (let i = 0; i < existingItems.length; i++) {
+    const ex = existingItems[i];
+    if (!ex) continue;
+    const exNk = normNewsUrlJS(ex.url);
+    if (nk && exNk && nk === exNk) return true;
+    if (evTitle && ex.title && isNewsTitleSimilarJS(evTitle, ex.title)) {
+      const exMs = Date.parse(ex.date || ex.pub_date || "");
+      if (isNaN(evMs) || isNaN(exMs) || Math.abs(evMs - exMs) <= 45 * 86400000) return true;
+    }
+  }
+  return false;
+}
+
+function isThesisNewsUrlVerifiedJS(ev, draft) {
+  if (!ev) return false;
+  if (ev.verified_url === true) return true;
+  const nk = normNewsUrlJS(ev.url);
+  if (!nk) return false;
+  const srcs = (draft && Array.isArray(draft.sources)) ? draft.sources : [];
+  return srcs.some(s => normNewsUrlJS(s && s.url) === nk);
+}
+
+function mapThesisNewsCategoryJS(ev) {
+  const txt = `${ev.nature || ""} ${ev.title || ""} ${ev.summary || ""}`.toLowerCase();
+  if (/result|r[ée]sultat|earnings|guidance|chiffre d'affaires|trimestr|annuel|ebitda|marge|profit warning/i.test(txt)) return "Résultats & Guidance";
+  if (/analyste|objectif de cours|price target|upgrade|downgrade|recommandation|surpond|achat|rating/i.test(txt)) return "Recommandations";
+  if (/contrat|commande|backlog|carnet|partenariat|accord|deal|licence/i.test(txt)) return "Contrats & Carnet";
+  if (/fda|ema|clinique|brevet|antitrust|amende|sanction|r[ée]glem|enqu[êe]te|litige|export ban/i.test(txt)) return "FDA / Réglem.";
+  if (/acquisition|rachat|fusion|m&a|cession|spin-off|opa/i.test(txt)) return "M&A & Stratégie";
+  if (/investor day|capital markets|conf[ée]rence|plan strat[ée]gique|keynote/i.test(txt)) return "Communication";
+  if (/tarif|douan|g[ée]opolit|macro|taux|inflation|guerre|supply chain/i.test(txt)) return "Macro & Géopol.";
+  return "Fondamentale";
+}
+
+function mapThesisNewsScoreJS(ev) {
+  const imp = String(ev.impact || "").toLowerCase();
+  const eff = String(ev.thesis_effect || "").toLowerCase();
+  const inten = Math.max(1, Math.min(10, Number(ev.intensity) || 5));
+  let sign = 0;
+  if (/positif|renforce|hauss/.test(imp + " " + eff)) sign = 1;
+  else if (/n[ée]gatif|fragilise|invalid|baiss/.test(imp + " " + eff)) sign = -1;
+  if (sign === 0) {
+    const rule = scoreNewsRuleJS(ev.title || "", ev.summary || "", null);
+    if (rule && Math.abs(rule.score) >= 0.5) return Math.max(-8, Math.min(8, rule.score));
+    return 0.5;
+  }
+  const mag = Math.min(8.0, Math.max(1.0, +(inten * 0.78).toFixed(1)));
+  return +(sign * mag).toFixed(1);
+}
+
+function buildCustomNewsRecordFromThesis(ev, draft) {
+  const dt = String(ev.pub_date || ev.event_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const cat = mapThesisNewsCategoryJS(ev);
+  const sc = mapThesisNewsScoreJS(ev);
+  const sum = String(ev.summary || "").trim();
+  const eff = ev.thesis_effect || "Neutre";
+  const dur = ev.durability || "Moyen terme";
+  const slug = String(ev.title || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 22);
+  return {
+    id: `ai_${Date.now()}_${slug}_${Math.floor(Math.random() * 999)}`,
+    item_type: "thesis_ai",
+    from_thesis_ai: true,
+    ai_model: (draft && draft.llm_model) || "Thèse IA",
+    title: String(ev.title || "").trim(),
+    summary: sum || `${eff} (${ev.intensity ?? 5}/10 • ${dur})`,
+    content: sum ? `${sum} [Qualification Thèse IA : ${eff}, intensité ${ev.intensity ?? 5}/10, durabilité ${dur}, intégré cours : ${ev.priced_in || "—"}.]` : `Actualité vérifiée issue de la recherche Thèse IA (${eff}, ${ev.intensity ?? 5}/10, ${dur}).`,
+    source: String(ev.source || "Thèse IA").trim(),
+    url: String(ev.url || "").trim(),
+    date: dt,
+    category: cat,
+    score: sc,
+    impact_rationale: `Importé depuis Thèse IA (${eff} • ${ev.intensity ?? 5}/10 • ${dur})`,
+    verified_url: true
+  };
+}
+
+function importThesisNewsItemToBase(source, ticker, evIdx) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item || !activeThesisDraft) return;
+  const ev = (activeThesisDraft.news_events || [])[evIdx];
+  if (!ev) return;
+  if (!isThesisNewsUrlVerifiedJS(ev, activeThesisDraft)) {
+    return showToast("🔒 URL non vérifiée : import bloqué par garde-fou", true);
+  }
+  const nf = getStockNewsFlow(item, getStockAnalytics(item));
+  if (isNewsAlreadyInBaseJS(ev, nf.items)) {
+    return showToast("ℹ️ Actualité déjà présente dans la base Actus");
+  }
+  state.customNews = state.customNews || {};
+  state.customNews[ticker] = Array.isArray(state.customNews[ticker]) ? state.customNews[ticker] : [];
+  state.customNews[ticker].unshift(buildCustomNewsRecordFromThesis(ev, activeThesisDraft));
+  if (state.customNews[ticker].length > 25) state.customNews[ticker] = state.customNews[ticker].slice(0, 25);
+  saveLocalState();
+  renderStockModal();
+  render();
+  showToast("✅ Actualité vérifiée ajoutée à la base Actus (🤖 Thèse IA)");
+}
+
+function importAllThesisNewsToBase(source, ticker) {
+  const item = (state[source] || []).find(x => x.ticker === ticker);
+  if (!item || !activeThesisDraft) return;
+  const evs = activeThesisDraft.news_events || [];
+  const nf = getStockNewsFlow(item, getStockAnalytics(item));
+  const curItems = [...nf.items];
+  state.customNews = state.customNews || {};
+  state.customNews[ticker] = Array.isArray(state.customNews[ticker]) ? state.customNews[ticker] : [];
+  let added = 0;
+  evs.forEach(ev => {
+    if (!isThesisNewsUrlVerifiedJS(ev, activeThesisDraft)) return;
+    if (isNewsAlreadyInBaseJS(ev, curItems)) return;
+    const rec = buildCustomNewsRecordFromThesis(ev, activeThesisDraft);
+    state.customNews[ticker].unshift(rec);
+    curItems.push(rec);
+    added++;
+  });
+  if (added === 0) return showToast("ℹ️ Aucune nouvelle actualité vérifiée à importer");
+  if (state.customNews[ticker].length > 25) state.customNews[ticker] = state.customNews[ticker].slice(0, 25);
+  saveLocalState();
+  renderStockModal();
+  render();
+  showToast(`✅ ${added} actualité(s) vérifiée(s) ajoutée(s) à la base Actus !`);
+}
+
+function deleteCustomAiNews(ticker, newsId) {
+  if (!state.customNews || !Array.isArray(state.customNews[ticker])) return;
+  const before = state.customNews[ticker].length;
+  state.customNews[ticker] = state.customNews[ticker].filter(x => x && x.id !== newsId);
+  if (state.customNews[ticker].length === before) return;
+  if (activeNewsDetailId === newsId) activeNewsDetailId = null;
+  saveLocalState();
+  renderStockModal();
+  render();
+  showToast("🗑️ Actualité IA retirée de la base Actus");
+}
+
+function buildPulseContextForAI(item, analytics, q, nf, sc) {
+  const bb = (analytics && analytics.buybacks) || {};
+  const secModel = resolveOmniSectorModel(item, getOmniQualitative(item.ticker), q);
+  const fcfH = resolveFcfHealth(item, analytics, q);
+  const ndLast = lastValid(q.net_debt_ebitda);
+  const shRate = (bb.annual_rate_pct !== undefined && bb.annual_rate_pct !== null && isFinite(bb.annual_rate_pct))
+    ? +Number(bb.annual_rate_pct).toFixed(2)
+    : (q.shares_cagr !== null && q.shares_cagr !== undefined && isFinite(q.shares_cagr) ? +Number(q.shares_cagr).toFixed(2) : null);
+  const sbcRaw = lastValid(q.sbc_fcf);
+  const sbcLabel = fcfH.isDistorted ? "SBC/RN" : "SBC/FCF";
+  const sbcPct = fcfH.isDistorted
+    ? (fcfH.sbcOverNiPct !== null && fcfH.sbcOverNiPct !== undefined ? +Number(fcfH.sbcOverNiPct).toFixed(1) : null)
+    : (sbcRaw !== null && isFinite(sbcRaw) ? +Number(sbcRaw).toFixed(1) : null);
+
+  const redFlagTags = [];
+  if (sc && Array.isArray(sc.redFlags)) {
+    sc.redFlags.forEach(rf => { if (rf && rf.tag) redFlagTags.push(String(rf.tag)); });
+  }
+  if (sc && sc.omni3 && Array.isArray(sc.omni3.hardVetos)) {
+    sc.omni3.hardVetos.forEach(v => {
+      const txt = typeof v === "string" ? v : (v && (v.label || v.reason || v.title) || "");
+      if (txt) redFlagTags.push("Veto: " + txt);
+    });
+  }
+
+  const priorInvalidations = getAllInvalidationConditions(item, sc && sc.omni3).slice(0, 6);
+
+  // Sélection intelligente des 10 news les plus riches (Highlights, Résultats/Transcripts, Recos, Catalyseurs, Bad News)
+  const rawNews = (nf && Array.isArray(nf.items)) ? [...nf.items] : [];
+  rawNews.sort((a, b) => {
+    const prio = (x) => (x.is_highlight ? 4 : 0)
+      + ((x.item_type === "earnings" || x.item_type === "earnings_transcript" || x.category === "Résultats & Guidance") ? 3 : 0)
+      + ((x.is_bad_news || x.is_catalyst) ? 2 : 0)
+      + (x.category === "Recommandations" ? 1.5 : 0)
+      + Math.min(3, Math.abs(Number(x.score || 0)) / 3);
+    const dp = prio(b) - prio(a);
+    if (Math.abs(dp) >= 0.6) return dp;
+    return String(b.date || "").localeCompare(String(a.date || ""));
+  });
+
+  const newsDigest = rawNews.slice(0, 10).map(ni => {
+    const tags = [];
+    if (ni.is_catalyst) tags.push("CATALYSEUR");
+    if (ni.is_bad_news) tags.push("BAD NEWS");
+    if (ni.is_macro) tags.push("MACRO");
+    if (ni.item_type === "earnings" || ni.item_type === "earnings_transcript") tags.push("RAPPORT/TRANSCRIPT");
+    const sumSrc = (ni.summary && ni.summary.length >= 25) ? ni.summary : (ni.content || "");
+    return {
+      date: String(ni.date || "").slice(0, 10),
+      category: String(ni.category || "Actu"),
+      score: ni.score !== undefined && ni.score !== null ? +Number(ni.score).toFixed(1) : null,
+      tags,
+      title: String(ni.title || "").slice(0, 180),
+      summary: String(sumSrc || "").replace(/\s+/g, " ").trim().slice(0, 260),
+      pros: Array.isArray(ni.pros) ? ni.pros.slice(0, 2).map(x => String(x).slice(0, 120)) : [],
+      cons: Array.isArray(ni.cons) ? ni.cons.slice(0, 2).map(x => String(x).slice(0, 120)) : [],
+      source: String(ni.source || "Presse"),
+      url: String(ni.url || ""),
+      from_thesis_ai: !!ni.from_thesis_ai
+    };
+  });
+
+  return {
+    sector_model: secModel ? secModel.label : null,
+    net_debt_ebitda: (ndLast !== null && isFinite(ndLast)) ? +Number(ndLast).toFixed(2) : null,
+    shares_rate_pct: shRate,
+    sbc_label: sbcLabel,
+    sbc_pct: sbcPct,
+    fcf_note: fcfH.isDistorted ? fcfH.reason : null,
+    red_flags: Array.from(new Set(redFlagTags)).slice(0, 6),
+    prior_invalidations: priorInvalidations,
+    news_avg_score: nf ? nf.avgScore : null,
+    news_digest: newsDigest
+  };
+}
+
+function formatPulseContextForDeepPrompt(pc) {
+  if (!pc || typeof pc !== "object") return "";
+  const lines = [];
+  const bits = [];
+  if (pc.sector_model) bits.push(`Modèle sectoriel=${pc.sector_model}`);
+  if (pc.net_debt_ebitda !== null && pc.net_debt_ebitda !== undefined) bits.push(`Dette nette/EBITDA=${pc.net_debt_ebitda}x`);
+  if (pc.shares_rate_pct !== null && pc.shares_rate_pct !== undefined) bits.push(`Actions=${pc.shares_rate_pct > 0 ? "+" : ""}${pc.shares_rate_pct}%/an`);
+  if (pc.sbc_pct !== null && pc.sbc_pct !== undefined) bits.push(`${pc.sbc_label || "SBC"}=${pc.sbc_pct}%`);
+  if (bits.length) lines.push(`- Bilan & Capital : ${bits.join(" | ")}`);
+  if (pc.fcf_note) lines.push(`- Note FCF/CapEx : ${pc.fcf_note}`);
+  if (pc.red_flags && pc.red_flags.length) lines.push(`- Drapeaux rouges / Vetos : ${pc.red_flags.join(" • ")}`);
+  if (pc.prior_invalidations && pc.prior_invalidations.length) {
+    lines.push(`- Conditions d'invalidation déjà posées :\n${pc.prior_invalidations.map(c => `  * ${c}`).join("\n")}`);
+  }
+  if (pc.news_digest && pc.news_digest.length) {
+    lines.push(`- Base News / Rapports / Transcripts / Recos PulseCap (score moy. ${pc.news_avg_score ?? "—"}) :`);
+    pc.news_digest.forEach(n => {
+      const t = n.tags && n.tags.length ? `[${n.tags.join(", ")}] ` : "";
+      lines.push(`  * [${n.date} | ${n.category} | ${n.score > 0 ? "+" : ""}${n.score ?? 0}] ${t}${n.title} (${n.source})${n.summary ? " — " + n.summary : ""}${n.url ? " | " + n.url : ""}`);
+    });
+  }
+  return lines.length ? `\nDOSSIER INTERNE PULSECAP (RAPPORTS, TRANSCRIPTS, RECOS & RISQUES) :\n${lines.join("\n")}\n` : "";
+}
+
 function getStockNewsFlow(item, analytics) {
   const mdNews = (analytics && analytics.news_flow && Array.isArray(analytics.news_flow.items)) ? analytics.news_flow : null;
   const liveN = liveNewsCache[item.ticker];
   const baseItems = (liveN && Array.isArray(liveN.items) && liveN.items.length)
     ? liveN.items
     : (mdNews && mdNews.items.length ? mdNews.items : []);
+  const customAiList = (state.customNews && Array.isArray(state.customNews[item.ticker])) ? state.customNews[item.ticker] : [];
 
   const nowDt = new Date();
   const curYr = nowDt.getUTCFullYear();
@@ -12956,7 +13229,16 @@ function getStockNewsFlow(item, analytics) {
   const minEarnAnnIso = `${curYr - 1}-01-01`;
 
   const combined = [];
-  baseItems.forEach(it => {
+  // Fusion dédupliquée des news automatiques + news validées depuis Thèse IA (state.customNews)
+  const allRawItems = [...baseItems];
+  customAiList.forEach(ci => {
+    if (!ci || !ci.title) return;
+    if (!isNewsAlreadyInBaseJS(ci, allRawItems)) {
+      allRawItems.push({ ...ci, from_thesis_ai: true });
+    }
+  });
+
+  allRawItems.forEach(it => {
     const dt = String(it.date || "").slice(0, 10);
     let normCat = it.category === "Analystes" ? "Recommandations" : (it.category || "Marché & Secteur");
     const isStructEarn = it.item_type === "earnings";
@@ -12974,7 +13256,7 @@ function getStockNewsFlow(item, analytics) {
     }
 
     // 2. Filtre strict de pertinence entreprise & anti-SEO/revues multi-valeurs (nettoie aussi tout ancien cache!)
-    if (!isStructEarn && !isSec8k && !(it.rec_meta && it.rec_meta.from_target)) {
+    if (!isStructEarn && !isSec8k && !it.from_thesis_ai && !(it.rec_meta && it.rec_meta.from_target)) {
       if (isJunkOrRoundupJS(it.title, it.summary)) return;
       if (!isRelevantToStockJS(it.title, it.summary, item.name, item.yahoo)) return;
     }
@@ -13057,7 +13339,7 @@ function getStockNewsFlow(item, analytics) {
 
   const nowMs = Date.now();
   const STRUCTURAL_BAD_RE = new RegExp("(profit warning|avertissement sur r[ée]sultats|cuts? guidance|slashes? guidance|lowers? guidance|abaisse ses objectifs|abaisse sa guidance|lost major customer|perte d[\\x27’ ]un client cl[ée]|client cl[ée]|fda rejects?|complete response letter|clinical failure|[ée]chec clinique|halted trial|fraud|fraude|sec probe|enqu[êe]te sec|bankruptcy|faillite|export ban|interdiction d[\\x27’ ]export|antitrust lawsuit|poursuite antitrust|lourde amende|major fine|downgraded to sell|d[ée]grad[ée] [àa] vendre|ceo resigns|d[ée]mission du pdg|dilutive offering|augmentation de capital|guerre des prix|pricing pressure|margin squeeze)", "i");
-  let wSum = 0, wTot = 0, pos = 0, neg = 0, rec = 0, earnings = 0, comm = 0, highlights = 0, catalysts = 0, bad = 0, macro = 0;
+  let wSum = 0, wTot = 0, pos = 0, neg = 0, rec = 0, earnings = 0, comm = 0, highlights = 0, catalysts = 0, bad = 0, macro = 0, fromAi = 0;
   let recentCount45 = 0, recentWSum45 = 0, recentWTot45 = 0, recentBadCount45 = 0, newestBadAgeDays = null;
   let structuralCritical60 = 0, structuralWarn120 = 0;
   const recentBadSourcesSet = new Set();
@@ -13101,6 +13383,7 @@ function getStockNewsFlow(item, analytics) {
     if (it.category === "Recommandations") rec++;
     if (it.is_scheduled_earnings || it.category === "Résultats & Guidance") earnings++;
     if (it.category === "Communication" || it.item_type === "communication") comm++;
+    if (it.from_thesis_ai) fromAi++;
     if (it.source) sourcesSet.add(it.source);
   });
 
@@ -13121,7 +13404,8 @@ function getStockNewsFlow(item, analytics) {
       structuralWarn120,
       structuralEvents
     },
-    counts: { pos, neg, rec, earnings, comm, highlights, catalysts, bad, macro, total: combined.length },
+    counts: { pos, neg, rec, earnings, comm, highlights, catalysts, bad, macro, fromAi, total: combined.length },
+    hasCustom: fromAi > 0,
     sources: Array.from(sourcesSet).slice(0, 6),
     aiMode: !!(mdNews && mdNews.ai_mode),
     loading: !!(liveN && liveN.loading),
@@ -14614,8 +14898,9 @@ async function runThesisResearch(source, ticker) {
   const fcfH = resolveFcfHealth(item, analytics, q);
   const todayIso = new Date().toISOString().slice(0, 10);
 
+  const pulseContext = buildPulseContextForAI(item, analytics, q, nf, sc);
   activeThesisSteps[0].status = "done";
-  activeThesisSteps[0].detail = `${q.real_years_count || q.years.length} ex. quant., ${nf.items.length} actualités, modèle ${secModel.label}`;
+  activeThesisSteps[0].detail = `${q.real_years_count || q.years.length} ex. quant., ${pulseContext.news_digest.length} actus/rapports enrichis, ${pulseContext.prior_invalidations.length} cond. inv., ${secModel.label}`;
   activeThesisSteps[1].status = "running";
   renderStockModal();
 
@@ -14803,6 +15088,7 @@ async function runThesisResearch(source, ticker) {
         prompt_version: THESIS_CONFIG.promptVersion,
         market_data: { price: item.price, currency: item.currency, market_cap: analytics.market_cap || null },
         quant_summary: q.key_metrics || {},
+        pulse_context: pulseContext,
         sources: collectedSources,
         news_events: collectedNews
       };
@@ -15083,6 +15369,9 @@ function applyImportedThesisObject(draft, obj, fallbackSources = [], fallbackNew
 function buildThesisDeepPrompt(item, analytics, draft) {
   const q = normalizeQuantForDisplay(item, analytics);
   const km = q.key_metrics || {};
+  const nf = getStockNewsFlow(item, analytics);
+  const sc = item.price > 0 ? getUnifiedStockScores(item) : null;
+  const pulseTxt = formatPulseContextForDeepPrompt(buildPulseContextForAI(item, analytics, q, nf, sc));
   const modeObj = THESIS_CONFIG.modes.find(m => m.id === (draft && draft.research_mode)) || THESIS_CONFIG.modes[0];
   const depth = (draft && draft.depth) || "approfondie";
   const customQ = (draft && draft.custom_query || "").trim();
@@ -15092,8 +15381,7 @@ function buildThesisDeepPrompt(item, analytics, draft) {
 - Cours actuel : ${item.price} ${item.currency} | CA 5A : ${km.ca_5y ?? "N/D"}% | Futur CA : ${km.ca_future ?? "N/D"}% | Marge brute : ${km.gross_margin ?? "N/D"}% | Marge opé. : ${km.op_margin ?? "N/D"}% | ROIC 5A : ${km.roic_5y ?? "N/D"}%
 - Type de recherche : ${modeObj.label}
 - Niveau de profondeur : ${depth}
-${customQ ? `- Question prioritaire de l'investisseur : ${customQ}` : ""}
-
+${customQ ? `- Question prioritaire de l'investisseur : ${customQ}` : ""}${pulseTxt}
 RÈGLES STRICTES :
 1. Score de thèse INDÉPENDANT du prix de Bourse (la valorisation est gérée ailleurs).
 2. Cherche autant de raisons de NE PAS investir (Bear) que d'investir (Bull).
@@ -15748,24 +16036,47 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
     `;
   } else if (activeThesisSubTab === "news") {
     const evs = draft.news_events || [];
+    const nfBase = getStockNewsFlow(item, analytics);
+    const enrichedEvs = evs.map((ev, idx) => {
+      const isVerified = isThesisNewsUrlVerifiedJS(ev, draft);
+      const isDup = isNewsAlreadyInBaseJS(ev, nfBase.items);
+      return { ev, idx, isVerified, isDup, canImport: isVerified && !isDup };
+    });
+    const importableCnt = enrichedEvs.filter(x => x.canImport).length;
+    const safeTkN = escJsAttr(ticker);
     body = `
       <div class="glass-card p-3.5 space-y-2.5 text-xs">
-        <div class="font-bold text-white">📰 Actualités & Catalyseurs rattachés à la Thèse (${evs.length})</div>
-        ${evs.length ? `<div class="space-y-2">${evs.map(ev => {
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <div class="font-bold text-white">📰 Actualités &amp; Catalyseurs rattachés à la Thèse (${evs.length})</div>
+            <div class="text-[10px] text-slate-400">Seules les news à URL vérifiée (Tavily / Google Search) non doublonnées peuvent incrémenter votre base Actus.</div>
+          </div>
+          ${importableCnt > 0 ? `<button type="button" onclick="importAllThesisNewsToBase('${source}','${safeTkN}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[10.5px]">📥 Ajouter ${importableCnt} news vérifiée${importableCnt > 1 ? "s" : ""} à Actus</button>` : ""}
+        </div>
+        ${enrichedEvs.length ? `<div class="space-y-2">${enrichedEvs.map(({ ev, idx, isVerified, isDup, canImport }) => {
           const effCls = String(ev.thesis_effect || "").includes("Renforce") ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
             : String(ev.thesis_effect || "").includes("Fragilise") ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
             : "bg-slate-800 text-slate-300 border-slate-700";
-          return `<div class="bg-slate-900/75 border border-slate-800 rounded-xl p-2.5 space-y-1">
+          const bridgeBtn = isDup
+            ? `<span class="text-[9.5px] font-bold px-2 py-0.5 rounded-lg bg-slate-800 text-emerald-300 border border-emerald-500/30">✅ Déjà dans Actus</span>`
+            : canImport
+            ? `<button type="button" onclick="importThesisNewsItemToBase('${source}','${safeTkN}',${idx})" class="text-[9.5px] font-extrabold px-2 py-0.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 text-violet-200 border border-violet-400/45">+ Actus</button>`
+            : `<span class="text-[9.5px] font-semibold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-500 border border-slate-800" title="Garde-fou : URL absente ou non confirmée par Tavily/Google Search">🔒 URL non vérifiée</span>`;
+          return `<div class="bg-slate-900/75 border ${canImport ? 'border-violet-500/35' : 'border-slate-800'} rounded-xl p-2.5 space-y-1.5">
             <div class="flex items-start justify-between gap-2">
-              <div class="font-semibold text-slate-100 leading-snug">${ev.url ? `<a href="${escThesis(ev.url)}" target="_blank" class="hover:text-sky-300 underline">${escThesis(ev.title)}</a>` : escThesis(ev.title)}</div>
+              <div class="font-semibold text-slate-100 leading-snug">${ev.url ? `<a href="${escThesis(ev.url)}" target="_blank" rel="noopener noreferrer" class="hover:text-sky-300 underline">${escThesis(ev.title)}</a>` : escThesis(ev.title)}</div>
               <span class="shrink-0 text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${effCls}">${escThesis(ev.thesis_effect || "Neutre")} (${ev.intensity ?? 5}/10)</span>
             </div>
-            <div class="text-[10px] text-slate-400 flex flex-wrap gap-x-2.5 gap-y-0.5">
-              <span>Publié : <b>${escThesis(ev.pub_date || "—")}</b>${ev.event_date && ev.event_date !== ev.pub_date ? ` (Événement : ${escThesis(ev.event_date)})` : ""}</span>
-              <span>Source : <b>${escThesis(ev.source || "—")}</b></span>
-              <span>Nature : ${escThesis(ev.nature || "—")}</span>
-              <span>Durabilité : ${escThesis(ev.durability || "—")}</span>
-              <span>Intégré cours : ${escThesis(ev.priced_in || "—")}</span>
+            ${ev.summary ? `<p class="text-[10.5px] text-slate-300 leading-relaxed">${escThesis(ev.summary)}</p>` : ""}
+            <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+              <div class="text-[10px] text-slate-400 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                <span>Publié : <b>${escThesis(ev.pub_date || "—")}</b>${ev.event_date && ev.event_date !== ev.pub_date ? ` (Événement : ${escThesis(ev.event_date)})` : ""}</span>
+                <span>Source : <b>${escThesis(ev.source || "—")}</b></span>
+                <span>Nature : ${escThesis(ev.nature || "—")}</span>
+                <span>Durabilité : ${escThesis(ev.durability || "—")}</span>
+                <span>Intégré cours : ${escThesis(ev.priced_in || "—")}</span>
+              </div>
+              <div class="shrink-0">${bridgeBtn}</div>
             </div>
           </div>`;
         }).join("")}</div>` : `<div class="text-[11px] text-slate-400">Aucune actualité structurée rattachée.</div>`}
@@ -17730,6 +18041,7 @@ function renderStockModal() {
                 ${ni.is_catalyst ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-violet-500/25 text-violet-200 border border-violet-400/50">🚀 CATALYSEUR</span>` : ""}
                 ${ni.is_bad_news ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-rose-500/25 text-rose-200 border border-rose-400/50">⚠️ BAD NEWS</span>` : ""}
                 ${ni.is_macro ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-cyan-500/20 text-cyan-200 border border-cyan-400/45">🌍 MACRO</span>` : ""}
+                ${ni.from_thesis_ai ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-violet-500/25 text-violet-200 border border-violet-400/50">🤖 THÈSE IA</span>` : ""}
                 ${isCritPos ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-emerald-500/25 text-emerald-300 border border-emerald-400/50">🔥 MARQUANTE +</span>` : ""}
                 ${isCritNeg ? `<span class="px-2 py-0.5 rounded-md font-extrabold bg-rose-500/25 text-rose-300 border border-rose-400/50">🔥 MARQUANTE −</span>` : ""}
               </div>
@@ -17828,12 +18140,13 @@ function renderStockModal() {
               </div>
             </div>
 
-            <div class="flex items-center justify-between gap-2 pt-1">
+            <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
               ${ni.url ? `
                 <a href="${ni.url}" target="_blank" rel="noopener noreferrer" class="flex-1 py-2.5 px-3.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-extrabold text-center transition">
                   🔗 Consulter la source originale (${ni.source || "Lien"}) ↗
                 </a>
               ` : `<div class="text-[11px] text-slate-500">Aucun lien externe rattaché.</div>`}
+              ${ni.from_thesis_ai ? `<button type="button" onclick="deleteCustomAiNews('${escJsAttr(ticker)}','${escJsAttr(ni.id)}')" class="py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 text-xs font-bold">🗑️ Retirer</button>` : ""}
             </div>
           </div>
         </div>
@@ -17876,6 +18189,7 @@ function renderStockModal() {
           <span class="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-200 font-bold border border-cyan-500/35">🌍 ${nf.counts.macro} macro</span>
           <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">🟢 ${nf.counts.pos} pos.</span>
           <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-slate-700">🎯 ${nf.counts.rec} recos • 📊 ${nf.counts.earnings} rés.</span>
+          ${nf.counts.fromAi ? `<span class="px-2 py-0.5 rounded-full bg-violet-500/25 text-violet-200 font-bold border border-violet-400/45">🤖 ${nf.counts.fromAi} Thèse IA</span>` : ""}
           ${nf.aiMode ? `<span class="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 font-bold border border-violet-500/30">✨ IA Gemini</span>` : ""}
         </div>
 
@@ -17964,6 +18278,7 @@ function renderStockModal() {
                     ${ni.is_catalyst ? `<span class="px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-200 font-extrabold border border-violet-400/50">🚀 Catalyseur</span>` : ""}
                     ${ni.is_bad_news ? `<span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 font-extrabold border border-rose-400/50">⚠️ Bad News</span>` : ""}
                     ${ni.is_macro ? `<span class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-extrabold border border-cyan-400/45">🌍 Macro</span>` : ""}
+                    ${ni.from_thesis_ai ? `<span class="px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-200 font-extrabold border border-violet-400/50">🤖 Thèse IA</span>` : ""}
                     ${isCritPos && !ni.is_catalyst ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-extrabold border border-emerald-400/50">🔥 Marquante +</span>` : ""}
                     ${ni.sources_count > 1 ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">×${ni.sources_count}</span>` : ""}
                     <span class="text-slate-400">${ni.date || ""}</span>
@@ -17990,6 +18305,7 @@ function renderStockModal() {
                     ${fmtNewsScore(sc)}
                   </div>
                   <div class="text-[9.5px] text-slate-400 font-semibold">${sc10i}/10</div>
+                  ${ni.from_thesis_ai ? `<button type="button" onclick="event.stopPropagation();deleteCustomAiNews('${escJsAttr(ticker)}','${escJsAttr(ni.id)}')" class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30" title="Retirer cette news IA">🗑️</button>` : ""}
                 </div>
               </div>
             </div>
