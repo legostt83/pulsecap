@@ -1360,7 +1360,7 @@ let state = {
     scores: {},
     lastSummary: null
   },
-  apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "", thesisEndpointUrl: "" }
+  apiConfig: { ghRepo: "", ghToken: "", finnhubKey: "", thesisEndpointUrl: "", thesisEngine: "auto" }
 };
 
 let marketCache = { updated_label: "Données embarquées", source: "Local", stocks: {} };
@@ -14413,6 +14413,10 @@ const THESIS_CONFIG = {
     { id: "synthese",    label: "Synthèse",    desc: "Rapide & ciblée" },
     { id: "approfondie", label: "Approfondie", desc: "Documentaire & croisée" },
     { id: "exhaustive",  label: "Exhaustive",  desc: "Multi-sources & contradictoire" }
+  ],
+  engines: [
+    { id: "auto",   label: "⚡ Auto (Groq 2-passes)", desc: "Rapide & critique • repli Gemini" },
+    { id: "gemini", label: "✨ Gemini + Google Search", desc: "Synthèse profonde • repli Groq" }
   ]
 };
 
@@ -14538,6 +14542,7 @@ function initThesisDraft(item, analytics) {
   const hist = loadThesisHistory(item.ticker);
   if (hist.length > 0) {
     activeThesisDraft = structuredClone(hist[0]);
+    if (!activeThesisDraft.engine) activeThesisDraft.engine = (state.apiConfig && state.apiConfig.thesisEngine) || "auto";
     activeThesisDraft._fromSnapshotId = hist[0].id;
     activeThesisDraft._isDirty = false;
     return activeThesisDraft;
@@ -14547,6 +14552,7 @@ function initThesisDraft(item, analytics) {
     company: item.name,
     research_mode: "full",
     depth: "approfondie",
+    engine: (state.apiConfig && state.apiConfig.thesisEngine) || "auto",
     custom_query: "",
     model_version: THESIS_CONFIG.modelVersion,
     prompt_version: THESIS_CONFIG.promptVersion,
@@ -14572,6 +14578,14 @@ function initThesisDraft(item, analytics) {
     _isDirty: false
   };
   return activeThesisDraft;
+}
+
+function setThesisEngineChoice(val) {
+  const clean = val === "gemini" ? "gemini" : "auto";
+  if (activeThesisDraft) activeThesisDraft.engine = clean;
+  state.apiConfig = state.apiConfig || {};
+  state.apiConfig.thesisEngine = clean;
+  saveLocalState();
 }
 
 async function runThesisResearch(source, ticker) {
@@ -14754,9 +14768,11 @@ async function runThesisResearch(source, ticker) {
     }
   } catch (e) {}
 
+  const reqEngine = (draft.engine === "gemini" || draft.engine === "auto") ? draft.engine : ((state.apiConfig && state.apiConfig.thesisEngine) || "auto");
   activeThesisSteps[1].status = "done";
   activeThesisSteps[1].detail = `${collectedSources.length} source(s) vérifiées (${extHits} issues de la recherche web live)`;
   activeThesisSteps[2].status = "running";
+  activeThesisSteps[2].detail = reqEngine === "gemini" ? "Appel Worker (✨ Gemini + Google Search)..." : "Appel Worker (⚡ Groq 2-passes + Tavily)...";
   renderStockModal();
 
   // --- ÉTAPE 3 : APPEL ENDPOINT IA SÉCURISÉ (SI CONFIGURÉ) OU SYNTHÈSE DOCUMENTAIRE DÉTERMINISTE ---
@@ -14774,6 +14790,7 @@ async function runThesisResearch(source, ticker) {
         cycle: item.cycle,
         research_mode: draft.research_mode,
         depth: draft.depth,
+        preferred_engine: reqEngine,
         custom_query: draft.custom_query,
         prompt_version: THESIS_CONFIG.promptVersion,
         market_data: { price: item.price, currency: item.currency, market_cap: analytics.market_cap || null },
@@ -14997,7 +15014,7 @@ async function runThesisResearch(source, ticker) {
   }
 
   activeThesisSteps[2].status = "done";
-  activeThesisSteps[2].detail = usedRemoteAI ? "Rapport complet reçu depuis votre endpoint IA sécurisé" : "Pré-thèse documentaire & contradictoire assemblée (N/D stricts préservés)";
+  activeThesisSteps[2].detail = usedRemoteAI ? `Rapport IA reçu : ${draft.llm_model || "Endpoint IA sécurisé"}` : "Pré-thèse documentaire & contradictoire assemblée (N/D stricts préservés)";
   activeThesisSteps[3].status = "running";
   renderStockModal();
 
@@ -15864,17 +15881,23 @@ function renderThesisTab(source, ticker, item, analytics) {
       </div>
       ${lastThesisEndpointError ? `<div class="text-[10.5px] px-2.5 py-2 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 flex items-start justify-between gap-2"><div><b>Échec Worker (${lastThesisEndpointError.status ? 'HTTP ' + lastThesisEndpointError.status : 'Réseau/CORS'}) :</b> ${escHtml(lastThesisEndpointError.detail)}</div><button type="button" onclick="lastThesisEndpointError=null;renderStockModal()" class="shrink-0 text-rose-300 font-bold">✕</button></div>` : ""}
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <div class="sm:col-span-2">
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <div class="sm:col-span-5">
           <label class="text-[10px] text-slate-400">Type d'investigation</label>
           <select onchange="activeThesisDraft.research_mode=this.value" class="w-full p-2 mt-0.5 text-[11px] font-semibold">
             ${THESIS_CONFIG.modes.map(m => `<option value="${m.id}" ${draft.research_mode===m.id?'selected':''}>${m.label}</option>`).join("")}
           </select>
         </div>
-        <div>
+        <div class="sm:col-span-3">
           <label class="text-[10px] text-slate-400">Profondeur</label>
           <select onchange="activeThesisDraft.depth=this.value" class="w-full p-2 mt-0.5 text-[11px] font-semibold">
-            ${THESIS_CONFIG.depths.map(d => `<option value="${d.id}" ${draft.depth===d.id?'selected':''}>${d.label} (${d.desc})</option>`).join("")}
+            ${THESIS_CONFIG.depths.map(d => `<option value="${d.id}" ${draft.depth===d.id?'selected':''}>${d.label}</option>`).join("")}
+          </select>
+        </div>
+        <div class="sm:col-span-4">
+          <label class="text-[10px] text-slate-400">Moteur IA (Worker)</label>
+          <select onchange="setThesisEngineChoice(this.value)" class="w-full p-2 mt-0.5 text-[11px] font-semibold">
+            ${THESIS_CONFIG.engines.map(en => `<option value="${en.id}" ${(draft.engine || state.apiConfig.thesisEngine || 'auto')===en.id?'selected':''}>${en.label}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -19914,7 +19937,8 @@ async function testThesisEndpoint() {
     if (r.ok && data && data.ok) {
       lastThesisEndpointError = null;
       out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-200 border border-emerald-400/35";
-      out.textContent = `✅ Connecté ! Modèle : ${data.model_used || "OK"} • Search : ${data.google_search ? "ON" : "OFF"}`;
+      const provTxt = data.providers ? ` • Groq:${data.providers.groq ? "ON" : "OFF"} • Tavily:${data.providers.tavily ? "ON" : "OFF"} • Gemini:${data.providers.gemini ? "ON" : "OFF"}` : "";
+      out.textContent = `✅ Connecté (v${data.version || "?"}) ! ${data.model_used || "OK"} • Search : ${data.google_search ? "ON" : "OFF"}${provTxt}`;
     } else {
       const det = (data && (data.error || (data.attempts && data.attempts[0] && `${data.attempts[0].model} (${data.attempts[0].status})`))) || `HTTP ${r.status}`;
       out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-200 border border-rose-400/35";
