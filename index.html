@@ -14415,8 +14415,10 @@ const THESIS_CONFIG = {
     { id: "exhaustive",  label: "Exhaustive",  desc: "Multi-sources & contradictoire" }
   ],
   engines: [
-    { id: "auto",   label: "⚡ Auto (Groq 2-passes)", desc: "Rapide & critique • repli Gemini" },
-    { id: "gemini", label: "✨ Gemini + Google Search", desc: "Synthèse profonde • repli Groq" }
+    { id: "auto",       label: "⚡ Auto (Groq 2-passes)", desc: "Groq 2-passes • repli OpenRouter / Gemini" },
+    { id: "megatron",   label: "🧠 MEGATRON (Comité 3 IA)", desc: "Gemini + OpenRouter + Groq → Arbitrage & Juge" },
+    { id: "gemini",     label: "✨ Gemini Lourds (4-H / 3.8)", desc: "SSE parallèle (zéro Lite) • repli OpenRouter / Groq" },
+    { id: "openrouter", label: "🌐 OpenRouter (GLM-5.3 / 550B)", desc: "Grands modèles :free • repli Groq / Gemini" }
   ]
 };
 
@@ -14581,7 +14583,7 @@ function initThesisDraft(item, analytics) {
 }
 
 function setThesisEngineChoice(val) {
-  const clean = val === "gemini" ? "gemini" : "auto";
+  const clean = ["megatron", "gemini", "openrouter", "auto"].includes(val) ? val : "auto";
   if (activeThesisDraft) activeThesisDraft.engine = clean;
   state.apiConfig = state.apiConfig || {};
   state.apiConfig.thesisEngine = clean;
@@ -14768,11 +14770,17 @@ async function runThesisResearch(source, ticker) {
     }
   } catch (e) {}
 
-  const reqEngine = (draft.engine === "gemini" || draft.engine === "auto") ? draft.engine : ((state.apiConfig && state.apiConfig.thesisEngine) || "auto");
+  const reqEngine = ["megatron", "gemini", "openrouter", "auto"].includes(draft.engine) ? draft.engine : ((state.apiConfig && state.apiConfig.thesisEngine) || "auto");
   activeThesisSteps[1].status = "done";
   activeThesisSteps[1].detail = `${collectedSources.length} source(s) vérifiées (${extHits} issues de la recherche web live)`;
   activeThesisSteps[2].status = "running";
-  activeThesisSteps[2].detail = reqEngine === "gemini" ? "Appel Worker (✨ Gemini + Google Search)..." : "Appel Worker (⚡ Groq 2-passes + Tavily)...";
+  activeThesisSteps[2].detail = reqEngine === "megatron"
+    ? "Comité MEGATRON : 3 IA en parallèle → Arbitrage & Juge (~25-35s)..."
+    : reqEngine === "gemini"
+    ? "Appel Worker (✨ Gemini Lourds SSE + Tavily)..."
+    : reqEngine === "openrouter"
+    ? "Appel Worker (🌐 OpenRouter GLM-5.3 / Nemotron 550B + Tavily)..."
+    : "Appel Worker (⚡ Groq 2-passes + Tavily)...";
   renderStockModal();
 
   // --- ÉTAPE 3 : APPEL ENDPOINT IA SÉCURISÉ (SI CONFIGURÉ) OU SYNTHÈSE DOCUMENTAIRE DÉTERMINISTE ---
@@ -15065,6 +15073,11 @@ function applyImportedThesisObject(draft, obj, fallbackSources = [], fallbackNew
   if (obj.status) draft.status_override = String(obj.status);
   if (obj.recommendation) draft.recommendation_override = String(obj.recommendation);
   if (obj.llm_model) draft.llm_model = String(obj.llm_model);
+  if (obj.megatron_committee && typeof obj.megatron_committee === "object") {
+    draft.megatron_committee = structuredClone(obj.megatron_committee);
+  } else {
+    draft.megatron_committee = null;
+  }
 }
 
 function buildThesisDeepPrompt(item, analytics, draft) {
@@ -15268,6 +15281,7 @@ function saveThesisSnapshot(source, ticker, silent = false) {
     news_events: structuredClone(activeThesisDraft.news_events || []),
     sources: structuredClone(activeThesisDraft.sources || []),
     research_limitations: structuredClone(activeThesisDraft.research_limitations || []),
+    megatron_committee: activeThesisDraft.megatron_committee ? structuredClone(activeThesisDraft.megatron_committee) : null,
     hasReport: true
   };
 
@@ -15583,6 +15597,53 @@ function renderThesisReport(source, ticker, item, analytics, draft) {
 
           ${scU && scU.thesisBreak ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl border ${scU.thesisBreak.boxCls} flex items-center justify-between gap-2 flex-wrap"><span><b>💔 Risque d'invalidation (${scU.thesisBreak.score}/100 • ${scU.thesisBreak.badge}) :</b> ${escHtml(scU.thesisBreak.verdictSummary)}</span><button type="button" onclick="activeThesisSubTab='risks';renderStockModal()" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-200 border border-slate-700">Gérer conditions</button></div>` : ""}
           ${diagCross ? `<div class="text-[10.5px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 flex items-center justify-between gap-2 flex-wrap"><span><b>Lecture croisée Omni (${o3Score}/100) × Thèse (${scored.thesisScore}/100) :</b> ${diagCross}</span><button type="button" onclick="transferThesisToOmni3('${escJsAttr(ticker)}','${source}')" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/35">↗️ Transférer vers Omni 3.0</button></div>` : ""}
+
+          ${draft.megatron_committee && draft.megatron_committee.panelists ? (() => {
+            const mc = draft.megatron_committee;
+            const cPct = mc.consensus_pct;
+            const cCls = cPct == null ? "bg-slate-800 text-slate-300 border-slate-700"
+              : cPct >= 82 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+              : cPct >= 65 ? "bg-sky-500/20 text-sky-200 border-sky-400/40"
+              : "bg-amber-500/20 text-amber-200 border-amber-400/40";
+            const pEntries = Object.entries(mc.pillars || {});
+            return `
+              <div class="bg-gradient-to-br from-violet-950/45 via-slate-900/95 to-slate-950 rounded-xl p-2.5 border border-violet-400/40 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[10.5px] font-extrabold text-violet-200">🏛️ Comité MEGATRON (${mc.active_count}/${mc.total_configured} IA)</span>
+                    ${cPct != null ? `<span class="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full border ${cCls}">Consensus ${cPct}%</span>` : ""}
+                    ${mc.judge ? `<span class="text-[9.5px] text-slate-400">Juge : <b class="text-slate-200">${escThesis(mc.judge)}</b></span>` : ""}
+                  </div>
+                </div>
+                <div class="flex gap-1.5 flex-wrap text-[9.5px]">
+                  ${mc.panelists.map(p => `<span class="px-1.5 py-0.5 rounded-lg border ${p.ok ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35'}" title="${escThesis(p.error || p.role)}">${p.ok ? '✅' : '⏱️'} <b>${escThesis(p.model)}</b> (${escThesis(p.role)})${p.ok && p.sec ? ' ' + escThesis(p.sec) + 's' : ''}</span>`).join("")}
+                </div>
+                ${pEntries.length ? `
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[9.5px]">
+                    ${pEntries.map(([pk, pv]) => {
+                      const agrCls = pv.agreement === "divergence"
+                        ? "bg-rose-500/15 border-rose-400/45 text-rose-200"
+                        : pv.agreement === "nuance"
+                        ? "bg-amber-500/10 border-amber-400/30 text-amber-200"
+                        : pv.agreement === "non_documente"
+                        ? "bg-slate-900 border-slate-800 text-slate-400"
+                        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-200";
+                      const vTip = (pv.votes || []).map(v => v.short + ":" + (v.score != null ? v.score : "N/D")).join(" | ");
+                      return `<div class="rounded-lg px-2 py-1 border ${agrCls} flex items-center justify-between gap-1" title="${escThesis(vTip)}">
+                        <span class="truncate">${escThesis(pv.label || pk)}</span>
+                        <span class="shrink-0 font-extrabold">${pv.score_5 != null ? String(pv.score_5).replace(".", ",") : "N/D"}${pv.agreement === "divergence" ? " ⚠️" : ""}</span>
+                      </div>`;
+                    }).join("")}
+                  </div>
+                ` : ""}
+                ${(mc.divergences && mc.divergences.length) ? `
+                  <div class="text-[10px] text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-2 py-1">
+                    ⚖️ <b>Fractures arbitrées (biais prudence) :</b> ${mc.divergences.map(d => `${escThesis(d.label)} (${d.min}–${d.max} → <b>${d.finalScore}/5</b>)`).join(" • ")}
+                  </div>
+                ` : ""}
+              </div>
+            `;
+          })() : ""}
 
           <div class="bg-slate-900/70 rounded-xl p-2.5 space-y-1">
             <div class="text-[10.5px] font-bold text-violet-300">Synthèse de la thèse</div>
@@ -19937,7 +19998,7 @@ async function testThesisEndpoint() {
     if (r.ok && data && data.ok) {
       lastThesisEndpointError = null;
       out.className = "mt-1.5 text-[10.5px] px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-200 border border-emerald-400/35";
-      const provTxt = data.providers ? ` • Groq:${data.providers.groq ? "ON" : "OFF"} • Tavily:${data.providers.tavily ? "ON" : "OFF"} • Gemini:${data.providers.gemini ? "ON" : "OFF"}` : "";
+      const provTxt = data.providers ? ` • Groq:${data.providers.groq ? "ON" : "OFF"} • OR:${data.providers.openrouter ? "ON" : "OFF"} • Tavily:${data.providers.tavily ? "ON" : "OFF"} • Gemini:${data.providers.gemini ? "ON" : "OFF"}` : "";
       out.textContent = `✅ Connecté (v${data.version || "?"}) ! ${data.model_used || "OK"} • Search : ${data.google_search ? "ON" : "OFF"}${provTxt}`;
     } else {
       const det = (data && (data.error || (data.attempts && data.attempts[0] && `${data.attempts[0].model} (${data.attempts[0].status})`))) || `HTTP ${r.status}`;
